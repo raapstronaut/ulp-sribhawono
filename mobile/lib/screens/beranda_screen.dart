@@ -1,121 +1,220 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../mock/mock_beranda.dart';
-import '../mock/mock_work_orders.dart';
+import '../models/beranda_data.dart';
+import '../models/work_order.dart';
+import '../services/posko_auth.dart';
+import '../services/work_order_read_api.dart';
+import '../services/work_order_source.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_bottom_nav.dart';
+import '../widgets/load_state.dart';
 import '../widgets/not_ready.dart';
 import '../widgets/wo_status_chip.dart';
 import 'daftar_wo_screen.dart';
 import 'detail_wo_screen.dart';
+import 'posko_session_screen.dart';
 
-/// Artboard desain "2 · Beranda Shift". Masih memakai data contoh.
-class BerandaScreen extends StatelessWidget {
-  const BerandaScreen({super.key, this.data = mockBeranda});
+/// Artboard desain "2 · Beranda Shift". Data dari API Laravel:
+/// tim dan shift dari `bootstrap`, progres dari `work-feed`.
+class BerandaScreen extends StatefulWidget {
+  const BerandaScreen({
+    super.key,
+    required this.session,
+    required this.auth,
+    this.source,
+  });
 
-  final BerandaData data;
+  final PoskoSession session;
+  final PoskoAuth auth;
 
-  void _openWorkOrders(BuildContext context) {
+  /// Diisi palsu di tes; bawaan membaca API dengan token sesi.
+  final WorkOrderSource? source;
+
+  @override
+  State<BerandaScreen> createState() => _BerandaScreenState();
+}
+
+class _BerandaScreenState extends State<BerandaScreen> {
+  late final WorkOrderSource _source =
+      widget.source ?? ApiWorkOrderSource(widget.session.token);
+  late final CurrentShift? _shift = CurrentShift.fromBootstrap(
+    widget.session.bootstrap,
+  );
+  late BerandaData _data = _build(const [], const []);
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  String get _teamName {
+    final team = widget.session.bootstrap['team'];
+    if (team is Map) {
+      final posko = team['posko'];
+      if (posko is Map && posko['name'] != null) return '${posko['name']}';
+      if (team['name'] != null) return '${team['name']}';
+    }
+    return '-';
+  }
+
+  BerandaData _build(List<WorkOrderItem> active, List<WorkOrderItem> history) =>
+      BerandaData.fromWorkOrders(
+        teamName: _teamName,
+        shift: _shift,
+        active: active,
+        history: history,
+      );
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await Future.wait([_source.active(), _source.history()]);
+      if (!mounted) return;
+      setState(() => _data = _build(results[0], results[1]));
+    } on WorkOrderReadError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on Exception {
+      if (mounted) setState(() => _error = 'Gagal memuat pekerjaan.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openWorkOrders() async {
+    final shift = _shift;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DaftarWoScreen(
+          source: _source,
+          subtitle: shift == null
+              ? 'Semua WO tim'
+              : 'Shift ${shift.code} · ${shift.dateLabel}',
+          pendingSyncCount: _data.pendingSyncCount,
+        ),
+      ),
+    );
+    if (mounted) _load();
+  }
+
+  Future<void> _openNextTask() async {
+    final item = _data.nextTask?.item;
+    if (item == null) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DetailWoScreen(item: item, source: _source),
+      ),
+    );
+    if (mounted) _load();
+  }
+
+  void _openAccount() {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => DaftarWoScreen(pendingSyncCount: data.pendingSyncCount),
+        builder: (_) =>
+            PoskoSessionScreen(session: widget.session, auth: widget.auth),
       ),
     );
   }
 
-  void _openNextTask(BuildContext context) {
-    final code = data.nextTask?.code;
-    final item = mockWorkOrders.where((wo) => wo.code == code).firstOrNull;
-    if (item == null) {
-      showNotReady(context, 'Detail WO');
-      return;
-    }
-
-    Navigator.of(context)
-        .push(MaterialPageRoute(builder: (_) => DetailWoScreen(item: item)));
-  }
-
   @override
   Widget build(BuildContext context) {
+    final data = _data;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: Scaffold(
-        body: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _Header(
-                data: data,
-                onNotifications: () => showNotReady(context, 'Notifikasi'),
-              ),
-              // Pita biru di belakang kartu membuatnya tampak menimpa header.
-              Stack(
-                children: [
-                  const Positioned(
-                    top: 0,
-                    left: 0,
-                    right: 0,
-                    height: 48,
-                    child: ColoredBox(color: AppColors.primary),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSizes.screenPadding,
-                    ),
-                    child: _ProgressCard(data: data),
-                  ),
-                ],
-              ),
-              Padding(
-                padding: const EdgeInsets.all(AppSizes.screenPadding),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+        body: RefreshIndicator(
+          onRefresh: _load,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Header(
+                  data: data,
+                  onNotifications: () => showNotReady(context, 'Notifikasi'),
+                ),
+                // Pita biru di belakang kartu membuatnya tampak menimpa header.
+                Stack(
                   children: [
-                    if (data.pendingSyncCount > 0) ...[
-                      _SyncBanner(
-                        count: data.pendingSyncCount,
-                        onTap: () => showNotReady(context, 'Halaman Sinkron'),
-                      ),
-                      const SizedBox(height: 14),
-                    ],
-                    Text('TUGAS BERIKUTNYA', style: AppText.overline),
-                    const SizedBox(height: 8),
-                    _NextTaskCard(
-                      task: data.nextTask,
-                      onContinue: () => _openNextTask(context),
+                    const Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: 48,
+                      child: ColoredBox(color: AppColors.primary),
                     ),
-                    const SizedBox(height: 14),
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            child: _ShortcutTile(
-                              icon: Icons.assignment_outlined,
-                              title: 'WO APKUK',
-                              subtitle: '${data.woRemaining} sisa di shift ini',
-                              onTap: () => _openWorkOrders(context),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: _ShortcutTile(
-                              icon: Icons.location_on_outlined,
-                              title: 'PASILA & P0',
-                              subtitle: data.pasilaSummary,
-                              onTap: () => showNotReady(context, 'PASILA & P0'),
-                            ),
-                          ),
-                        ],
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSizes.screenPadding,
                       ),
+                      child: _ProgressCard(data: data),
                     ),
                   ],
                 ),
-              ),
-            ],
+                Padding(
+                  padding: const EdgeInsets.all(AppSizes.screenPadding),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (data.pendingSyncCount > 0) ...[
+                        _SyncBanner(
+                          count: data.pendingSyncCount,
+                          onTap: () => showNotReady(context, 'Halaman Sinkron'),
+                        ),
+                        const SizedBox(height: 14),
+                      ],
+                      Text('TUGAS BERIKUTNYA', style: AppText.overline),
+                      const SizedBox(height: 8),
+                      if (_loading)
+                        const LoadingCard('Memuat pekerjaan dari server...')
+                      else if (_error != null)
+                        ErrorCard(message: _error!, onRetry: _load)
+                      else
+                        _NextTaskCard(
+                          task: data.nextTask,
+                          onContinue: _openNextTask,
+                        ),
+                      const SizedBox(height: 14),
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Expanded(
+                              child: _ShortcutTile(
+                                icon: Icons.assignment_outlined,
+                                title: 'WO APKUK',
+                                subtitle:
+                                    '${data.woRemaining} sisa di shift ini',
+                                onTap: _openWorkOrders,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: _ShortcutTile(
+                                icon: Icons.location_on_outlined,
+                                title: 'PASILA & P0',
+                                subtitle: data.pasilaSummary,
+                                onTap: () =>
+                                    showNotReady(context, 'PASILA & P0'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         bottomNavigationBar: AppBottomNav(
@@ -126,9 +225,10 @@ class BerandaScreen extends StatelessWidget {
               case AppTab.beranda:
                 break;
               case AppTab.pekerjaan:
-                _openWorkOrders(context);
-              case AppTab.sinkron:
+                _openWorkOrders();
               case AppTab.akun:
+                _openAccount();
+              case AppTab.sinkron:
                 showNotReady(context, tab.label);
             }
           },

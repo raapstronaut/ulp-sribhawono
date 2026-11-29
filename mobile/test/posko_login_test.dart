@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/screens/login_screen.dart';
+import 'package:mobile/screens/beranda_screen.dart';
 import 'package:mobile/screens/posko_session_screen.dart';
 
 import 'support/fake_posko_auth.dart';
@@ -19,8 +20,12 @@ void main() {
     );
     await tester.tap(find.text('Masuk'));
     await tester.pumpAndSettle();
-    expect(find.byType(PoskoSessionScreen), findsOneWidget);
+    expect(find.byType(BerandaScreen), findsOneWidget);
     expect(find.textContaining('POSKO JABUNG'), findsWidgets);
+
+    await tester.tap(find.text('Akun'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PoskoSessionScreen), findsOneWidget);
     expect(find.text('Petugas aktif: 8'), findsOneWidget);
     expect(find.text('Roster lengkap: Ya'), findsOneWidget);
   });
@@ -36,6 +41,6 @@ void main() {
     await tester.tap(find.text('Masuk'));
     await tester.pumpAndSettle();
     expect(find.text('Username atau kata sandi salah.'), findsOneWidget);
-    expect(find.byType(PoskoSessionScreen), findsNothing);
+    expect(find.byType(BerandaScreen), findsNothing);
   });
 }

@@ -30,6 +30,9 @@ class LiveWorkOrder {
     this.latitude,
     this.longitude,
     this.notes,
+    this.shiftCode,
+    this.targetQuantity,
+    this.reportTypes = const [],
   });
 
   final String id;
@@ -47,6 +50,9 @@ class LiveWorkOrder {
   final double? latitude;
   final double? longitude;
   final String? notes;
+  final String? shiftCode;
+  final int? targetQuantity;
+  final List<String> reportTypes;
 
   bool get hasCoordinates =>
       latitude != null &&
@@ -73,6 +79,15 @@ class LiveWorkOrder {
       latitude: _asDouble(target['latitude']),
       longitude: _asDouble(target['longitude']),
       notes: _optional(value['notes']),
+      shiftCode: _optional(value['shift_code']),
+      targetQuantity: target['apkuk_target_quantity'] == null
+          ? null
+          : _asInt(target['apkuk_target_quantity'], 0),
+      reportTypes: value['report_types'] is List
+          ? (value['report_types'] as List)
+              .map((e) => e.toString())
+              .toList(growable: false)
+          : const [],
     );
   }
 }

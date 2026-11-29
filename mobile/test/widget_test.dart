@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/main.dart';
 import 'package:mobile/screens/login_screen.dart';
-import 'package:mobile/screens/posko_session_screen.dart';
+import 'package:mobile/screens/beranda_screen.dart';
 
 import 'support/fake_posko_auth.dart';
 
@@ -23,7 +23,7 @@ void main() {
 
     expect(find.text('Username tim wajib diisi'), findsOneWidget);
     expect(find.text('Kata sandi wajib diisi'), findsOneWidget);
-    expect(find.byType(PoskoSessionScreen), findsNothing);
+    expect(find.byType(BerandaScreen), findsNothing);
   });
 
   testWidgets('login baru membuka sesi setelah autentikasi', (tester) async {
@@ -39,7 +39,7 @@ void main() {
     await tester.tap(find.text('Masuk'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(PoskoSessionScreen), findsOneWidget);
+    expect(find.byType(BerandaScreen), findsOneWidget);
   });
   testWidgets('tombol mata menampilkan kata sandi', (tester) async {
     await tester.pumpWidget(const UlpSribhawonoApp());

@@ -2,47 +2,88 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../mock/mock_work_orders.dart';
+import '../models/wib_format.dart';
+import '../models/work_order.dart';
+import '../services/work_order_read_api.dart';
+import '../services/work_order_source.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../theme/app_theme.dart';
+import '../widgets/load_state.dart';
 import '../widgets/not_ready.dart';
 import '../widgets/subpage_app_bar.dart';
-import '../widgets/wo_status_chip.dart';
 
 Future<bool> _openExternally(Uri uri) =>
     launchUrl(uri, mode: LaunchMode.externalApplication);
 
-/// Artboard desain "4 · Detail WO". Masih memakai data contoh.
-class DetailWoScreen extends StatelessWidget {
+/// Artboard desain "4 · Detail WO". Ringkasan langsung dari daftar,
+/// riwayat dimuat dari `GET /work-orders/{id}`.
+class DetailWoScreen extends StatefulWidget {
   const DetailWoScreen({
     super.key,
     required this.item,
+    this.source,
     this.openUrl = _openExternally,
   });
 
   final WorkOrderItem item;
+
+  /// Null = tampilkan [item] apa adanya tanpa memuat riwayat.
+  final WorkOrderSource? source;
   final Future<bool> Function(Uri uri) openUrl;
 
-  /// WO yang sudah selesai tidak punya tindakan lanjutan.
-  bool get _canAct => item.status != WoStatus.selesai;
+  @override
+  State<DetailWoScreen> createState() => _DetailWoScreenState();
+}
 
-  void _showMessage(BuildContext context, String message) {
+class _DetailWoScreenState extends State<DetailWoScreen> {
+  late WorkOrderItem _item = widget.item;
+  late bool _loading = widget.source != null;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.source != null) _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final fresh = await widget.source!.detail(widget.item);
+      if (mounted) setState(() => _item = fresh);
+    } on WorkOrderReadError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on Exception {
+      if (mounted) setState(() => _error = 'Gagal memuat riwayat WO.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  void _showMessage(String message) {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<void> _openMaps(BuildContext context) async {
+  Future<void> _openMaps() async {
+    if (!_item.hasCoordinates) {
+      _showMessage('WO ini belum punya koordinat');
+      return;
+    }
     final uri = Uri.https('www.google.com', '/maps/search/', {
       'api': '1',
-      'query': '${item.latitude},${item.longitude}',
+      'query': '${_item.latitude},${_item.longitude}',
     });
     final messenger = ScaffoldMessenger.of(context);
 
     var opened = false;
     try {
-      opened = await openUrl(uri);
+      opened = await widget.openUrl(uri);
     } on PlatformException {
       opened = false;
     }
@@ -56,39 +97,51 @@ class DetailWoScreen extends StatelessWidget {
     }
   }
 
-  Future<void> _copyCoordinates(BuildContext context) async {
-    await Clipboard.setData(ClipboardData(text: item.coordinates));
-    if (context.mounted) _showMessage(context, 'Koordinat disalin');
+  Future<void> _copyCoordinates() async {
+    if (!_item.hasCoordinates) return;
+    await Clipboard.setData(ClipboardData(text: _item.coordinates));
+    if (mounted) _showMessage('Koordinat disalin');
   }
 
   @override
   Widget build(BuildContext context) {
+    final item = _item;
     return Scaffold(
       appBar: SubpageAppBar(
         title: 'Detail WO',
         subtitle: item.code,
         backTooltip: 'Kembali',
       ),
-      body: ListView(
-        padding: const EdgeInsets.all(AppSizes.screenPadding),
-        children: [
-          _SummaryCard(item: item),
-          const SizedBox(height: 14),
-          _LocationCard(
-            coordinates: item.coordinates,
-            onCopy: () => _copyCoordinates(context),
-            onOpenMaps: () => _openMaps(context),
-          ),
-          const SizedBox(height: 14),
-          _HistoryCard(entries: item.history),
-        ],
+      body: RefreshIndicator(
+        onRefresh: widget.source == null ? () async {} : _load,
+        child: ListView(
+          padding: const EdgeInsets.all(AppSizes.screenPadding),
+          children: [
+            _SummaryCard(item: item),
+            const SizedBox(height: 14),
+            _LocationCard(
+              coordinates: item.coordinates,
+              hasCoordinates: item.hasCoordinates,
+              onCopy: _copyCoordinates,
+              onOpenMaps: _openMaps,
+            ),
+            const SizedBox(height: 14),
+            if (_loading)
+              const LoadingCard('Memuat riwayat...')
+            else if (_error != null)
+              ErrorCard(message: _error!, onRetry: _load)
+            else
+              _HistoryCard(entries: item.history),
+          ],
+        ),
       ),
-      bottomNavigationBar: _canAct
+      bottomNavigationBar: item.canAct
           ? _ActionBar(
               onComplete: () => showNotReady(context, 'Form laporan selesai'),
               onReschedule: () => showNotReady(context, 'Form reschedule'),
-              onAlreadyComplete: () =>
-                  showNotReady(context, 'Laporan APKUK sudah lengkap'),
+              onAlreadyComplete: item.canReportAlreadyComplete
+                  ? () => showNotReady(context, 'Laporan APKUK sudah lengkap')
+                  : null,
             )
           : null,
     );
@@ -120,6 +173,13 @@ class _SummaryCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final status = item.displayStatus;
+    final scheduleChip = [
+      ?item.shiftName,
+      if (item.routeOrder != null) 'Urutan ${item.routeOrder}',
+    ].join(' · ');
+    final quantity = item.targetQuantity;
+
     return _Card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -129,27 +189,28 @@ class _SummaryCard extends StatelessWidget {
             runSpacing: 8,
             children: [
               _LargeChip(
-                label: item.status.label,
-                background: item.status.background,
-                foreground: item.status.foreground,
+                label: status.label,
+                background: status.background,
+                foreground: status.foreground,
                 fontWeight: FontWeight.w700,
               ),
-              _LargeChip(
-                label: '$mockShiftName · Urutan ${item.routeOrder}',
-                background: AppColors.background,
-                foreground: AppColors.textLabel,
-                fontWeight: FontWeight.w600,
-              ),
+              if (scheduleChip.isNotEmpty)
+                _LargeChip(
+                  label: scheduleChip,
+                  background: AppColors.background,
+                  foreground: AppColors.textLabel,
+                  fontWeight: FontWeight.w600,
+                ),
             ],
           ),
           const SizedBox(height: 14),
           Text(
-            'Pemasangan APKUK',
+            item.workTypeLabel,
             style: AppText.caption.copyWith(fontSize: 13),
           ),
           const SizedBox(height: 2),
           Text(
-            'Tiang ${item.pole}',
+            item.title,
             style: AppText.display.copyWith(fontSize: 24, height: 30 / 24),
           ),
           const SizedBox(height: 14),
@@ -170,68 +231,85 @@ class _SummaryCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: _InfoField(label: 'Naik dari', value: item.previousPole),
+                child: _InfoField(
+                  label: 'Tanggal kerja',
+                  value: item.workDate == null
+                      ? '-'
+                      : formatDateLabel(item.workDate!),
+                ),
               ),
               const SizedBox(width: 16),
-              const Expanded(
-                child: _InfoField(label: 'Batas waktu', value: mockDueTime),
+              Expanded(
+                child: _InfoField(
+                  label: 'Batas waktu',
+                  value: formatDue(item.dueAt, item.workDate),
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFFF8E1),
-              borderRadius: BorderRadius.circular(AppSizes.radiusControl),
-              border: Border.all(color: AppColors.accentLabel),
-            ),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: AppColors.accent,
-                    borderRadius: BorderRadius.circular(AppSizes.radiusControl),
-                  ),
-                  child: Text(
-                    '${item.missingApkuk}',
-                    style: AppText.title.copyWith(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w800,
-                      color: AppColors.onAccent,
+          if (item.notes != null) ...[
+            const SizedBox(height: 12),
+            _InfoField(label: 'Catatan', value: item.notes!),
+          ],
+          if (quantity != null) ...[
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF8E1),
+                borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+                border: Border.all(color: AppColors.accentLabel),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.accent,
+                      borderRadius: BorderRadius.circular(
+                        AppSizes.radiusControl,
+                      ),
+                    ),
+                    child: Text(
+                      '$quantity',
+                      style: AppText.title.copyWith(
+                        fontSize: 22,
+                        fontWeight: FontWeight.w800,
+                        color: AppColors.onAccent,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'APKUK perlu dipasang',
-                        style: AppText.label.copyWith(
-                          fontWeight: FontWeight.w800,
-                          color: AppColors.onAccent,
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'APKUK perlu dipasang',
+                          style: AppText.label.copyWith(
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.onAccent,
+                          ),
                         ),
-                      ),
-                      Text(
-                        'Laporan terakhir: terpasang '
-                        '${item.reportedInstalled} bh, '
-                        'kurang ${item.missingApkuk} bh',
-                        style: AppText.caption.copyWith(
-                          fontWeight: FontWeight.w500,
-                          color: const Color(0xFF5C4A00),
+                        Text(
+                          item.lastInstalled == null
+                              ? 'Jumlah kekurangan menurut data APKUK'
+                              : 'Laporan terakhir: terpasang '
+                                    '${item.lastInstalled} bh',
+                          style: AppText.caption.copyWith(
+                            fontWeight: FontWeight.w500,
+                            color: const Color(0xFF5C4A00),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
@@ -297,11 +375,13 @@ class _InfoField extends StatelessWidget {
 class _LocationCard extends StatelessWidget {
   const _LocationCard({
     required this.coordinates,
+    required this.hasCoordinates,
     required this.onCopy,
     required this.onOpenMaps,
   });
 
   final String coordinates;
+  final bool hasCoordinates;
   final VoidCallback onCopy;
   final VoidCallback onOpenMaps;
 
@@ -365,7 +445,7 @@ class _LocationCard extends StatelessWidget {
                     const SizedBox(width: 8),
                     IconButton(
                       tooltip: 'Salin koordinat',
-                      onPressed: onCopy,
+                      onPressed: hasCoordinates ? onCopy : null,
                       style: IconButton.styleFrom(
                         fixedSize: const Size(44, 44),
                         side: const BorderSide(color: AppColors.border),
@@ -385,7 +465,7 @@ class _LocationCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
-                  onPressed: onOpenMaps,
+                  onPressed: hasCoordinates ? onOpenMaps : null,
                   icon: const Icon(Icons.navigation_outlined, size: 20),
                   label: const Text('Buka Google Maps'),
                 ),
@@ -434,6 +514,13 @@ class _HistoryCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text('RIWAYAT', style: AppText.overline),
+          if (entries.isEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Belum ada riwayat.',
+              style: AppText.body.copyWith(color: AppColors.textSecondary),
+            ),
+          ],
           for (final entry in entries) ...[
             const SizedBox(height: 12),
             Row(
@@ -487,7 +574,9 @@ class _ActionBar extends StatelessWidget {
 
   final VoidCallback onComplete;
   final VoidCallback onReschedule;
-  final VoidCallback onAlreadyComplete;
+
+  /// Null bila WO tidak menerima laporan "APKUK sudah lengkap" (mis. P0).
+  final VoidCallback? onAlreadyComplete;
 
   @override
   Widget build(BuildContext context) {
@@ -537,14 +626,16 @@ class _ActionBar extends StatelessWidget {
                       child: const Text('Reschedule'),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: onAlreadyComplete,
-                      style: neutralStyle,
-                      child: const Text('Sudah lengkap'),
+                  if (onAlreadyComplete != null) ...[
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: onAlreadyComplete,
+                        style: neutralStyle,
+                        child: const Text('Sudah lengkap'),
+                      ),
                     ),
-                  ),
+                  ],
                 ],
               ),
             ],

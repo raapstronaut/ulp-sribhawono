@@ -5,12 +5,12 @@ import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../theme/app_theme.dart';
 import '../services/posko_auth.dart';
-import 'posko_session_screen.dart';
+import 'beranda_screen.dart';
 
 /// Artboard desain "1 · Login Tim".
 ///
-/// Login pilot memakai API Laravel. Setelah berhasil, tampilkan identitas
-/// dan roster dari server; Beranda mock tidak dianggap data operasional.
+/// Login memakai API Laravel. Setelah berhasil, buka Beranda yang membaca
+/// WO dari server. Identitas dan roster tim ada di tab Akun.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, this.auth});
 
@@ -58,7 +58,7 @@ class _LoginScreenState extends State<LoginScreen> {
       _passwordController.clear();
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
-          builder: (_) => PoskoSessionScreen(session: session, auth: _auth),
+          builder: (_) => BerandaScreen(session: session, auth: _auth),
         ),
       );
     } on PoskoAuthError catch (error) {

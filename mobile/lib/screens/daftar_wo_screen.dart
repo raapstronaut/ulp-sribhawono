@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 
-import '../mock/mock_work_orders.dart';
+import '../models/work_order.dart';
+import '../services/work_order_read_api.dart';
+import '../services/work_order_source.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_text.dart';
 import '../theme/app_theme.dart';
 import '../widgets/app_bottom_nav.dart';
+import '../widgets/load_state.dart';
 import '../widgets/not_ready.dart';
 import '../widgets/subpage_app_bar.dart';
 import '../widgets/wo_status_chip.dart';
@@ -19,23 +22,25 @@ enum _WoFilter {
 
   final String label;
 
+  /// "Selesai" = semua WO yang sudah ditutup (selesai, diteruskan, dibatalkan).
   bool matches(WorkOrderItem item) => switch (this) {
     _WoFilter.semua => true,
-    _WoFilter.aktif => item.status != WoStatus.selesai,
-    _WoFilter.selesai => item.status == WoStatus.selesai,
+    _WoFilter.aktif => !item.isClosed,
+    _WoFilter.selesai => item.isClosed,
   };
 }
 
-/// Artboard desain "3 · Daftar WO APKUK". Masih memakai data contoh.
+/// Artboard desain "3 · Daftar WO APKUK". WO aktif (urut batas waktu)
+/// lalu riwayat, dari `GET /work-feed`.
 class DaftarWoScreen extends StatefulWidget {
   const DaftarWoScreen({
     super.key,
-    this.items = mockWorkOrders,
-    this.subtitle = mockShiftSubtitle,
-    this.pendingSyncCount = 1,
+    required this.source,
+    required this.subtitle,
+    this.pendingSyncCount = 0,
   });
 
-  final List<WorkOrderItem> items;
+  final WorkOrderSource source;
   final String subtitle;
   final int pendingSyncCount;
 
@@ -45,10 +50,94 @@ class DaftarWoScreen extends StatefulWidget {
 
 class _DaftarWoScreenState extends State<DaftarWoScreen> {
   _WoFilter _filter = _WoFilter.semua;
+  List<WorkOrderItem> _items = const [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final results = await Future.wait([
+        widget.source.active(),
+        widget.source.history(),
+      ]);
+      if (!mounted) return;
+      setState(() => _items = [...results[0], ...results[1]]);
+    } on WorkOrderReadError catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on Exception {
+      if (mounted) setState(() => _error = 'Gagal memuat daftar WO.');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _openDetail(WorkOrderItem item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DetailWoScreen(item: item, source: widget.source),
+      ),
+    );
+    if (mounted) _load();
+  }
+
+  Widget _buildList() {
+    if (_loading && _items.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.all(AppSizes.screenPadding),
+        children: const [LoadingCard('Memuat daftar WO...')],
+      );
+    }
+    if (_error != null) {
+      return ListView(
+        padding: const EdgeInsets.all(AppSizes.screenPadding),
+        children: [ErrorCard(message: _error!, onRetry: _load)],
+      );
+    }
+
+    final visible = _items.where(_filter.matches).toList();
+    if (visible.isEmpty) {
+      return ListView(
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text(
+              'Tidak ada WO pada filter ini.',
+              textAlign: TextAlign.center,
+              style: AppText.body.copyWith(color: AppColors.textSecondary),
+            ),
+          ),
+        ],
+      );
+    }
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(
+        AppSizes.screenPadding,
+        0,
+        AppSizes.screenPadding,
+        12,
+      ),
+      itemCount: visible.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, index) => _WorkOrderCard(
+        item: visible[index],
+        onTap: () => _openDetail(visible[index]),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
-    final visible = widget.items.where(_filter.matches).toList();
+    final hasActive = _items.any((wo) => wo.canAct);
 
     return Scaffold(
       appBar: SubpageAppBar(
@@ -72,7 +161,7 @@ class _DaftarWoScreenState extends State<DaftarWoScreen> {
                   _FilterPill(
                     label:
                         '${filter.label} '
-                        '${widget.items.where(filter.matches).length}',
+                        '${_items.where(filter.matches).length}',
                     selected: filter == _filter,
                     onTap: () => setState(() => _filter = filter),
                   ),
@@ -80,53 +169,24 @@ class _DaftarWoScreenState extends State<DaftarWoScreen> {
             ),
           ),
           Expanded(
-            child: visible.isEmpty
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(32),
-                      child: Text(
-                        'Tidak ada WO pada filter ini.',
-                        textAlign: TextAlign.center,
-                        style: AppText.body.copyWith(
-                          color: AppColors.textSecondary,
-                        ),
-                      ),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSizes.screenPadding,
-                      0,
-                      AppSizes.screenPadding,
-                      12,
-                    ),
-                    itemCount: visible.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 10),
-                    itemBuilder: (context, index) => _WorkOrderCard(
-                      item: visible[index],
-                      onTap: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => DetailWoScreen(item: visible[index]),
-                        ),
-                      ),
-                    ),
-                  ),
+            child: RefreshIndicator(onRefresh: _load, child: _buildList()),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSizes.screenPadding,
-              vertical: 10,
+          if (hasActive)
+            Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSizes.screenPadding,
+                vertical: 10,
+              ),
+              decoration: const BoxDecoration(
+                color: AppColors.surface,
+                border: Border(top: BorderSide(color: AppColors.border)),
+              ),
+              child: OutlinedButton.icon(
+                onPressed: () => showNotReady(context, 'Form reschedule'),
+                icon: const Icon(Icons.calendar_month_outlined, size: 20),
+                label: const Text('Ajukan reschedule sisa WO'),
+              ),
             ),
-            decoration: const BoxDecoration(
-              color: AppColors.surface,
-              border: Border(top: BorderSide(color: AppColors.border)),
-            ),
-            child: OutlinedButton.icon(
-              onPressed: () => showNotReady(context, 'Form reschedule'),
-              icon: const Icon(Icons.calendar_month_outlined, size: 20),
-              label: const Text('Ajukan reschedule sisa WO'),
-            ),
-          ),
         ],
       ),
       bottomNavigationBar: AppBottomNav(
@@ -205,8 +265,9 @@ class _WorkOrderCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isDone = item.status == WoStatus.selesai;
+    final isDone = item.isClosed;
     final isActive = item.status == WoStatus.dikerjakan;
+    final status = item.displayStatus;
     final borderRadius = BorderRadius.circular(AppSizes.radiusCard);
 
     return Opacity(
@@ -227,7 +288,7 @@ class _WorkOrderCard extends StatelessWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                _RouteOrderBadge(order: item.routeOrder, status: item.status),
+                _RouteOrderBadge(order: item.routeOrder, status: status),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -237,7 +298,7 @@ class _WorkOrderCard extends StatelessWidget {
                         children: [
                           Expanded(
                             child: Text(
-                              'Tiang ${item.pole}',
+                              item.title,
                               style: AppText.label.copyWith(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w800,
@@ -245,12 +306,18 @@ class _WorkOrderCard extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(width: 8),
-                          WoStatusChip(item.status),
+                          WoStatusChip(status),
                         ],
                       ),
                       const SizedBox(height: 4),
                       Text(
-                        '${item.feeder} · Kurang ${item.missingApkuk} APKUK',
+                        [
+                          item.feeder,
+                          if (item.targetQuantity != null)
+                            'Kurang ${item.targetQuantity} APKUK'
+                          else
+                            item.workTypeLabel,
+                        ].join(' · '),
                         style: AppText.body.copyWith(
                           fontSize: 13,
                           color: AppColors.textSecondary,
@@ -279,12 +346,13 @@ class _WorkOrderCard extends StatelessWidget {
 class _RouteOrderBadge extends StatelessWidget {
   const _RouteOrderBadge({required this.order, required this.status});
 
-  final int order;
+  /// Null untuk WO yang sudah ditutup: tampil ikon centang.
+  final int? order;
   final WoStatus status;
 
   @override
   Widget build(BuildContext context) {
-    final isDone = status == WoStatus.selesai;
+    final isDone = order == null;
     final ringColor = status.accent;
 
     return Container(
@@ -296,13 +364,15 @@ class _RouteOrderBadge extends StatelessWidget {
         color: isDone ? status.background : AppColors.background,
         border: isDone ? null : Border.all(color: ringColor, width: 2),
       ),
-      child: Text(
-        '$order',
-        style: AppText.body.copyWith(
-          fontWeight: FontWeight.w800,
-          color: isDone ? status.foreground : ringColor,
-        ),
-      ),
+      child: isDone
+          ? Icon(Icons.check_rounded, size: 18, color: status.foreground)
+          : Text(
+              '$order',
+              style: AppText.body.copyWith(
+                fontWeight: FontWeight.w800,
+                color: ringColor,
+              ),
+            ),
     );
   }
 }
