@@ -79,69 +79,40 @@ abstract class PoskoAuth {
   Future<void> logout(PoskoSession session);
 }
 
-/// First-stage Android pilot: real Laravel login, /me and /bootstrap.
-/// No offline login or persistent token yet. HTTP allowed ONLY in debug builds.
+/// Login nyata ke Laravel: `auth/login` → `me` → `bootstrap`, lewat [ApiClient].
+/// Token hanya dipegang [PoskoSession]; tidak pernah dicetak ke log.
 class HttpPoskoAuth implements PoskoAuth {
   HttpPoskoAuth({http.Client? client, String? baseUrl, ApiClient? api})
     : _api = api ?? ApiClient(client: client, baseUrl: baseUrl);
 
   final ApiClient _api;
 
-  Uri _url(String path) {
-    try {
-      return _api.uri(path);
-    } on ApiConfigException catch (e) {
-      throw PoskoAuthError(switch (e.problem) {
-        ApiConfigProblem.missingBaseUrl =>
-          'Alamat API belum diatur. Jalankan Flutter dengan --dart-define=ULP_API_BASE_URL=...',
-        ApiConfigProblem.invalidBaseUrl => 'Alamat API tidak valid.',
-        ApiConfigProblem.insecureInRelease =>
-          'Aplikasi rilis harus memakai HTTPS.',
-      });
-    }
-  }
-
-  Future<Map<String, dynamic>> _request(
-    String method,
-    String path, {
-    Map<String, dynamic>? body,
-    String? token,
+  /// Satu panggilan API, galatnya diterjemahkan menjadi [PoskoAuthError].
+  Future<Map<String, dynamic>> _call(
+    Future<ApiEnvelope<Map<String, dynamic>>> Function() request, {
+    bool isLogin = false,
   }) async {
-    final url = _url(path);
     try {
-      final response = switch (method) {
-        'GET' => await _api.get(url, token: token),
-        'POST' => await _api.postJson(url, token: token, body: body),
-        _ => throw const PoskoAuthError('Metode API tidak didukung.'),
-      };
-
-      final decoded = response.decodeJson();
-      if (decoded is! Map<String, dynamic>) {
-        throw const PoskoAuthError('Respons server tidak sesuai format API.');
-      }
-      if (!response.isSuccess) {
-        var message =
-            ApiResponse.serverMessage(decoded) ?? 'Permintaan gagal.';
-        if (response.statusCode == 401) {
-          message = path == 'auth/login'
-              ? 'Username atau kata sandi salah.'
-              : 'Sesi tidak valid. Silakan login ulang.';
-        }
-        throw PoskoAuthError(message);
-      }
-      return decoded;
-    } on PoskoAuthError {
-      rethrow;
-    } on ApiTimeoutException {
-      throw const PoskoAuthError(
-        'Server tidak merespons. Periksa koneksi lalu coba lagi.',
-      );
+      return (await request()).data;
+    } on ApiHttpException catch (e) {
+      throw PoskoAuthError(switch (e.kind) {
+        // Kontrak: kredensial salah = 422 errors.username; 401 dijaga juga.
+        ApiErrorKind.unauthorized when isLogin =>
+          'Username atau kata sandi salah.',
+        ApiErrorKind.unauthorized => 'Sesi tidak valid. Silakan login ulang.',
+        _ => e.firstError,
+      });
     } on ApiConnectionException {
       throw const PoskoAuthError(
         'Koneksi Laravel gagal. Periksa server, jaringan, dan jika lewat browser, pengaturan CORS.',
       );
-    } on FormatException {
-      throw const PoskoAuthError('Server tidak mengirim JSON yang valid.');
+    } on ApiFormatException {
+      throw const PoskoAuthError('Respons API tidak memiliki data yang valid.');
+    } on ApiException catch (e) {
+      // Konfigurasi alamat dan timeout: pesan bawaan client.
+      throw PoskoAuthError(e.message);
+    } on PoskoAuthError {
+      rethrow;
     } on Exception {
       throw const PoskoAuthError(
         'Koneksi API gagal. Periksa konfigurasi server.',
@@ -149,17 +120,11 @@ class HttpPoskoAuth implements PoskoAuth {
     }
   }
 
-  Map<String, dynamic> _data(Map<String, dynamic> response) {
-    final data = response['data'];
-    if (data is! Map<String, dynamic>) {
-      throw const PoskoAuthError('Respons API tidak memiliki data yang valid.');
-    }
-    return data;
-  }
-
   Future<void> _revoke(String token) async {
     try {
-      await _request('POST', 'auth/logout', token: token);
+      await _call(
+        () => _api.post('auth/logout', token: token, parse: asJsonObject),
+      );
     } on Exception {
       // Best effort: server may be unavailable. Never log or display the token.
     }
@@ -167,16 +132,17 @@ class HttpPoskoAuth implements PoskoAuth {
 
   @override
   Future<PoskoSession> login(String username, String password) async {
-    final login = _data(
-      await _request(
-        'POST',
+    final login = await _call(
+      () => _api.post(
         'auth/login',
-        body: {
+        json: {
           'username': username.trim(),
           'password': password,
-          'device_name': 'ULP-Sribawono-Flutter-Pilot',
+          'device_name': 'ULP-Sribhawono-Flutter',
         },
+        parse: asJsonObject,
       ),
+      isLogin: true,
     );
     final token = login['token'];
     if (token is! String || token.isEmpty) {
@@ -193,11 +159,15 @@ class HttpPoskoAuth implements PoskoAuth {
         throw const PoskoAuthError('Akun belum terhubung ke POSKO yang valid.');
       }
 
-      final me = _data(await _request('GET', 'me', token: token));
+      final me = await _call(
+        () => _api.get('me', token: token, parse: asJsonObject),
+      );
       if (me['role'] != 'POSKO' || me['id'] != account['id']) {
         throw const PoskoAuthError('Identitas akun tidak cocok dengan server.');
       }
-      final bootstrap = _data(await _request('GET', 'bootstrap', token: token));
+      final bootstrap = await _call(
+        () => _api.get('bootstrap', token: token, parse: asJsonObject),
+      );
       final bootstrapTeam = bootstrap['team'];
       if (bootstrapTeam is! Map || bootstrapTeam['id'] != team['id']) {
         throw const PoskoAuthError(
@@ -213,6 +183,8 @@ class HttpPoskoAuth implements PoskoAuth {
 
   @override
   Future<void> logout(PoskoSession session) async {
-    await _request('POST', 'auth/logout', token: session.token);
+    await _call(
+      () => _api.post('auth/logout', token: session.token, parse: asJsonObject),
+    );
   }
 }

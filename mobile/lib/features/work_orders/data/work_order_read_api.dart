@@ -65,7 +65,10 @@ class LiveWorkOrder {
       id: _label(value['id']),
       code: _label(value['code']),
       status: _label(value['status']),
-      statusLabel: _label(value['status_label'], fallback: _label(value['status'])),
+      statusLabel: _label(
+        value['status_label'],
+        fallback: _label(value['status']),
+      ),
       workType: _label(value['work_type']),
       teamType: _label(value['team_type']),
       targetLabel: _label(target['label']),
@@ -83,8 +86,8 @@ class LiveWorkOrder {
           : _asInt(target['apkuk_target_quantity'], 0),
       reportTypes: value['report_types'] is List
           ? (value['report_types'] as List)
-              .map((e) => e.toString())
-              .toList(growable: false)
+                .map((e) => e.toString())
+                .toList(growable: false)
           : const [],
     );
   }
@@ -129,56 +132,42 @@ class LiveWorkOrderDetail {
 
 class WorkOrderReadApi {
   WorkOrderReadApi({http.Client? client, String? baseUrl, ApiClient? api})
-      : _api = api ?? ApiClient(client: client, baseUrl: baseUrl);
+    : _api = api ?? ApiClient(client: client, baseUrl: baseUrl);
 
   final ApiClient _api;
 
-  Uri _uri(String path, [Map<String, String>? query]) {
+  /// Satu GET lewat [ApiClient]; galat diterjemahkan menjadi [WorkOrderReadError].
+  Future<ApiEnvelope<T>> _read<T>(
+    String path,
+    String token,
+    T Function(Object? data) parse, [
+    Map<String, String>? query,
+  ]) async {
     try {
-      return _api.uri(path, query);
-    } on ApiConfigException catch (e) {
-      throw WorkOrderReadError(switch (e.problem) {
-        ApiConfigProblem.missingBaseUrl =>
-          'Alamat API belum diatur. Gunakan --dart-define=ULP_API_BASE_URL=...',
-        ApiConfigProblem.invalidBaseUrl => 'Alamat API Laravel tidak valid.',
-        ApiConfigProblem.insecureInRelease =>
-          'Aplikasi rilis harus menggunakan HTTPS.',
+      return await _api.get(path, token: token, query: query, parse: parse);
+    } on ApiHttpException catch (e) {
+      throw WorkOrderReadError(switch (e.kind) {
+        ApiErrorKind.unauthorized =>
+          'Sesi berakhir. Logout lalu login kembali.',
+        ApiErrorKind.accountDisabled => e.message,
+        ApiErrorKind.forbidden ||
+        ApiErrorKind.notFound => 'Data tidak tersedia untuk akun POSKO ini.',
+        ApiErrorKind.server => 'Server Laravel sedang mengalami masalah.',
+        ApiErrorKind.tooManyRequests => e.message,
+        _ => 'Permintaan gagal (HTTP ${e.statusCode}).',
       });
-    }
-  }
-
-  Future<Map<String, dynamic>> _read(Uri url, String token) async {
-    try {
-      final response = await _api.get(url, token: token);
-
-      if (response.statusCode == 401) {
-        throw const WorkOrderReadError('Sesi berakhir. Logout lalu login kembali.');
-      }
-      if (response.statusCode == 403 || response.statusCode == 404) {
-        throw const WorkOrderReadError('Data tidak tersedia untuk akun POSKO ini.');
-      }
-      if (response.statusCode >= 500) {
-        throw const WorkOrderReadError('Server Laravel sedang mengalami masalah.');
-      }
-      if (!response.isSuccess) {
-        throw WorkOrderReadError('Permintaan gagal (HTTP ${response.statusCode}).');
-      }
-
-      final decoded = response.decodeJson();
-      if (decoded is! Map<String, dynamic>) {
-        throw const WorkOrderReadError('Format respons Work Order tidak sesuai.');
-      }
-      return decoded;
-    } on WorkOrderReadError {
-      rethrow;
+    } on ApiConfigException catch (e) {
+      throw WorkOrderReadError(e.message);
     } on ApiTimeoutException {
       throw const WorkOrderReadError('Koneksi timeout. Coba muat ulang.');
     } on ApiConnectionException {
       throw const WorkOrderReadError(
         'Tidak bisa menghubungi Laravel. Periksa server, alamat API, dan CORS jika memakai Edge.',
       );
-    } on FormatException {
-      throw const WorkOrderReadError('Server tidak mengirim JSON yang valid.');
+    } on ApiFormatException {
+      throw const WorkOrderReadError('Format respons Work Order tidak sesuai.');
+    } on WorkOrderReadError {
+      rethrow;
     } on Exception {
       throw const WorkOrderReadError('Gagal membaca Work Order dari Laravel.');
     }
@@ -192,19 +181,20 @@ class WorkOrderReadApi {
     if (scope != 'active' && scope != 'history') {
       throw const WorkOrderReadError('Filter pekerjaan tidak valid.');
     }
-    final json = await _read(_uri('work-feed', {
-      'scope': scope,
-      'page': '$page',
-    }), token);
-    final raw = json['data'];
-    if (raw is! List) {
-      throw const WorkOrderReadError('Daftar pekerjaan tidak tersedia.');
-    }
-    final meta = _asMap(json['meta']);
+    final result = await _read(
+      'work-feed',
+      token,
+      (data) => data is List
+          ? data
+          : throw const WorkOrderReadError('Daftar pekerjaan tidak tersedia.'),
+      {'scope': scope, 'page': '$page'},
+    );
+    final raw = result.data;
+    final meta = result.meta;
     return LiveWorkOrderPage(
-      items: raw.map((entry) => LiveWorkOrder.fromJson(
-        _asMap(entry),
-      )).toList(growable: false),
+      items: raw
+          .map((entry) => LiveWorkOrder.fromJson(_asMap(entry)))
+          .toList(growable: false),
       page: _asInt(meta['page'], page),
       lastPage: _asInt(meta['last_page'], page),
       total: _asInt(meta['total'], raw.length),
@@ -215,20 +205,21 @@ class WorkOrderReadApi {
     if (!RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)) {
       throw const WorkOrderReadError('ID pekerjaan tidak valid.');
     }
-    final json = await _read(_uri('work-orders/$id'), token);
-    final raw = json['data'];
-    if (raw is! Map<String, dynamic>) {
-      throw const WorkOrderReadError('Detail pekerjaan tidak tersedia.');
-    }
-    return LiveWorkOrderDetail.fromJson(raw);
+    final result = await _read(
+      'work-orders/$id',
+      token,
+      (data) => data is Map<String, dynamic>
+          ? data
+          : throw const WorkOrderReadError('Detail pekerjaan tidak tersedia.'),
+    );
+    return LiveWorkOrderDetail.fromJson(result.data);
   }
 
   void close() => _api.close();
 }
 
-Map<String, dynamic> _asMap(Object? value) => value is Map
-    ? Map<String, dynamic>.from(value)
-    : <String, dynamic>{};
+Map<String, dynamic> _asMap(Object? value) =>
+    value is Map ? Map<String, dynamic>.from(value) : <String, dynamic>{};
 
 List<Map<String, dynamic>> _asListOfMaps(Object? value) => value is List
     ? value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
@@ -236,15 +227,16 @@ List<Map<String, dynamic>> _asListOfMaps(Object? value) => value is List
 
 String _label(Object? value, {String fallback = '-'}) =>
     (value == null || value.toString().trim().isEmpty)
-        ? fallback
-        : value.toString();
+    ? fallback
+    : value.toString();
 
 String? _optional(Object? value) =>
-    (value == null || value.toString().trim().isEmpty) ? null : value.toString();
+    (value == null || value.toString().trim().isEmpty)
+    ? null
+    : value.toString();
 
-double? _asDouble(Object? value) => value is num
-    ? value.toDouble()
-    : double.tryParse(value?.toString() ?? '');
+double? _asDouble(Object? value) =>
+    value is num ? value.toDouble() : double.tryParse(value?.toString() ?? '');
 
 int _asInt(Object? value, int fallback) => value is num
     ? value.toInt()
