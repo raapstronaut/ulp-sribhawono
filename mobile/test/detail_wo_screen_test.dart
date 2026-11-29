@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/features/reports/screens/work_report_screen.dart';
 import 'package:mobile/models/work_order.dart';
 import 'package:mobile/screens/detail_wo_screen.dart';
 import 'package:mobile/services/work_order_read_api.dart';
@@ -167,7 +168,19 @@ void main() {
 
     await tester.tap(find.text('Laporkan selesai'));
     await tester.pump();
-    expect(find.text('Form laporan selesai belum tersedia'), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 500));
+    final form = tester.widget<WorkReportScreen>(find.byType(WorkReportScreen));
+    expect(form.reportType, 'PEMASANGAN_SELESAI');
+  });
+
+  testWidgets('Sudah lengkap membuka form foto bukti', (tester) async {
+    await pumpDetail(tester, activeWo);
+
+    await tester.tap(find.text('Sudah lengkap'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    final form = tester.widget<WorkReportScreen>(find.byType(WorkReportScreen));
+    expect(form.reportType, 'TEMUAN_SUDAH_LENGKAP');
   });
 
   testWidgets('WO selesai tidak punya tindakan', (tester) async {

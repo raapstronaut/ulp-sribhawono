@@ -13,6 +13,7 @@ import 'package:mobile/shared/widgets/load_state.dart';
 import 'package:mobile/shared/widgets/not_ready.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
 import 'package:mobile/app/session_gate.dart';
+import 'package:mobile/features/reports/screens/work_report_screen.dart';
 
 Future<bool> _openExternally(Uri uri) =>
     launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -69,6 +70,13 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  /// Form laporan sesuai jenis laporan (foto BEFORE/AFTER atau bukti).
+  Future<void> _openReport(String reportType) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => WorkReportScreen(item: _item, reportType: reportType),
+    ),
+  );
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
@@ -143,10 +151,10 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
       ),
       bottomNavigationBar: item.canAct
           ? _ActionBar(
-              onComplete: () => showNotReady(context, 'Form laporan selesai'),
+              onComplete: () => _openReport(item.completionReportType),
               onReschedule: () => showNotReady(context, 'Form reschedule'),
               onAlreadyComplete: item.canReportAlreadyComplete
-                  ? () => showNotReady(context, 'Laporan APKUK sudah lengkap')
+                  ? () => _openReport('TEMUAN_SUDAH_LENGKAP')
                   : null,
             )
           : null,

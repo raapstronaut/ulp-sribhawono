@@ -108,6 +108,13 @@ class WorkOrderItem {
       status == WoStatus.dijadwalkanUlang ||
       status == WoStatus.dikerjakan;
 
+  /// Jenis laporan "selesai" sesuai work type: APKUK = pemasangan,
+  /// lainnya (P0, HARSUS, ROW) = pekerjaan selesai.
+  String get completionReportType =>
+      reportTypes.contains('PEMASANGAN_SELESAI') || isApkuk
+      ? 'PEMASANGAN_SELESAI'
+      : 'PEKERJAAN_SELESAI';
+
   bool get canReportAlreadyComplete =>
       reportTypes.contains('TEMUAN_SUDAH_LENGKAP');
 

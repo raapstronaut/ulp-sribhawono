@@ -1,5 +1,7 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:mobile/core/media/photo_capture.dart';
+import 'package:mobile/core/media/photo_store.dart';
 import 'package:mobile/core/storage/outbox_store.dart';
 import 'package:mobile/core/storage/session_store.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
@@ -17,7 +19,10 @@ class AppServices {
     required this.sessions,
     required this.workOrdersFor,
     this.outbox = const EmptyOutboxStore(),
-  });
+    PhotoStore? photos,
+    PhotoCapture? camera,
+  }) : photos = photos ?? PhotoStore(),
+       camera = camera ?? CameraPhotoCapture();
 
   /// Implementasi nyata: API Laravel dari `--dart-define=ULP_API_BASE_URL`,
   /// sesi terenkripsi di Android Keystore.
@@ -32,6 +37,12 @@ class AppServices {
 
   /// Antrean laporan offline per akun (Tahap 3; sekarang selalu kosong).
   final OutboxStore outbox;
+
+  /// Foto laporan/temuan yang tersimpan permanen per akun dan draf.
+  final PhotoStore photos;
+
+  /// Kamera HP (palsu di tes).
+  final PhotoCapture camera;
 
   /// Repository WO untuk token sesi yang sedang login. Dibuat ulang per
   /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.
