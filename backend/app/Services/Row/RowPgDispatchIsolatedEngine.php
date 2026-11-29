@@ -52,6 +52,9 @@ final class RowPgDispatchIsolatedEngine
     public function runInIsolatedPostgresTest(string $date): array
     {
         $this->assertConfiguredForIsolatedTest();
+        if (DB::transactionLevel() !== 0) {
+            throw new RuntimeException('V14 ROW PG DITOLAK: transaksi sudah aktif.');
+        }
         $parsed = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
         if (! preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)
             || $parsed === false || $parsed->format('Y-m-d') !== $date) {
@@ -68,7 +71,8 @@ final class RowPgDispatchIsolatedEngine
 
             // Serialize V14 test dispatchers across dates and teams, including
             // their WO code sequence. Transaction-scoped lock auto-releases.
-            // This lock is NOT yet shared by the existing manual WO path.
+            // Manual ROW writers share this lock. Concurrency still needs PG proof.
+            DB::statement("SET LOCAL lock_timeout = '5s'");
             app(RowPointConflictGuard::class)->lock();
 
             // Match RowInspectionPlanService::save lock order: finding then plan.
@@ -81,6 +85,10 @@ final class RowPgDispatchIsolatedEngine
                 ->orderBy('inspection_finding_id')->lockForUpdate()->get(['inspection_finding_id']);
             FieldTeam::query()->where('role', WorkOrder::TEAM_ROW)
                 ->orderBy('id')->lockForUpdate()->get(['id']);
+
+            if (CarbonImmutable::parse($date, 'Asia/Jakarta')->endOfDay()->lt(CarbonImmutable::now('Asia/Jakarta'))) {
+                throw new LogicException('Tanggal ROW sudah berakhir; tidak boleh menerbitkan WO.');
+            }
 
             // Preview is recomputed under the locks: never trust browser data.
             $preview = $this->planner->preview($date, $this->plans->assignments());
@@ -100,24 +108,36 @@ final class RowPgDispatchIsolatedEngine
      */
     public function assertConfiguredForIsolatedTest(): void
     {
-        $connection = (string) config('database.default');
-        $cfg = (array) config('database.connections.'.$connection, []);
-        if (! app()->environment('testing')
-            || $connection !== 'pgsql'
-            || ($cfg['driver'] ?? null) !== 'pgsql'
-            || ($cfg['database'] ?? null) !== self::TEST_DATABASE
-            || ! in_array((string) ($cfg['host'] ?? ''), ['127.0.0.1', 'localhost', '::1'], true)
-            || (string) ($cfg['port'] ?? '') !== '5432'
-            || filled($cfg['url'] ?? null)
+        $cfg = (array) config('database.connections.pgsql', []);
+        if (PHP_SAPI !== 'cli'
+            || ! app()->environment('testing')
+            || config('database.default') !== 'pgsql'
+            || ! $this->isIsolatedPgConfiguration($cfg)
             || (string) getenv('DB_URL') !== ''
             || (string) getenv('DATABASE_URL') !== ''
             || config('row.pg_concurrency_test_enabled') !== true
             || (string) getenv('ROW_PG_CONCURRENCY_TEST_APPROVED') !== self::REQUIRED_OPT_IN) {
             throw new RuntimeException(
-                'V14 ROW PG DITOLAK: hanya APP_ENV testing + database ulp_row_concurrency_test ' .
+                'V14 ROW PG DITOLAK: hanya CLI testing + database ulp_row_concurrency_test ' .
                 'localhost:5432 + dua izin uji eksplisit; database operasional tidak diizinkan.'
             );
         }
+        // A resolved connection can predate changes to the runtime configuration.
+        if (! $this->isIsolatedPgConfiguration(DB::connection()->getConfig())) {
+            throw new RuntimeException('V14 ROW PG DITOLAK: konfigurasi koneksi aktual berbeda.');
+        }
+    }
+
+    private function isIsolatedPgConfiguration(array $cfg): bool
+    {
+        return ($cfg['driver'] ?? null) === 'pgsql'
+            && ($cfg['database'] ?? null) === self::TEST_DATABASE
+            && in_array($cfg['host'] ?? null, ['127.0.0.1', 'localhost', '::1'], true)
+            && (string) ($cfg['port'] ?? '') === '5432'
+            && ! filled($cfg['url'] ?? null)
+            && ! array_key_exists('read', $cfg) && ! array_key_exists('write', $cfg)
+            && ($cfg['search_path'] ?? null) === 'public'
+            && ($cfg['prefix'] ?? '') === '';
     }
 
     private function assertActualIsolatedServer(): void
@@ -128,12 +148,13 @@ final class RowPgDispatchIsolatedEngine
         }
         $server = DB::selectOne("SELECT current_database() AS db_name,
             host(inet_server_addr()) AS ip, inet_server_port() AS port,
-            current_schema() AS schema_name, current_setting('transaction_read_only') AS read_only");
+            current_schema() AS schema_name, current_setting('transaction_read_only') AS read_only,
+            current_setting('transaction_isolation') AS isolation", [], false);
         if ($server === null || $server->db_name !== self::TEST_DATABASE
             || ! in_array((string) $server->ip, ['127.0.0.1', '::1'], true)
             || (int) $server->port !== 5432
             || $server->schema_name !== 'public'
-            || $server->read_only !== 'off') {
+            || $server->read_only !== 'off' || $server->isolation !== 'read committed') {
             throw new RuntimeException('V14 ROW PG DITOLAK: identitas server, skema, atau transaksi tidak sesuai.');
         }
     }
