@@ -12,6 +12,7 @@ import 'package:mobile/shared/widgets/not_ready.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/features/work_orders/screens/detail_wo_screen.dart';
+import 'package:mobile/app/session_gate.dart';
 
 enum _WoFilter {
   semua('Semua'),
@@ -73,6 +74,11 @@ class _DaftarWoScreenState extends State<DaftarWoScreen> {
       if (!mounted) return;
       setState(() => _items = [...results[0], ...results[1]]);
     } on WorkOrderReadError catch (e) {
+      if (e.sessionInvalid && mounted) {
+        // Token tidak berlaku / akun nonaktif: akhiri sesi, kembali ke Login.
+        await endSessionAndShowLogin(context, e.message);
+        return;
+      }
       if (mounted) setState(() => _error = e.message);
     } on Exception {
       if (mounted) setState(() => _error = 'Gagal memuat daftar WO.');

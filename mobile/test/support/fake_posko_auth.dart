@@ -15,6 +15,8 @@ const _teamNames = {
 FieldSession fakeSession({
   String username = 'posko_jabung',
   String role = 'POSKO',
+  String token = 'fake-token-never-used-on-network',
+  int id = 1,
 }) {
   final isPosko = role == 'POSKO';
   final team = {
@@ -24,8 +26,8 @@ FieldSession fakeSession({
     'posko_id': isPosko ? 'test-posko' : null,
   };
   return FieldSession(
-    token: 'fake-token-never-used-on-network',
-    account: {'id': 1, 'username': username, 'role': role, 'team': team},
+    token: token,
+    account: {'id': id, 'username': username, 'role': role, 'team': team},
     bootstrap: {
       'team': team,
       'current_shift': testShift,
@@ -50,13 +52,50 @@ FieldSession fakeSession({
 /// Auth palsu. [role] meniru role yang dikirim server untuk akun tersebut.
 /// [pending] membuat login menunggu sampai di-complete (untuk tes loading).
 class FakePoskoAuth implements FieldAuth {
-  FakePoskoAuth({this.shouldFail = false, this.role = 'POSKO', this.pending});
+  FakePoskoAuth({
+    this.shouldFail = false,
+    this.role = 'POSKO',
+    this.pending,
+    this.refreshFailure,
+    this.logoutFailure,
+    this.perUserToken = false,
+  });
+
+  /// Token dan ID akun berbeda per username (untuk tes ganti akun).
+  final bool perUserToken;
 
   final bool shouldFail;
   final String role;
   final Completer<void>? pending;
+
+  /// Bila diisi, [refresh] (pemulihan sesi) gagal dengan penyebab ini.
+  final FieldAuthFailure? refreshFailure;
+
+  /// Bila diisi, [logout] gagal dengan penyebab ini.
+  final FieldAuthFailure? logoutFailure;
   int loginCalls = 0;
   int logoutCalls = 0;
+  int refreshCalls = 0;
+
+  @override
+  Future<FieldSession> refresh(FieldSession stored) async {
+    refreshCalls++;
+    final failure = refreshFailure;
+    if (failure != null) {
+      throw FieldAuthError(switch (failure) {
+        FieldAuthFailure.accountDisabled => 'Akun tidak berhak memakai aplikasi lapangan atau sudah dinonaktifkan.',
+        FieldAuthFailure.identityChanged => HttpFieldAuth.identityChanged,
+        FieldAuthFailure.network => 'Koneksi Laravel gagal.',
+        _ => 'Sesi tidak valid. Silakan login ulang.',
+      }, failure: failure);
+    }
+    // Server mengirim data terbaru (mis. shift baru) dengan token yang sama.
+    return FieldSession(
+      token: stored.token,
+      account: stored.account,
+      bootstrap: {...stored.bootstrap, 'refreshed': true},
+    );
+  }
 
   @override
   Future<FieldSession> login(String username, String password) async {
@@ -65,9 +104,23 @@ class FakePoskoAuth implements FieldAuth {
     if (shouldFail) {
       throw const FieldAuthError('Username atau kata sandi salah.');
     }
+    if (perUserToken) {
+      return fakeSession(
+        username: username,
+        role: role,
+        token: 'token-$username',
+        id: username.hashCode,
+      );
+    }
     return fakeSession(username: username, role: role);
   }
 
   @override
-  Future<void> logout(FieldSession session) async => logoutCalls++;
+  Future<void> logout(FieldSession session) async {
+    logoutCalls++;
+    final failure = logoutFailure;
+    if (failure != null) {
+      throw FieldAuthError('Logout gagal ($failure).', failure: failure);
+    }
+  }
 }

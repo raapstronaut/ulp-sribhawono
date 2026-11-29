@@ -77,6 +77,7 @@ class FakeWorkOrderSource implements WorkOrderSource {
     List<WorkOrderItem>? active,
     List<WorkOrderItem>? history,
     this.error,
+    this.sessionInvalid = false,
   }) : activeItems = active ?? sampleActive,
        historyItems = history ?? sampleHistory;
 
@@ -85,10 +86,15 @@ class FakeWorkOrderSource implements WorkOrderSource {
 
   /// Bila diisi, semua permintaan gagal dengan pesan ini.
   final String? error;
+
+  /// Galat [error] dianggap 401/akun nonaktif (sesi harus diakhiri).
+  final bool sessionInvalid;
   int detailCalls = 0;
 
   void _maybeFail() {
-    if (error != null) throw WorkOrderReadError(error!);
+    if (error != null) {
+      throw WorkOrderReadError(error!, sessionInvalid: sessionInvalid);
+    }
   }
 
   @override

@@ -9,6 +9,7 @@ import 'support/fake_posko_auth.dart';
 void main() {
   testWidgets('aplikasi dibuka di layar login tim', (tester) async {
     await tester.pumpWidget(const UlpSribhawonoApp());
+    await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai
 
     expect(find.text('Operasional Lapangan'), findsOneWidget);
     expect(find.text('Masuk akun tim'), findsOneWidget);
@@ -17,6 +18,7 @@ void main() {
 
   testWidgets('login menolak isian kosong', (tester) async {
     await tester.pumpWidget(const UlpSribhawonoApp());
+    await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai
 
     await tester.tap(find.text('Masuk'));
     await tester.pump();
@@ -43,6 +45,7 @@ void main() {
   });
   testWidgets('tombol mata menampilkan kata sandi', (tester) async {
     await tester.pumpWidget(const UlpSribhawonoApp());
+    await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai
 
     EditableText passwordField() =>
         tester.widget<EditableText>(find.byType(EditableText).at(1));

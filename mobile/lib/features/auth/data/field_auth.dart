@@ -5,10 +5,29 @@ import 'package:mobile/features/auth/data/field_role.dart';
 
 export 'package:mobile/features/auth/data/field_role.dart';
 
+/// Penyebab galat auth, untuk menentukan tindakan aplikasi.
+enum FieldAuthFailure {
+  /// Token ditolak server (401): sesi berakhir, login ulang akun yang sama.
+  invalidToken,
+
+  /// Akun atau tim dinonaktifkan Admin (403 `errors.auth`).
+  accountDisabled,
+
+  /// Akun di server tidak lagi sama dengan sesi tersimpan (role/tim/ID).
+  identityChanged,
+
+  /// Tanpa jaringan, timeout, 5xx, atau 429: server belum bisa dihubungi.
+  network,
+
+  /// Lainnya (kredensial salah, validasi, data tidak sah).
+  other,
+}
+
 /// Galat login/logout dengan pesan yang layak ditampilkan ke petugas.
 class FieldAuthError implements Exception {
-  const FieldAuthError(this.message);
+  const FieldAuthError(this.message, {this.failure = FieldAuthFailure.other});
   final String message;
+  final FieldAuthFailure failure;
   @override
   String toString() => message;
 }
@@ -55,6 +74,15 @@ class FieldSession {
   /// tidak pernah mengembalikan sesi dengan role tidak dikenal.
   FieldRole? get role => FieldRole.fromApi(account['role']);
 
+  /// Kunci pemilik data lokal (outbox, cache): ID akun dari server.
+  String get accountKey => 'account:${account['id']}';
+
+  /// ID tim dari server.
+  Object? get teamId {
+    final team = account['team'];
+    return team is Map ? team['id'] : null;
+  }
+
   String get username => (account['username'] ?? '-').toString();
   String get teamName {
     final team = bootstrap['team'];
@@ -98,6 +126,11 @@ class FieldSession {
 abstract class FieldAuth {
   Future<FieldSession> login(String username, String password);
   Future<void> logout(FieldSession session);
+
+  /// Memeriksa sesi tersimpan ke server (`me` + `bootstrap`) saat aplikasi
+  /// dibuka. Mengembalikan sesi dengan data akun/tim/shift terbaru, atau
+  /// melempar [FieldAuthError] dengan [FieldAuthFailure] yang sesuai.
+  Future<FieldSession> refresh(FieldSession stored);
 }
 
 /// Login nyata ke Laravel untuk POSKO, HARSUS, INSPEKSI, dan ROW:
@@ -127,22 +160,34 @@ class HttpFieldAuth implements FieldAuth {
     try {
       return (await request()).data;
     } on ApiHttpException catch (e) {
-      throw FieldAuthError(switch (e.kind) {
-        // Kontrak: kredensial salah = 422 errors.username; 401 dijaga juga.
-        ApiErrorKind.unauthorized when isLogin =>
-          'Username atau kata sandi salah.',
-        ApiErrorKind.unauthorized => 'Sesi tidak valid. Silakan login ulang.',
-        // 403 errors.auth: akun/tim dinonaktifkan Admin (pesan server).
-        _ => e.firstError,
-      });
+      // Kontrak: kredensial salah = 422 errors.username; 401 dijaga juga.
+      if (e.kind == ApiErrorKind.unauthorized && isLogin) {
+        throw const FieldAuthError('Username atau kata sandi salah.');
+      }
+      throw FieldAuthError(
+        e.kind == ApiErrorKind.unauthorized
+            ? 'Sesi tidak valid. Silakan login ulang.'
+            // 403 errors.auth: akun/tim dinonaktifkan Admin (pesan server).
+            : e.firstError,
+        failure: switch (e.kind) {
+          ApiErrorKind.unauthorized => FieldAuthFailure.invalidToken,
+          ApiErrorKind.accountDisabled => FieldAuthFailure.accountDisabled,
+          ApiErrorKind.server ||
+          ApiErrorKind.tooManyRequests => FieldAuthFailure.network,
+          _ => FieldAuthFailure.other,
+        },
+      );
     } on ApiConnectionException {
       throw const FieldAuthError(
         'Koneksi Laravel gagal. Periksa server, jaringan, dan jika lewat browser, pengaturan CORS.',
+        failure: FieldAuthFailure.network,
       );
+    } on ApiTimeoutException catch (e) {
+      throw FieldAuthError(e.message, failure: FieldAuthFailure.network);
     } on ApiFormatException {
       throw const FieldAuthError('Respons API tidak memiliki data yang valid.');
     } on ApiException catch (e) {
-      // Konfigurasi alamat dan timeout: pesan bawaan client.
+      // Konfigurasi alamat: pesan bawaan client.
       throw FieldAuthError(e.message);
     } on FieldAuthError {
       rethrow;
@@ -243,5 +288,48 @@ class HttpFieldAuth implements FieldAuth {
     await _call(
       () => _api.post('auth/logout', token: session.token, parse: asJsonObject),
     );
+  }
+
+  static const identityChanged =
+      'Akun di server sudah berubah (role atau tim). Silakan login ulang.';
+
+  @override
+  Future<FieldSession> refresh(FieldSession stored) async {
+    final token = stored.token;
+    final me = await _call(
+      () => _api.get('me', token: token, parse: asJsonObject),
+    );
+    final role = FieldRole.fromApi(me['role']);
+    final team = me['team'];
+    final storedTeam = stored.account['team'];
+    final sameIdentity =
+        me['id'] == stored.account['id'] &&
+        role != null &&
+        role == stored.role &&
+        team is Map &&
+        storedTeam is Map &&
+        team['id'] == storedTeam['id'] &&
+        (role != FieldRole.posko || team['posko_id'] == storedTeam['posko_id']);
+    if (!sameIdentity) {
+      // Akun dipindah tim/role oleh Admin: jangan pakai sesi lama.
+      await _revoke(token);
+      throw const FieldAuthError(
+        identityChanged,
+        failure: FieldAuthFailure.identityChanged,
+      );
+    }
+
+    final bootstrap = await _call(
+      () => _api.get('bootstrap', token: token, parse: asJsonObject),
+    );
+    final bootstrapTeam = bootstrap['team'];
+    if (bootstrapTeam is! Map || bootstrapTeam['id'] != team['id']) {
+      await _revoke(token);
+      throw const FieldAuthError(
+        identityChanged,
+        failure: FieldAuthFailure.identityChanged,
+      );
+    }
+    return FieldSession(token: token, account: me, bootstrap: bootstrap);
   }
 }

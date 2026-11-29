@@ -12,11 +12,16 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 ///
 /// Satu login untuk POSKO, HARSUS, INSPEKSI, dan ROW. Pengguna tidak memilih
 /// role; role dan tim dibaca dari server, lalu beranda dipilih oleh
-/// [homeForSession]. ADMIN ditolak.
+/// [homeForSession]. ADMIN ditolak. Sesi disimpan terenkripsi lewat
+/// `SessionManager` agar pulih saat aplikasi dibuka lagi.
 class LoginScreen extends StatefulWidget {
-  const LoginScreen({super.key, this.auth});
+  const LoginScreen({super.key, this.auth, this.initialMessage});
 
   final FieldAuth? auth;
+
+  /// Pesan saat dibuka karena sesi berakhir (token tidak berlaku, akun
+  /// nonaktif, akun berubah), mis. dari [SessionGate].
+  final String? initialMessage;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -35,6 +40,7 @@ class _LoginScreenState extends State<LoginScreen> {
   void initState() {
     super.initState();
     _auth = widget.auth ?? AppScope.of(context).auth;
+    _error = widget.initialMessage;
   }
 
   @override
@@ -63,7 +69,8 @@ class _LoginScreenState extends State<LoginScreen> {
         throw const FieldAuthError(HttpFieldAuth.unknownRole);
       }
       if (!mounted) return;
-      await AppScope.of(context).sessions.save(session.toJson());
+      // Hanya token dan data akun server yang disimpan; password tidak.
+      await AppScope.of(context).sessionManager(_auth).saveAfterLogin(session);
       if (!mounted) return;
       _passwordController.clear();
       Navigator.of(context).pushReplacement(

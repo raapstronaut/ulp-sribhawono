@@ -17,6 +17,7 @@ import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/features/work_orders/screens/daftar_wo_screen.dart';
 import 'package:mobile/features/work_orders/screens/detail_wo_screen.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
+import 'package:mobile/app/session_gate.dart';
 
 /// Artboard desain "2 · Beranda Shift". Data dari API Laravel:
 /// tim dan shift dari `bootstrap`, progres dari `work-feed`.
@@ -82,6 +83,11 @@ class _BerandaScreenState extends State<BerandaScreen> {
       if (!mounted) return;
       setState(() => _data = _build(results[0], results[1]));
     } on WorkOrderReadError catch (e) {
+      if (e.sessionInvalid && mounted) {
+        // Token tidak berlaku / akun nonaktif: akhiri sesi, kembali ke Login.
+        await endSessionAndShowLogin(context, e.message);
+        return;
+      }
       if (mounted) setState(() => _error = e.message);
     } on Exception {
       if (mounted) setState(() => _error = 'Gagal memuat pekerjaan.');

@@ -32,6 +32,7 @@ Future<MemorySessionStore> _pumpApp(WidgetTester tester, FieldAuth auth) async {
       ),
     ),
   );
+  await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai
   return sessions;
 }
 

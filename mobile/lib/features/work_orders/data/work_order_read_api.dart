@@ -4,8 +4,12 @@ import 'package:mobile/core/api/api_client.dart';
 
 /// Read-only Work Order API for the POSKO pilot. No POST/PUT/DELETE methods.
 class WorkOrderReadError implements Exception {
-  const WorkOrderReadError(this.message);
+  const WorkOrderReadError(this.message, {this.sessionInvalid = false});
   final String message;
+
+  /// Token tidak berlaku (401) atau akun dinonaktifkan (403 `errors.auth`):
+  /// sesi harus diakhiri dan pengguna kembali ke Login.
+  final bool sessionInvalid;
 
   @override
   String toString() => message;
@@ -146,16 +150,20 @@ class WorkOrderReadApi {
     try {
       return await _api.get(path, token: token, query: query, parse: parse);
     } on ApiHttpException catch (e) {
-      throw WorkOrderReadError(switch (e.kind) {
-        ApiErrorKind.unauthorized =>
-          'Sesi berakhir. Logout lalu login kembali.',
-        ApiErrorKind.accountDisabled => e.message,
-        ApiErrorKind.forbidden ||
-        ApiErrorKind.notFound => 'Data tidak tersedia untuk akun POSKO ini.',
-        ApiErrorKind.server => 'Server Laravel sedang mengalami masalah.',
-        ApiErrorKind.tooManyRequests => e.message,
-        _ => 'Permintaan gagal (HTTP ${e.statusCode}).',
-      });
+      throw WorkOrderReadError(
+        switch (e.kind) {
+          ApiErrorKind.unauthorized => 'Sesi berakhir. Silakan login ulang.',
+          ApiErrorKind.accountDisabled => e.message,
+          ApiErrorKind.forbidden ||
+          ApiErrorKind.notFound => 'Data tidak tersedia untuk akun POSKO ini.',
+          ApiErrorKind.server => 'Server Laravel sedang mengalami masalah.',
+          ApiErrorKind.tooManyRequests => e.message,
+          _ => 'Permintaan gagal (HTTP ${e.statusCode}).',
+        },
+        sessionInvalid:
+            e.kind == ApiErrorKind.unauthorized ||
+            e.kind == ApiErrorKind.accountDisabled,
+      );
     } on ApiConfigException catch (e) {
       throw WorkOrderReadError(e.message);
     } on ApiTimeoutException {

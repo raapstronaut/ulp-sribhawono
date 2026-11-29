@@ -1,7 +1,9 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:mobile/core/storage/outbox_store.dart';
 import 'package:mobile/core/storage/session_store.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
+import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 
 /// Semua dependensi aplikasi di satu tempat: API, repository, penyimpanan.
@@ -14,21 +16,34 @@ class AppServices {
     required this.auth,
     required this.sessions,
     required this.workOrdersFor,
+    this.outbox = const EmptyOutboxStore(),
   });
 
   /// Implementasi nyata: API Laravel dari `--dart-define=ULP_API_BASE_URL`,
-  /// sesi di memori (Tahap 1).
+  /// sesi terenkripsi di Android Keystore.
   factory AppServices.production() => AppServices(
     auth: HttpFieldAuth(),
-    sessions: MemorySessionStore(),
+    sessions: SecureSessionStore(),
     workOrdersFor: ApiWorkOrderSource.new,
   );
 
   final FieldAuth auth;
   final SessionStore sessions;
 
-  /// Repository WO untuk token sesi yang sedang login.
+  /// Antrean laporan offline per akun (Tahap 3; sekarang selalu kosong).
+  final OutboxStore outbox;
+
+  /// Repository WO untuk token sesi yang sedang login. Dibuat ulang per
+  /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.
   final WorkOrderSource Function(String token) workOrdersFor;
+
+  /// Pengelola sesi. [authOverride] dipakai layar yang menerima auth lewat
+  /// parameter (tes).
+  SessionManager sessionManager([FieldAuth? authOverride]) => SessionManager(
+    auth: authOverride ?? auth,
+    store: sessions,
+    outbox: outbox,
+  );
 }
 
 /// Menyediakan [AppServices] ke seluruh pohon widget.

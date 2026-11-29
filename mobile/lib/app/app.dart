@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/core/theme/app_theme.dart';
-import 'package:mobile/features/auth/screens/login_screen.dart';
+import 'package:mobile/app/session_gate.dart';
 
 class UlpSribhawonoApp extends StatelessWidget {
   const UlpSribhawonoApp({super.key, this.services});
@@ -18,7 +18,8 @@ class UlpSribhawonoApp extends StatelessWidget {
         title: 'ULP Sribhawono',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.light(),
-        home: const LoginScreen(),
+        // Pulihkan sesi tersimpan dulu, lalu Login atau beranda sesuai role.
+        home: const SessionGate(),
       ),
     );
   }

@@ -49,6 +49,7 @@ void main() {
     );
 
     await tester.pumpWidget(UlpSribhawonoApp(services: services));
+    await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai
     await tester.enterText(find.byType(TextFormField).at(0), 'POSKO_UJI');
     await tester.enterText(find.byType(TextFormField).at(1), 'rahasia-tes');
     await tester.tap(find.text('Masuk'));

@@ -12,6 +12,7 @@ import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/shared/widgets/load_state.dart';
 import 'package:mobile/shared/widgets/not_ready.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
+import 'package:mobile/app/session_gate.dart';
 
 Future<bool> _openExternally(Uri uri) =>
     launchUrl(uri, mode: LaunchMode.externalApplication);
@@ -56,6 +57,11 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
       final fresh = await widget.source!.detail(widget.item);
       if (mounted) setState(() => _item = fresh);
     } on WorkOrderReadError catch (e) {
+      if (e.sessionInvalid && mounted) {
+        // Token tidak berlaku / akun nonaktif: akhiri sesi, kembali ke Login.
+        await endSessionAndShowLogin(context, e.message);
+        return;
+      }
       if (mounted) setState(() => _error = e.message);
     } on Exception {
       if (mounted) setState(() => _error = 'Gagal memuat riwayat WO.');
