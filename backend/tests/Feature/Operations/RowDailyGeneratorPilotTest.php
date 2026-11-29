@@ -9,6 +9,7 @@ use App\Models\InspectionFinding;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Services\Row\RowDailyGeneratorPilot;
+use App\Services\Work\RowPointConflictGuard;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -126,6 +127,49 @@ class RowDailyGeneratorPilotTest extends OperationsTestCase
         $this->assertSame(0, $this->row($preview, $this->rowTeam->getKey())['new']);
         $this->assertSame(1, collect($preview['held'])->where('reason', 'WO_ROW_AKTIF_DI_TITIK')->count());
         $this->assertSame(1, WorkOrder::query()->where('source', WorkOrder::SOURCE_SYSTEM)->count());
+    }
+
+    public function test_mixed_keypoint_and_gps_findings_at_same_point_are_both_held(): void
+    {
+        $keypoint = $this->keypoint(['latitude' => -5.3333000, 'longitude' => 105.3333000]);
+        $a = $this->finding(['keypoint_id' => $keypoint]);
+        $b = $this->finding(['latitude' => -5.3333000, 'longitude' => 105.3333000]);
+        $c = $this->finding();
+        $plan = $this->plan([$a, $b, $c], $this->rowTeam->getKey());
+        $pilot = app(RowDailyGeneratorPilot::class);
+        $preview = $pilot->preview(self::DATE, $plan);
+        $this->assertSame(1, $this->row($preview, $this->rowTeam->getKey())['new']);
+        $this->assertSame(2, collect($preview['held'])->where('reason', 'TEMUAN_GANDA_SATU_TITIK')->count());
+        $this->assertSame(1, $pilot->generateForIsolatedTest(self::DATE, $plan)['count']);
+        $this->assertNull($a->refresh()->follow_up_work_order_id);
+        $this->assertNull($b->refresh()->follow_up_work_order_id);
+        $this->assertNotNull($c->refresh()->follow_up_work_order_id);
+    }
+
+    public function test_gps_collision_across_rounding_boundary_is_held_even_without_assignment(): void
+    {
+        $a = $this->finding(['latitude' => -5.3333004, 'longitude' => 105.3333000]);
+        $b = $this->finding(['latitude' => -5.3333006, 'longitude' => 105.3333000]);
+        $plan = $this->plan([$a], $this->rowTeam->getKey());
+        $pilot = app(RowDailyGeneratorPilot::class);
+        $preview = $pilot->preview(self::DATE, $plan);
+        $this->assertSame(0, $this->row($preview, $this->rowTeam->getKey())['new']);
+        $this->assertSame(2, collect($preview['held'])->where('reason', 'TEMUAN_GANDA_SATU_TITIK')->count());
+        $this->assertSame(0, $pilot->generateForIsolatedTest(self::DATE, $plan)['count']);
+        $this->assertSame(0, WorkOrder::query()->count());
+    }
+
+    public function test_distinct_verified_tree_ids_are_not_collapsed_but_mixed_identity_is_held(): void
+    {
+        $tree = ['target_type' => WorkOrderLocationTarget::TYPE_VEGETASI,
+            'target_key' => 'POHON:100001', 'latitude' => -5.2, 'longitude' => 105.2];
+        $other = array_replace($tree, ['target_key' => 'POHON:100002']);
+        $mixed = array_replace($tree, ['target_type' => WorkOrderLocationTarget::TYPE_INSPEKSI,
+            'target_key' => 'INSPEKSI:UJI']);
+        $this->assertFalse(RowPointConflictGuard::targetsConflict($tree, $other));
+        $this->assertTrue(RowPointConflictGuard::targetsConflict($tree, $tree));
+        $this->assertTrue(RowPointConflictGuard::targetsConflict($tree, $mixed));
+        $this->assertTrue(RowPointConflictGuard::targetsConflict($mixed, $tree));
     }
 
     public function test_generate_is_refused_without_explicit_flag_or_non_memory_database(): void

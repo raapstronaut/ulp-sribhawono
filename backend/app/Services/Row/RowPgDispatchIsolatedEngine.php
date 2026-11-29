@@ -9,6 +9,7 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderStatusLog;
 use App\Services\Work\LocationTargetResolver;
+use App\Services\Work\RowPointConflictGuard;
 use App\Services\Work\WorkOrderCodeGenerator;
 use App\Services\WorkOrderLifecycleService;
 use Carbon\CarbonImmutable;
@@ -68,7 +69,7 @@ final class RowPgDispatchIsolatedEngine
             // Serialize V14 test dispatchers across dates and teams, including
             // their WO code sequence. Transaction-scoped lock auto-releases.
             // This lock is NOT yet shared by the existing manual WO path.
-            DB::select('SELECT pg_advisory_xact_lock(210014, 14)');
+            app(RowPointConflictGuard::class)->lock();
 
             // Match RowInspectionPlanService::save lock order: finding then plan.
             // Lock all currently ROW-directed findings, not just approved, so a
@@ -172,20 +173,8 @@ final class RowPgDispatchIsolatedEngine
             throw new LogicException('Identitas target berubah; seluruh batch dibatalkan.');
         }
 
-        // A final collision check across ROW subtypes; the unique index on
-        // active_target_key is only an ADDITIONAL guard for the same subtype.
-        $active = WorkOrderLocationTarget::query()->whereNotNull('active_target_key')
-            ->whereHas('workOrder', fn ($q) => $q->where('team_type', WorkOrder::TEAM_ROW))
-            ->get(['target_key', 'latitude', 'longitude']);
-        foreach ($active as $location) {
-            if ($location->target_key === $target['target_key']
-                || ($target['latitude'] !== null && $target['longitude'] !== null
-                    && $location->latitude !== null && $location->longitude !== null
-                    && abs((float) $location->latitude - (float) $target['latitude']) < 0.0000005
-                    && abs((float) $location->longitude - (float) $target['longitude']) < 0.0000005)) {
-                throw new LogicException('ROW aktif pada titik yang sama; seluruh batch dibatalkan.');
-            }
-        }
+        // Recheck under the same transaction lock as manual ROW writers.
+        app(RowPointConflictGuard::class)->assertNoActiveRowAtPoint($target);
 
         $wo = WorkOrder::create([
             'code' => $this->codes->next(WorkOrderCodeGenerator::KIND_ROW, CarbonImmutable::now()),

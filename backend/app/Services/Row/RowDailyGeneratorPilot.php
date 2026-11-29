@@ -9,6 +9,7 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderStatusLog;
 use App\Services\Work\LocationTargetResolver;
+use App\Services\Work\RowPointConflictGuard;
 use App\Services\Work\WorkOrderCodeGenerator;
 use App\Services\WorkOrderLifecycleService;
 use Carbon\CarbonImmutable;
@@ -91,9 +92,8 @@ final class RowDailyGeneratorPilot
                     if ($target['target_key'] !== $candidate['target']['target_key']) {
                         throw new LogicException('Target temuan berubah; simulasi dibatalkan.');
                     }
-                    // The fresh preview and unique active_target_key protect this
-                    // isolated sequential simulation. PostgreSQL concurrency safety
-                    // is explicitly OUT OF SCOPE for V9.
+                    // Recheck using the same identity rule as manual and PG writers.
+                    app(RowPointConflictGuard::class)->assertNoActiveRowAtPoint($target);
                     $wo = WorkOrder::create([
                         'code' => $this->codes->next(WorkOrderCodeGenerator::KIND_ROW, CarbonImmutable::now()),
                         'team_type' => WorkOrder::TEAM_ROW,

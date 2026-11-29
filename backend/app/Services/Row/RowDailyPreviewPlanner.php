@@ -7,6 +7,7 @@ use App\Models\InspectionFinding;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Services\Work\LocationTargetResolver;
+use App\Services\Work\RowPointConflictGuard;
 use Illuminate\Validation\ValidationException;
 use LogicException;
 
@@ -65,7 +66,6 @@ final class RowDailyPreviewPlanner
         // Resolve identity before applying explicit assignment: two unlinked
         // approved findings at the same keypoint/coordinate must both be held.
         $prepared = [];
-        $identityCounts = [];
         $held = [];
         foreach ($findings as $finding) {
             $base = ['finding_id' => (string) $finding->getKey(), 'finding_code' => $finding->finding_code];
@@ -85,17 +85,6 @@ final class RowDailyPreviewPlanner
                 $held[] = $base + ['reason' => 'TARGET_TIDAK_VALID'];
                 continue;
             }
-            if ($target['target_type'] === WorkOrderLocationTarget::TYPE_KEYPOINT) {
-                $identity = 'K:'.(string) $target['target_key'];
-            } else {
-                // INSPEKSI:{finding_uuid} is unique even for identical coordinates.
-                // Deduplicate by coordinates as well so the pilot cannot silently
-                // create two ROW WOs for a single observation point.
-                $identity = 'C:'.$penyulang->getKey().'|'
-                    .number_format((float) $target['latitude'], 6, '.', '').'|'
-                    .number_format((float) $target['longitude'], 6, '.', '');
-            }
-            $identityCounts[$identity] = ($identityCounts[$identity] ?? 0) + 1;
             $prepared[] = $base + [
                 'finding_id' => (string) $finding->getKey(),
                 'inspection_id' => (string) $inspection->getKey(),
@@ -103,31 +92,56 @@ final class RowDailyPreviewPlanner
                 'section' => $inspection->section_name,
                 'description' => $finding->description,
                 'target' => $target,
-                'identity' => $identity,
             ];
+        }
+
+        // Hold BOTH candidates before assignments/quota, including mixed asset/GPS
+        // identities. The coordinate rule is global, like the manual active guard.
+        $duplicate = [];
+        $firstByKey = [];
+        $withCoordinates = [];
+        foreach ($prepared as $i => $candidate) {
+            $target = $candidate['target'];
+            $key = (string) $target['target_key'];
+            if (isset($firstByKey[$key])) {
+                $duplicate[$firstByKey[$key]] = $duplicate[$i] = true;
+            } else {
+                $firstByKey[$key] = $i;
+            }
+            if ($target['latitude'] !== null && $target['longitude'] !== null) {
+                $withCoordinates[] = $i;
+            }
+        }
+        // Sweep nearby latitudes; final comparisons use the shared exact rule.
+        usort($withCoordinates, fn ($a, $b) => (float) $prepared[$a]['target']['latitude'] <=> (float) $prepared[$b]['target']['latitude']);
+        $count = count($withCoordinates);
+        for ($i = 0; $i < $count; $i++) {
+            $a = $withCoordinates[$i];
+            $left = $prepared[$a]['target'];
+            for ($j = $i + 1; $j < $count; $j++) {
+                $b = $withCoordinates[$j];
+                $right = $prepared[$b]['target'];
+                if (abs((float) $right['latitude'] - (float) $left['latitude']) >= 0.0000005) {
+                    break;
+                }
+                if (RowPointConflictGuard::targetsConflict($left, $right)) {
+                    $duplicate[$a] = $duplicate[$b] = true;
+                }
+            }
         }
 
         $allActive = WorkOrderLocationTarget::query()->whereNotNull('active_target_key')
             ->whereHas('workOrder', fn ($q) => $q->where('team_type', WorkOrder::TEAM_ROW))
             ->get(['target_key', 'target_type', 'latitude', 'longitude', 'work_order_id']);
-        foreach ($prepared as $candidate) {
+        foreach ($prepared as $index => $candidate) {
             $base = ['finding_id' => $candidate['finding_id'], 'finding_code' => $candidate['finding_code']];
             $target = $candidate['target'];
-            if ($identityCounts[$candidate['identity']] > 1) {
+            if (isset($duplicate[$index])) {
                 $held[] = $base + ['reason' => 'TEMUAN_GANDA_SATU_TITIK'];
                 continue;
             }
-            // Block any active ROW WO at the same network asset, independent of
-            // work subtype, or same exact coordinate within its feeder.
-            $activeCollision = $allActive->contains(function ($active) use ($candidate, $target): bool {
-                if ($active->target_key === $target['target_key']) {
-                    return true;
-                }
-                return $target['latitude'] !== null && $target['longitude'] !== null
-                    && $active->latitude !== null && $active->longitude !== null
-                    && abs((float) $active->latitude - (float) $target['latitude']) < 0.0000005
-                    && abs((float) $active->longitude - (float) $target['longitude']) < 0.0000005;
-            });
+            $activeCollision = $allActive->contains(fn ($active): bool =>
+                RowPointConflictGuard::targetsConflict($target, $active->getAttributes()));
             if ($activeCollision) {
                 $held[] = $base + ['reason' => 'WO_ROW_AKTIF_DI_TITIK'];
                 continue;

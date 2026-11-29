@@ -30,6 +30,27 @@ final class RowPointConflictGuard
         DB::select('SELECT pg_advisory_xact_lock(210014, 14)');
     }
 
+    /** Compare resolved ROW target snapshots using one rule across all write paths. */
+    public static function targetsConflict(array $a, array $b): bool
+    {
+        $aKey = (string) ($a['target_key'] ?? '');
+        $bKey = (string) ($b['target_key'] ?? '');
+        if ($aKey !== '' && $aKey === $bKey) {
+            return true;
+        }
+
+        // Distinct verified trees may share the same GPS snapshot.
+        $bothIdentifiedTrees = ($a['target_type'] ?? null) === WorkOrderLocationTarget::TYPE_VEGETASI
+            && ($b['target_type'] ?? null) === WorkOrderLocationTarget::TYPE_VEGETASI
+            && str_starts_with($aKey, 'POHON:') && str_starts_with($bKey, 'POHON:');
+
+        return ! $bothIdentifiedTrees
+            && ($a['latitude'] ?? null) !== null && ($a['longitude'] ?? null) !== null
+            && ($b['latitude'] ?? null) !== null && ($b['longitude'] ?? null) !== null
+            && abs((float) $a['latitude'] - (float) $b['latitude']) < 0.0000005
+            && abs((float) $a['longitude'] - (float) $b['longitude']) < 0.0000005;
+    }
+
     /** @param array<string, mixed> $target */
     public function assertNoActiveRowAtPoint(array $target): void
     {
@@ -37,31 +58,13 @@ final class RowPointConflictGuard
         if ($key === '') {
             throw new LogicException('Identitas titik ROW tidak valid.');
         }
-        $latitude = $target['latitude'] ?? null;
-        $longitude = $target['longitude'] ?? null;
-
-        // Same rule as ROW generator planner: all ROW work types, not just
-        // identical subtype. No query relying only on the per-subtype unique key.
+        // All ROW work types, not just the per-subtype unique key.
         $active = WorkOrderLocationTarget::query()->whereNotNull('active_target_key')
             ->whereHas('workOrder', fn ($q) => $q->where('team_type', WorkOrder::TEAM_ROW))
             ->get(['target_key', 'target_type', 'latitude', 'longitude']);
 
         foreach ($active as $location) {
-            $sameKey = (string) $location->target_key === $key;
-            // Two different ID POHON values are separate vegetation targets,
-            // even when the GPS snapshot is shared by trees near one pole.
-            // Coordinate deduplication remains active for inspection-only targets
-            // or for mixed/legacy identities without separate verified tree IDs.
-            $bothIdentifiedTrees = ($target['target_type'] ?? null) === WorkOrderLocationTarget::TYPE_VEGETASI
-                && $location->target_type === WorkOrderLocationTarget::TYPE_VEGETASI
-                && str_starts_with($key, 'POHON:')
-                && str_starts_with((string) $location->target_key, 'POHON:');
-            $sameCoords = ! $bothIdentifiedTrees
-                && $latitude !== null && $longitude !== null
-                && $location->latitude !== null && $location->longitude !== null
-                && abs((float) $latitude - (float) $location->latitude) < 0.0000005
-                && abs((float) $longitude - (float) $location->longitude) < 0.0000005;
-            if ($sameKey || $sameCoords) {
+            if (self::targetsConflict($target, $location->getAttributes())) {
                 throw ValidationException::withMessages([
                     'target' => 'Titik ini sudah memiliki WO ROW aktif. Selesaikan atau batalkan WO sebelumnya.',
                 ]);
