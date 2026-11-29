@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 
+import 'api_config.dart';
+
 import 'package:flutter/foundation.dart';
 
 class PoskoAuthError implements Exception {
@@ -112,7 +114,7 @@ class HttpPoskoAuth implements PoskoAuth {
       if (method == 'GET') {
         response = await _client
             .get(url, headers: headers)
-            .timeout(const Duration(seconds: 12));
+            .timeout(apiTimeout);
       } else if (method == 'POST') {
         response = await _client
             .post(
@@ -120,7 +122,7 @@ class HttpPoskoAuth implements PoskoAuth {
               headers: headers,
               body: body == null ? null : jsonEncode(body),
             )
-            .timeout(const Duration(seconds: 12));
+            .timeout(apiTimeout);
       } else {
         throw const PoskoAuthError('Metode API tidak didukung.');
       }

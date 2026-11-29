@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
+import 'api_config.dart';
+
 /// Read-only Work Order API for the POSKO pilot. No POST/PUT/DELETE methods.
 class WorkOrderReadError implements Exception {
   const WorkOrderReadError(this.message);
@@ -160,7 +162,7 @@ class WorkOrderReadApi {
       final response = await _client.get(url, headers: {
         'Accept': 'application/json',
         'Authorization': 'Bearer $token',
-      }).timeout(const Duration(seconds: 15));
+      }).timeout(apiTimeout);
 
       if (response.statusCode == 401) {
         throw const WorkOrderReadError('Sesi berakhir. Logout lalu login kembali.');
