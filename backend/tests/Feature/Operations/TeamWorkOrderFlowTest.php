@@ -9,6 +9,10 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderReport;
 use App\Models\WorkOrderStatusLog;
+use App\Services\Work\FieldActor;
+use App\Services\Work\WorkflowConflictException;
+use App\Services\Work\WorkOrderExecutionService;
+use Illuminate\Support\Facades\DB;
 
 class TeamWorkOrderFlowTest extends OperationsTestCase
 {
@@ -138,6 +142,85 @@ class TeamWorkOrderFlowTest extends OperationsTestCase
         $this->assertNull($second->child_work_order_id);
         $this->assertSame(WorkOrderStatus::Ditugaskan, $other->refresh()->status);
         $this->assertSame(2, WorkOrder::query()->whereNull('parent_work_order_id')->where('team_type', 'POSKO')->count());
+    }
+
+    public function test_escalation_rechecks_source_status_after_lock_acquisition(): void
+    {
+        $source = $this->createApkukWorkOrder($this->apkuk());
+        $logCount = WorkOrderStatusLog::query()->count();
+        $changed = false;
+        // Simulate another writer finishing the source after the early status
+        // check but before this service starts its locked transaction.
+        DB::listen(function ($query) use ($source, &$changed): void {
+            if (! $changed && str_contains(strtolower($query->sql), 'reference_codes')) {
+                $changed = true;
+                DB::table('work_orders')->where('id', $source->id)->update([
+                    'status' => WorkOrderStatus::Selesai->value,
+                ]);
+            }
+        });
+
+        try {
+            app(WorkOrderExecutionService::class)->requestEscalation(
+                $source,
+                FieldActor::admin($this->admin),
+                [
+                    'target_team_type' => WorkOrder::TEAM_HARSUS,
+                    'target_work_type' => WorkOrder::TYPE_PEKERJAAN_KHUSUS,
+                    'reason_code' => 'BUTUH_PADAM',
+                    'note' => 'Butuh pemadaman untuk pekerjaan khusus',
+                ],
+            );
+            $this->fail('Limpahan dari WO terminal harus ditolak setelah lock.');
+        } catch (WorkflowConflictException $e) {
+            $this->assertStringContainsString('Selesai', $e->getMessage());
+        }
+        $this->assertTrue($changed, 'Simulasi perubahan status harus benar-benar terjadi.');
+        $this->assertSame(WorkOrderStatus::Selesai, $source->refresh()->status);
+        $this->assertSame(0, WorkEscalation::query()->count());
+        $this->assertSame(1, WorkOrder::query()->count());
+        $this->assertSame($logCount, WorkOrderStatusLog::query()->count());
+    }
+
+    public function test_harsus_completion_releases_asset_after_admin_verification(): void
+    {
+        $keypoint = $this->keypoint(['nama' => 'FCO REOG HARSUS TEST']);
+        $payload = [
+            'work_type' => WorkOrder::TYPE_PEKERJAAN_KHUSUS,
+            'penyulang_id' => $this->penyulang->id,
+            'target_id' => $keypoint,
+            'field_team_id' => $this->harsusTeam->id,
+            'work_date' => '2026-10-28',
+            'due_date' => '2026-10-30',
+        ];
+        $this->actingAs($this->admin)->post(route('admin.team-work-orders.store', 'harsus'), $payload)->assertSessionHasNoErrors();
+        $wo = WorkOrder::query()->sole();
+        $this->assertSame(WorkOrder::TEAM_HARSUS, $wo->team_type);
+        $key = $wo->locationTarget->active_target_key;
+        $this->assertNotNull($key);
+
+        $account = $this->fieldAccount($this->harsusTeam, 'harsus_complete_test');
+        $this->actingAs($account, 'sanctum');
+        $this->getJson('/api/v1/mobile/work-feed')->assertOk()->assertJsonPath('data.0.code', $wo->code);
+        $person = $this->harsusTeam->personnel()->firstOrFail();
+        $this->post("/api/v1/mobile/work-orders/{$wo->id}/reports", [
+            'client_request_id' => 'harsus-complete-1',
+            'report_type' => WorkOrderReport::TYPE_PEKERJAAN_SELESAI,
+            'latitude' => -5.21, 'longitude' => 105.71,
+            'personnel_ids' => [$person->id],
+            'photos_before' => [$this->photo()], 'photos_after' => [$this->photo()],
+        ], ['Accept' => 'application/json'])->assertCreated()->assertJsonPath('data.work_order.status', 'MENUNGGU_VERIFIKASI');
+        $this->assertSame($key, $wo->locationTarget()->firstOrFail()->active_target_key);
+        auth()->forgetGuards();
+
+        $report = $wo->reports()->sole();
+        $this->actingAs($this->admin)->post(route('admin.team-work-orders.store', 'harsus'), $payload)->assertSessionHasErrors('target');
+        $this->assertSame(1, WorkOrder::query()->count());
+        $this->actingAs($this->admin)->post(route('admin.reviews.reports.approve', $report))->assertSessionHasNoErrors();
+        $this->assertSame(WorkOrderStatus::Selesai, $wo->refresh()->status);
+        $this->assertNull($wo->locationTarget()->firstOrFail()->active_target_key);
+        $this->actingAs($this->admin)->post(route('admin.team-work-orders.store', 'harsus'), $payload)->assertSessionHasNoErrors();
+        $this->assertSame(2, WorkOrder::query()->count());
     }
 
     public function test_issue_is_reported_tracked_in_special_case_and_resolved_with_audit(): void
