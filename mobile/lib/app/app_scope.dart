@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:mobile/core/location/location_service.dart';
 import 'package:mobile/core/media/photo_capture.dart';
 import 'package:mobile/core/media/photo_store.dart';
 import 'package:mobile/core/storage/outbox_store.dart';
@@ -21,8 +22,10 @@ class AppServices {
     this.outbox = const EmptyOutboxStore(),
     PhotoStore? photos,
     PhotoCapture? camera,
+    LocationService? location,
   }) : photos = photos ?? PhotoStore(),
-       camera = camera ?? CameraPhotoCapture();
+       camera = camera ?? CameraPhotoCapture(),
+       location = location ?? GeolocatorLocationService();
 
   /// Implementasi nyata: API Laravel dari `--dart-define=ULP_API_BASE_URL`,
   /// sesi terenkripsi di Android Keystore.
@@ -43,6 +46,9 @@ class AppServices {
 
   /// Kamera HP (palsu di tes).
   final PhotoCapture camera;
+
+  /// GPS HP untuk lokasi aktual pelaksanaan (palsu di tes).
+  final LocationService location;
 
   /// Repository WO untuk token sesi yang sedang login. Dibuat ulang per
   /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:mobile/app/app_scope.dart';
+import 'package:mobile/core/location/location_capture_controller.dart';
 import 'package:mobile/core/media/photo_attachment_controller.dart';
 import 'package:mobile/core/media/photo_group.dart';
 import 'package:mobile/core/theme/app_colors.dart';
@@ -9,6 +10,7 @@ import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/reports/data/photo_rules.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
+import 'package:mobile/shared/widgets/actual_location_field.dart';
 import 'package:mobile/shared/widgets/load_state.dart';
 import 'package:mobile/shared/widgets/photo_attachment_field.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
@@ -47,7 +49,9 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     widget.reportType,
   );
   PhotoAttachmentController? _photos;
+  LocationCaptureController? _location;
   Map<PhotoGroup, String> _errors = const {};
+  String? _locationError;
   String? _fatal;
 
   @override
@@ -77,7 +81,14 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       ownerKey: owner,
       draftKey: WorkReportScreen.draftKeyFor(widget.item, widget.reportType),
     )..addListener(_onPhotosChanged);
-    setState(() => _photos = controller);
+    final location = LocationCaptureController(
+      service: services.location,
+      target: widget.item.targetLocation,
+    )..addListener(_onLocationChanged);
+    setState(() {
+      _photos = controller;
+      _location = location;
+    });
     await controller.load();
   }
 
@@ -99,19 +110,32 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     });
   }
 
+  void _onLocationChanged() {
+    if (mounted && _location?.location != null) {
+      setState(() => _locationError = null);
+    }
+  }
+
   void _submit() {
     final controller = _photos;
     if (controller == null) return;
     final errors = _requirement!.validate(controller.photos);
-    setState(() => _errors = errors);
-    if (errors.isNotEmpty) return;
+    // Kontrak: latitude/longitude laporan wajib = GPS HP saat melapor.
+    final locationError = _location?.location == null
+        ? 'Lokasi pelaksanaan wajib diambil dari GPS HP.'
+        : null;
+    setState(() {
+      _errors = errors;
+      _locationError = locationError;
+    });
+    if (errors.isNotEmpty || locationError != null) return;
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
         const SnackBar(
           content: Text(
-            'Foto lengkap dan tersimpan di HP. Pengiriman laporan (GPS, '
-            'petugas, jumlah terpasang) belum tersedia di aplikasi.',
+            'Foto dan lokasi lengkap. Pengiriman laporan (petugas, jumlah '
+            'terpasang, antrean offline) belum tersedia di aplikasi.',
           ),
         ),
       );
@@ -121,6 +145,8 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
   void dispose() {
     _photos?.removeListener(_onPhotosChanged);
     _photos?.dispose();
+    _location?.removeListener(_onLocationChanged);
+    _location?.dispose();
     super.dispose();
   }
 
@@ -157,6 +183,11 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
               ),
               const SizedBox(height: 12),
             ],
+            ActualLocationField(
+              controller: _location!,
+              errorText: _locationError,
+            ),
+            const SizedBox(height: 12),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

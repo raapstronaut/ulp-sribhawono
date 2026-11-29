@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart';
 
+import 'package:mobile/core/location/maps_launcher.dart';
 import 'package:mobile/core/time/wib_format.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
 import 'package:mobile/features/work_orders/data/work_order_read_api.dart';
@@ -15,9 +15,6 @@ import 'package:mobile/shared/widgets/subpage_app_bar.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/features/reports/screens/work_report_screen.dart';
 
-Future<bool> _openExternally(Uri uri) =>
-    launchUrl(uri, mode: LaunchMode.externalApplication);
-
 /// Artboard desain "4 · Detail WO". Ringkasan langsung dari daftar,
 /// riwayat dimuat dari `GET /work-orders/{id}`.
 class DetailWoScreen extends StatefulWidget {
@@ -25,14 +22,14 @@ class DetailWoScreen extends StatefulWidget {
     super.key,
     required this.item,
     this.source,
-    this.openUrl = _openExternally,
+    this.openUrl = openExternally,
   });
 
   final WorkOrderItem item;
 
   /// Null = tampilkan [item] apa adanya tanpa memuat riwayat.
   final WorkOrderSource? source;
-  final Future<bool> Function(Uri uri) openUrl;
+  final OpenUrl openUrl;
 
   @override
   State<DetailWoScreen> createState() => _DetailWoScreenState();
@@ -85,22 +82,17 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
   }
 
   Future<void> _openMaps() async {
-    if (!_item.hasCoordinates) {
+    // Navigasi selalu ke koordinat TARGET pekerjaan, bukan posisi HP.
+    final target = _item.targetLocation;
+    if (target == null) {
       _showMessage('WO ini belum punya koordinat');
       return;
     }
-    final uri = Uri.https('www.google.com', '/maps/search/', {
-      'api': '1',
-      'query': '${_item.latitude},${_item.longitude}',
-    });
     final messenger = ScaffoldMessenger.of(context);
-
-    var opened = false;
-    try {
-      opened = await widget.openUrl(uri);
-    } on PlatformException {
-      opened = false;
-    }
+    final opened = await openInGoogleMaps(
+      target.point,
+      openUrl: widget.openUrl,
+    );
 
     if (!opened) {
       messenger

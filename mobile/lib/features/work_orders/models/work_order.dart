@@ -1,6 +1,7 @@
 import 'package:mobile/features/work_orders/data/work_order_read_api.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/core/time/wib_format.dart';
+import 'package:mobile/core/location/geo_point.dart';
 
 /// WO yang ditampilkan di layar Beranda, Daftar WO, dan Detail WO.
 /// Dibangun dari respons API (`LiveWorkOrder`), bukan data karangan.
@@ -129,7 +130,18 @@ class WorkOrderItem {
 
   String? get shiftName => shiftCode == null ? null : 'Shift $shiftCode';
 
-  bool get hasCoordinates => latitude != null && longitude != null;
+  bool get hasCoordinates => targetLocation != null;
+
+  /// Koordinat TARGET pekerjaan (tiang/titik) dari server, untuk navigasi.
+  /// Berbeda dari lokasi aktual pelaksanaan (`ActualLocation`) yang diambil
+  /// dari GPS HP saat melapor.
+  TargetLocation? get targetLocation {
+    final lat = latitude;
+    final lng = longitude;
+    if (lat == null || lng == null) return null;
+    final point = GeoPoint(lat, lng);
+    return point.isValid ? TargetLocation(point, label: title) : null;
+  }
 
   String get coordinates => hasCoordinates
       ? '${latitude!.toStringAsFixed(5)}, ${longitude!.toStringAsFixed(5)}'

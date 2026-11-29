@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/app/app_scope.dart';
+import 'package:mobile/core/location/location_service.dart';
 import 'package:mobile/core/media/photo_capture.dart';
 import 'package:mobile/core/media/photo_store.dart';
 import 'package:mobile/core/storage/session_store.dart';
@@ -12,6 +13,7 @@ import 'package:mobile/features/work_orders/models/work_order.dart';
 import 'package:mobile/shared/widgets/photo_attachment_field.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
 
+import '../../support/fake_location.dart';
 import '../../support/fake_photo_capture.dart';
 import '../../support/fake_posko_auth.dart';
 import '../../support/fake_work_orders.dart';
@@ -70,6 +72,7 @@ void main() {
     WorkOrderItem? item,
     String reportType = 'PEMASANGAN_SELESAI',
     FakePhotoCapture? camera,
+    FakeLocationService? location,
   }) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(400, 1400);
@@ -84,6 +87,7 @@ void main() {
           workOrdersFor: (_) => FakeWorkOrderSource(),
           photos: photos,
           camera: camera ?? FakePhotoCapture(),
+          location: location ?? FakeLocationService(),
         ),
         child: MaterialApp(
           theme: AppTheme.light(),
@@ -138,12 +142,11 @@ void main() {
     expect(find.bySemanticsLabel('Foto Before 1'), findsOneWidget);
 
     await takePhoto(tester, 'Foto After *');
+    await tester.tap(find.text('Ambil lokasi saya'));
+    await tester.pump();
     await tester.tap(find.text('Kirim laporan'));
     await tester.pump();
-    expect(
-      find.textContaining('Foto lengkap dan tersimpan di HP'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('Foto dan lokasi lengkap'), findsOneWidget);
   });
 
   testWidgets('APKUK sudah lengkap: hanya foto bukti wajib', (tester) async {
@@ -247,5 +250,74 @@ void main() {
 
     expect(find.byType(PhotoPreviewScreen), findsNothing);
     expect(find.bySemanticsLabel('Foto Before 1'), findsNothing);
+  });
+
+  group('lokasi pelaksanaan', () {
+    testWidgets('wajib diambil dari GPS sebelum kirim', (tester) async {
+      await pumpForm(tester);
+      await tester.tap(find.text('Kirim laporan'));
+      await tester.pump();
+
+      expect(
+        find.text('Lokasi pelaksanaan wajib diambil dari GPS HP.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('menampilkan koordinat aktual, akurasi, jarak ke target', (
+      tester,
+    ) async {
+      await pumpForm(tester);
+      await tester.tap(find.text('Ambil lokasi saya'));
+      await tester.pump();
+
+      expect(find.text('-5.21110, 105.46020'), findsOneWidget);
+      expect(find.textContaining('Akurasi ±8 m'), findsOneWidget);
+      expect(find.textContaining('29 Nov · 09:41 WIB'), findsOneWidget);
+      expect(find.textContaining('Jarak ke titik target:'), findsOneWidget);
+      expect(find.text('Perbarui lokasi'), findsOneWidget);
+      // Koordinat aktual berbeda dari target WO.
+      expect(find.text(_apkuk.coordinates), findsNothing);
+    });
+
+    testWidgets('GPS mati: tanpa koordinat, tombol pengaturan lokasi', (
+      tester,
+    ) async {
+      final gps = FakeLocationService(
+        results: [const LocationFailure(LocationFailureKind.serviceDisabled)],
+      );
+      await pumpForm(tester, location: gps);
+      await tester.tap(find.text('Ambil lokasi saya'));
+      await tester.pump();
+
+      expect(
+        find.text('GPS HP mati. Nyalakan lokasi lalu coba lagi.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Akurasi'), findsNothing);
+
+      await tester.tap(find.text('Buka pengaturan lokasi'));
+      await tester.pump();
+      expect(gps.locationSettingsOpened, 1);
+
+      await tester.tap(find.text('Kirim laporan'));
+      await tester.pump();
+      expect(find.textContaining('Foto dan lokasi lengkap'), findsNothing);
+    });
+
+    testWidgets('izin diblokir: tombol pengaturan aplikasi', (tester) async {
+      final gps = FakeLocationService(
+        results: [
+          const LocationFailure(LocationFailureKind.permissionDeniedForever),
+        ],
+      );
+      await pumpForm(tester, location: gps);
+      await tester.tap(find.text('Ambil lokasi saya'));
+      await tester.pump();
+
+      await tester.tap(find.text('Buka pengaturan aplikasi'));
+      await tester.pump();
+      expect(gps.appSettingsOpened, 1);
+    });
   });
 }
