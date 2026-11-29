@@ -2,6 +2,8 @@
 
 **Tanggal:** 29 November 2026 · **Branch:** `Radit-jobs` · **Cakupan:** `mobile/lib`, `mobile/test`, konfigurasi Android
 
+> **Catatan:** setelah audit ini, file dipindah ke struktur `app/ core/ shared/ features/` (lihat `MOBILE_ARCHITECTURE.md`). Path di bawah adalah lokasi lama. File jembatan di lokasi lama masih ada sementara.
+
 **Kondisi saat audit:** `flutter analyze` bersih · `flutter test` 34/34 lulus · Flutter 3.47.8 / Dart 3.13.7.
 Diuji di HP Android lewat `adb reverse` ke Laravel lokal dengan Neon (akun uji `POSKO_UJI`).
 
