@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/main.dart';
 import 'package:mobile/screens/login_screen.dart';
@@ -7,6 +8,9 @@ import 'package:mobile/screens/beranda_screen.dart';
 import 'support/fake_posko_auth.dart';
 
 void main() {
+  // Setiap tes mulai tanpa sesi tersimpan (login di tes lain tidak terbawa).
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
   testWidgets('aplikasi dibuka di layar login tim', (tester) async {
     await tester.pumpWidget(const UlpSribhawonoApp());
     await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai

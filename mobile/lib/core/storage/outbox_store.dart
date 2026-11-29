@@ -7,8 +7,8 @@
 ///   **tidak menghapus** item yang belum terkirim. Item baru dihapus setelah
 ///   server membalas 2xx (lihat MOBILE_API_GUIDE §8).
 ///
-/// Outbox SQLite dibuat pada Tahap 3; sampai saat itu dipakai
-/// [EmptyOutboxStore], sehingga belum ada laporan yang bisa tertunda.
+/// Implementasi aplikasi: `SqliteOutboxStore` (outbox_repository.dart).
+/// [EmptyOutboxStore] hanya untuk tes yang tidak memakai outbox.
 abstract class OutboxStore {
   /// Jumlah laporan milik [accountKey] yang belum diterima server.
   Future<int> pendingCount(String accountKey);

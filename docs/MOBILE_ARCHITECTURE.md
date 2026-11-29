@@ -24,7 +24,8 @@ lib/
 │   │   ├── api_client.dart       # HTTP bersama: alamat, header, token, timeout, galat jaringan
 │   │   └── api_config.dart       # batas waktu permintaan
 │   ├── storage/
-│   │   └── session_store.dart    # penyimpanan lokal sesi (memori → terenkripsi di Tahap 2)
+│   │   ├── session_store.dart    # sesi (token) di secure storage
+│   │   └── local_*.dart, *_repository.dart  # SQLite: cache, draf, outbox, media, sync (MOBILE_LOCAL_STORAGE.md)
 │   ├── theme/                    # token desain: warna, tipografi, ukuran
 │   └── time/
 │       └── wib_format.dart       # format jam WIB

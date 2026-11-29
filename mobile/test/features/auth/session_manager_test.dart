@@ -328,4 +328,40 @@ void main() {
       }
     });
   });
+
+  group('outbox tidak bisa dibaca', () {
+    test('akhir sesi dan logout tetap jalan; tidak ada yang dihapus', () async {
+      final store = MemorySessionStore();
+      final session = fakeSession();
+      await store.save(session.toJson());
+      final manager = _manager(
+        FakePoskoAuth(refreshFailure: FieldAuthFailure.invalidToken),
+        store: store,
+        outbox: _BrokenOutbox(),
+      );
+
+      expect(await manager.pendingReports(session), isNull);
+      final ended = await manager.restore();
+      expect(ended, isA<SessionEnded>());
+      expect(
+        (ended as SessionEnded).message,
+        'Sesi berakhir. Silakan login ulang.',
+      );
+
+      await store.save(session.toJson());
+      final result = await _manager(
+        FakePoskoAuth(),
+        store: store,
+        outbox: _BrokenOutbox(),
+      ).logout(session);
+      expect(result, isA<LoggedOut>());
+      expect(await store.read(), isNull);
+    });
+  });
+}
+
+class _BrokenOutbox implements OutboxStore {
+  @override
+  Future<int> pendingCount(String accountKey) =>
+      Future.error(StateError('database tidak bisa dibuka'));
 }

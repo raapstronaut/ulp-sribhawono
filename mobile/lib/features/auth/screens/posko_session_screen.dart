@@ -28,16 +28,20 @@ class _PoskoSessionScreenState extends State<PoskoSessionScreen> {
 
   /// Bila ada laporan offline belum terkirim, minta konfirmasi dan jelaskan
   /// bahwa laporan itu TIDAK dihapus.
-  Future<bool> _confirmPending(int pending) async {
+  Future<bool> _confirmPending(int? pending) async {
     if (pending == 0) return true;
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Laporan belum terkirim'),
         content: Text(
-          'Ada $pending laporan yang belum terkirim ke server. Laporan tidak '
-          'dihapus dan akan dikirim setelah akun ini login kembali di HP ini. '
-          'Akun lain tidak dapat melihat atau mengirimnya.',
+          pending == null
+              ? 'Antrean laporan di HP ini tidak dapat diperiksa. Laporan yang '
+                    'tersimpan tidak dihapus dan akan dikirim setelah akun ini '
+                    'login kembali di HP ini.'
+              : 'Ada $pending laporan yang belum terkirim ke server. Laporan tidak '
+                    'dihapus dan akan dikirim setelah akun ini login kembali di HP ini. '
+                    'Akun lain tidak dapat melihat atau mengirimnya.',
         ),
         actions: [
           TextButton(

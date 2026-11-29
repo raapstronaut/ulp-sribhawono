@@ -72,8 +72,17 @@ class SessionManager {
   Future<void> saveAfterLogin(FieldSession session) =>
       store.save(session.toJson());
 
-  Future<int> pendingReports(FieldSession session) =>
-      outbox.pendingCount(session.accountKey);
+  /// Jumlah laporan tertunda akun ini; `null` bila antrean tidak bisa
+  /// dibaca (mis. database lokal gagal dibuka). Hanya informasi: kegagalan
+  /// membaca tidak boleh menghentikan logout atau akhir sesi, dan tidak
+  /// pernah menghapus apa pun.
+  Future<int?> pendingReports(FieldSession session) async {
+    try {
+      return await outbox.pendingCount(session.accountKey);
+    } on Object {
+      return null;
+    }
+  }
 
   /// Dipanggil sekali saat aplikasi dibuka.
   Future<RestoreResult> restore() async {
@@ -110,7 +119,7 @@ class SessionManager {
   /// dibuka). Token dihapus dari perangkat; laporan offline tetap ada.
   Future<SessionEnded> end(FieldSession session, String message) async {
     await store.clear();
-    final pending = await pendingReports(session);
+    final pending = await pendingReports(session) ?? 0;
     return SessionEnded(
       pending > 0
           ? '$message $pending laporan tertunda tetap tersimpan dan akan '
@@ -154,6 +163,6 @@ class SessionManager {
       }
     }
     await store.clear();
-    return LoggedOut(pendingReports: await pendingReports(session));
+    return LoggedOut(pendingReports: await pendingReports(session) ?? 0);
   }
 }

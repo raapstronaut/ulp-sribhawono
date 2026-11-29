@@ -3,6 +3,9 @@ import 'package:flutter/widgets.dart';
 import 'package:mobile/core/location/location_service.dart';
 import 'package:mobile/core/media/photo_capture.dart';
 import 'package:mobile/core/media/photo_store.dart';
+import 'package:mobile/core/storage/account_local_store.dart';
+import 'package:mobile/core/storage/local_database.dart';
+import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/storage/outbox_store.dart';
 import 'package:mobile/core/storage/session_store.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
@@ -23,23 +26,38 @@ class AppServices {
     PhotoStore? photos,
     PhotoCapture? camera,
     LocationService? location,
-  }) : photos = photos ?? PhotoStore(),
+    LocalDatabase? local,
+  }) : local = local ?? LocalDatabase(),
+       photos = photos ?? PhotoStore(),
        camera = camera ?? CameraPhotoCapture(),
        location = location ?? GeolocatorLocationService();
 
   /// Implementasi nyata: API Laravel dari `--dart-define=ULP_API_BASE_URL`,
   /// sesi terenkripsi di Android Keystore.
-  factory AppServices.production() => AppServices(
-    auth: HttpFieldAuth(),
-    sessions: SecureSessionStore(),
-    workOrdersFor: ApiWorkOrderSource.new,
-  );
+  factory AppServices.production() {
+    final local = LocalDatabase();
+    return AppServices(
+      auth: HttpFieldAuth(),
+      sessions: SecureSessionStore(),
+      workOrdersFor: ApiWorkOrderSource.new,
+      local: local,
+      outbox: SqliteOutboxStore(local),
+    );
+  }
 
   final FieldAuth auth;
   final SessionStore sessions;
 
-  /// Antrean laporan offline per akun (Tahap 3; sekarang selalu kosong).
+  /// Jumlah kiriman outbox per akun (logout, sesi berakhir).
   final OutboxStore outbox;
+
+  /// SQLite lokal: cache, draf, outbox, referensi foto, status sinkron.
+  /// Dibuka saat pertama dipakai.
+  final LocalDatabase local;
+
+  /// Penyimpanan lokal milik satu akun (`FieldSession.accountKey`).
+  AccountLocalStore localStoreFor(String accountKey) =>
+      AccountLocalStore(local, accountKey);
 
   /// Foto laporan/temuan yang tersimpan permanen per akun dan draf.
   final PhotoStore photos;
