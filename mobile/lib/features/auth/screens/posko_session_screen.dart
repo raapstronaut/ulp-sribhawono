@@ -94,7 +94,7 @@ class _PoskoSessionScreenState extends State<PoskoSessionScreen> {
     final session = widget.session;
     final isPosko = session.role == FieldRole.posko;
     return Scaffold(
-      appBar: AppBar(title: const Text('Akun tim')),
+      appBar: AppBar(title: const Text('Profil')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(20),

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobile/app/role_shell.dart';
 import 'package:mobile/screens/beranda_screen.dart';
 import 'package:mobile/screens/daftar_wo_screen.dart';
 import 'package:mobile/screens/detail_wo_screen.dart';
@@ -81,21 +82,24 @@ void main() {
     expect(find.text('WO-APKUK-20261024-0004'), findsOneWidget);
   });
 
-  testWidgets('beranda membuka daftar WO dan tab Beranda kembali', (
+  testWidgets('di shell POSKO: tab Work Order lalu tab Beranda kembali', (
     tester,
   ) async {
     await pumpScreen(
       tester,
-      BerandaScreen(
+      RoleShell(
         session: fakeSession(),
         auth: FakePoskoAuth(),
         source: FakeWorkOrderSource(),
       ),
     );
 
-    await tester.tap(find.text('Pekerjaan'));
+    await tester.tap(find.text('Work Order'));
     await tester.pumpAndSettle();
     expect(find.byType(DaftarWoScreen), findsOneWidget);
+    expect(find.byType(BerandaScreen), findsNothing);
+    // Sebagai tab utama: tanpa tombol kembali.
+    expect(find.byTooltip('Kembali ke beranda'), findsNothing);
 
     await tester.tap(find.text('Beranda'));
     await tester.pumpAndSettle();

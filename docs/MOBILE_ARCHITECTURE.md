@@ -90,7 +90,22 @@ Aturan ringkas:
   - Role dicek ulang dari `GET /me` dan tim dari `GET /bootstrap`. Kalau tidak cocok, token dicabut dan login dibatalkan.
   - **ADMIN ditolak.** Server membalas 422, dan aplikasi juga menolak kalau server ternyata mengizinkan. Role yang tidak dikenal juga ditolak.
   - POSKO wajib terhubung ke Posko.
-  - Saat ini POSKO → `BerandaScreen`. HARSUS, INSPEKSI, ROW → `RoleHomePendingScreen` (identitas dan shift nyata, layar kerja jujur ditandai belum tersedia), sampai beranda role tersebut dibuat.
+  - Setelah login, semua role masuk ke `RoleShell` (`app/role_shell.dart`). Isi navigasi bawahnya berasal dari `menuFor(role)` di `app/role_menu.dart`, satu-satunya sumber hak menu:
+
+    | Role | Menu |
+    |---|---|
+    | POSKO | Beranda, Work Order, PASILA, P0, Profil |
+    | ROW | Beranda, Pekerjaan, Histori, Profil |
+    | HARSUS | Beranda, Pekerjaan, Histori, Profil |
+    | INSPEKSI | Beranda, Inspeksi, Histori temuan, Profil |
+
+  - PASILA dan P0 hanya untuk POSKO.
+  - Repository WO hanya dibuat untuk role yang menunya punya tab WO. INSPEKSI tidak pernah memanggil `work-feed`, dan `RoleShell.select` menolak tab di luar menu.
+  - Isi tiap tab:
+    - Beranda POSKO memakai `BerandaScreen`. Beranda HARSUS dan ROW memakai `TeamHomeScreen` (ringkasan pekerjaan aktif), INSPEKSI juga `TeamHomeScreen` (target harian, tanpa WO).
+    - Work Order, Pekerjaan, dan Histori memakai `DaftarWoScreen` dengan `WoListScope` (semua / aktif / riwayat).
+    - Fitur yang belum dibuat ditampilkan sebagai `FeaturePendingTab`.
+  - Tab baru dibangun saat pertama dibuka, lalu mempertahankan keadaannya (`IndexedStack`).
   - Nama lama `PoskoAuth`/`PoskoSession`/`HttpPoskoAuth` tetap ada sebagai `typedef` di `posko_auth.dart` untuk kompatibilitas.
 - **Fitur bersama dipakai ulang lintas role:**
   - `work_orders` (daftar, detail, laporan) untuk POSKO, HARSUS, ROW. Perbedaan per role cukup lewat data (`work_type`, `report_types`).

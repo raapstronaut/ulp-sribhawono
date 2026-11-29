@@ -9,7 +9,7 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/screens/login_screen.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
 import 'package:mobile/features/posko/home/beranda_screen.dart';
-import 'package:mobile/features/role_home/role_home_pending_screen.dart';
+import 'package:mobile/features/role_home/team_home_screen.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 
 import '../../support/fake_posko_auth.dart';
@@ -52,7 +52,7 @@ Future<void> _login(WidgetTester tester, String username) async {
 }
 
 Future<void> _openAccountAndLogout(WidgetTester tester) async {
-  await tester.tap(find.text('Akun'));
+  await tester.tap(find.text('Profil'));
   await tester.pumpAndSettle();
   await tester.scrollUntilVisible(find.text('Logout dari server'), 200);
   await tester.tap(find.text('Logout dari server'));
@@ -90,7 +90,7 @@ void main() {
         auth: FakePoskoAuth(),
         sessions: await _storeWith(fakeSession(role: 'ROW')),
       );
-      expect(find.byType(RoleHomePendingScreen), findsOneWidget);
+      expect(find.byType(TeamHomeScreen), findsOneWidget);
     });
 
     testWidgets('tanpa sesi → layar Login', (tester) async {

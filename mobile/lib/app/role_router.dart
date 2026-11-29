@@ -1,22 +1,14 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:mobile/app/role_shell.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
-import 'package:mobile/features/posko/home/beranda_screen.dart';
-import 'package:mobile/features/role_home/role_home_pending_screen.dart';
 
-/// Beranda sesuai role dari server (`FieldSession.role`).
-///
-/// Satu-satunya tempat pemetaan role → layar, supaya menambah beranda role
-/// baru cukup mengubah file ini.
+/// Layar utama setelah login atau pemulihan sesi: [RoleShell] dengan menu
+/// sesuai role dari server (`FieldSession.role`, lihat `role_menu.dart`).
 Widget homeForSession(FieldSession session, FieldAuth auth) {
-  final role = session.role;
-  if (role == null) {
+  if (session.role == null) {
     // HttpFieldAuth tidak pernah menghasilkan sesi tanpa role sah.
     throw StateError('Sesi tanpa role lapangan yang sah.');
   }
-  return switch (role) {
-    FieldRole.posko => BerandaScreen(session: session, auth: auth),
-    FieldRole.harsus || FieldRole.inspeksi || FieldRole.row =>
-      RoleHomePendingScreen(session: session, auth: auth, role: role),
-  };
+  return RoleShell(session: session, auth: auth);
 }

@@ -60,7 +60,7 @@ void main() {
     expect(find.text('Tiang JP-045'), findsOneWidget);
     expect((await sessions.read())?['account']['username'], 'POSKO_UJI');
 
-    await tester.tap(find.text('Akun'));
+    await tester.tap(find.text('Profil'));
     await tester.pumpAndSettle();
     expect(find.byType(PoskoSessionScreen), findsOneWidget);
 

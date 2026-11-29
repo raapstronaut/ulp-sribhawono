@@ -23,7 +23,7 @@ void main() {
     expect(find.byType(BerandaScreen), findsOneWidget);
     expect(find.textContaining('POSKO JABUNG'), findsWidgets);
 
-    await tester.tap(find.text('Akun'));
+    await tester.tap(find.text('Profil'));
     await tester.pumpAndSettle();
     expect(find.byType(PoskoSessionScreen), findsOneWidget);
     expect(find.text('Petugas aktif: 8'), findsOneWidget);

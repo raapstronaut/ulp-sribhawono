@@ -10,23 +10,24 @@ import 'package:mobile/features/work_orders/data/work_order_source.dart';
 import 'package:mobile/core/theme/app_colors.dart';
 import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/core/theme/app_theme.dart';
-import 'package:mobile/shared/widgets/app_bottom_nav.dart';
 import 'package:mobile/shared/widgets/load_state.dart';
 import 'package:mobile/shared/widgets/not_ready.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/features/work_orders/screens/daftar_wo_screen.dart';
 import 'package:mobile/features/work_orders/screens/detail_wo_screen.dart';
-import 'package:mobile/features/auth/screens/posko_session_screen.dart';
 import 'package:mobile/app/session_gate.dart';
 
-/// Artboard desain "2 · Beranda Shift". Data dari API Laravel:
-/// tim dan shift dari `bootstrap`, progres dari `work-feed`.
+/// Artboard desain "2 · Beranda Shift" (POSKO). Data dari API Laravel:
+/// tim dan shift dari `bootstrap`, progres dari `work-feed`. Navigasi bawah
+/// milik `RoleShell`.
 class BerandaScreen extends StatefulWidget {
   const BerandaScreen({
     super.key,
     required this.session,
     required this.auth,
     this.source,
+    this.onOpenWorkOrders,
+    this.onOpenPasila,
   });
 
   final FieldSession session;
@@ -34,6 +35,13 @@ class BerandaScreen extends StatefulWidget {
 
   /// Diisi palsu di tes; bawaan membaca API dengan token sesi.
   final WorkOrderSource? source;
+
+  /// Di dalam `RoleShell`: pindah ke tab Work Order. Null = buka Daftar WO
+  /// sebagai halaman baru.
+  final VoidCallback? onOpenWorkOrders;
+
+  /// Di dalam `RoleShell`: pindah ke tab PASILA. Null = belum tersedia.
+  final VoidCallback? onOpenPasila;
 
   @override
   State<BerandaScreen> createState() => _BerandaScreenState();
@@ -97,6 +105,8 @@ class _BerandaScreenState extends State<BerandaScreen> {
   }
 
   Future<void> _openWorkOrders() async {
+    final switchTab = widget.onOpenWorkOrders;
+    if (switchTab != null) return switchTab();
     final shift = _shift;
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -105,7 +115,6 @@ class _BerandaScreenState extends State<BerandaScreen> {
           subtitle: shift == null
               ? 'Semua WO tim'
               : 'Shift ${shift.code} · ${shift.dateLabel}',
-          pendingSyncCount: _data.pendingSyncCount,
         ),
       ),
     );
@@ -121,15 +130,6 @@ class _BerandaScreenState extends State<BerandaScreen> {
       ),
     );
     if (mounted) _load();
-  }
-
-  void _openAccount() {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) =>
-            PoskoSessionScreen(session: widget.session, auth: widget.auth),
-      ),
-    );
   }
 
   @override
@@ -210,8 +210,9 @@ class _BerandaScreenState extends State<BerandaScreen> {
                                 icon: Icons.location_on_outlined,
                                 title: 'PASILA & P0',
                                 subtitle: data.pasilaSummary,
-                                onTap: () =>
-                                    showNotReady(context, 'PASILA & P0'),
+                                onTap:
+                                    widget.onOpenPasila ??
+                                    () => showNotReady(context, 'PASILA & P0'),
                               ),
                             ),
                           ],
@@ -223,22 +224,6 @@ class _BerandaScreenState extends State<BerandaScreen> {
               ],
             ),
           ),
-        ),
-        bottomNavigationBar: AppBottomNav(
-          current: AppTab.beranda,
-          pendingSyncCount: data.pendingSyncCount,
-          onSelected: (tab) {
-            switch (tab) {
-              case AppTab.beranda:
-                break;
-              case AppTab.pekerjaan:
-                _openWorkOrders();
-              case AppTab.akun:
-                _openAccount();
-              case AppTab.sinkron:
-                showNotReady(context, tab.label);
-            }
-          },
         ),
       ),
     );

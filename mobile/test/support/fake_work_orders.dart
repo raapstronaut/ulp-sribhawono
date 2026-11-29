@@ -89,7 +89,12 @@ class FakeWorkOrderSource implements WorkOrderSource {
 
   /// Galat [error] dianggap 401/akun nonaktif (sesi harus diakhiri).
   final bool sessionInvalid;
+  int activeCalls = 0;
+  int historyCalls = 0;
   int detailCalls = 0;
+
+  /// Total panggilan ke API WO palsu ini.
+  int get totalCalls => activeCalls + historyCalls + detailCalls;
 
   void _maybeFail() {
     if (error != null) {
@@ -99,12 +104,14 @@ class FakeWorkOrderSource implements WorkOrderSource {
 
   @override
   Future<List<WorkOrderItem>> active() async {
+    activeCalls++;
     _maybeFail();
     return activeItems;
   }
 
   @override
   Future<List<WorkOrderItem>> history() async {
+    historyCalls++;
     _maybeFail();
     return historyItems;
   }

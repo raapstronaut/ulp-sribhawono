@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/screens/beranda_screen.dart';
 import 'package:mobile/screens/detail_wo_screen.dart';
-import 'package:mobile/screens/posko_session_screen.dart';
+import 'package:mobile/screens/daftar_wo_screen.dart';
 import 'package:mobile/theme/app_theme.dart';
 
 import 'support/fake_posko_auth.dart';
@@ -88,15 +88,21 @@ void main() {
     expect(find.text('Tiang JP-045'), findsOneWidget);
   });
 
-  testWidgets('tab Akun membuka data akun dan roster', (tester) async {
-    await pumpBeranda(tester);
+  testWidgets(
+    'tanpa shell: pintasan WO APKUK membuka Daftar WO dengan tombol kembali',
+    (tester) async {
+      await pumpBeranda(tester);
 
-    await tester.tap(find.text('Akun'));
-    await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('WO APKUK'));
+      await tester.tap(find.text('WO APKUK'));
+      await tester.pumpAndSettle();
 
-    expect(find.byType(PoskoSessionScreen), findsOneWidget);
-    expect(find.text('Petugas aktif: 8'), findsOneWidget);
-  });
+      expect(find.byType(DaftarWoScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('Kembali ke beranda'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DaftarWoScreen), findsNothing);
+    },
+  );
 
   testWidgets('menu yang belum dibuat memberi tahu belum tersedia', (
     tester,

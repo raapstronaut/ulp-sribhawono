@@ -6,7 +6,6 @@ import 'package:mobile/features/work_orders/data/work_order_source.dart';
 import 'package:mobile/core/theme/app_colors.dart';
 import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/core/theme/app_theme.dart';
-import 'package:mobile/shared/widgets/app_bottom_nav.dart';
 import 'package:mobile/shared/widgets/load_state.dart';
 import 'package:mobile/shared/widgets/not_ready.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
@@ -31,19 +30,38 @@ enum _WoFilter {
   };
 }
 
+/// Cakupan daftar WO.
+enum WoListScope {
+  /// Aktif lalu riwayat, dengan pil filter (POSKO "Work Order").
+  all,
+
+  /// Hanya WO berjalan (ROW/HARSUS "Pekerjaan").
+  active,
+
+  /// Hanya WO yang sudah ditutup (ROW/HARSUS "Histori").
+  history,
+}
+
 /// Artboard desain "3 · Daftar WO APKUK". WO aktif (urut batas waktu)
-/// lalu riwayat, dari `GET /work-feed`.
+/// lalu riwayat, dari `GET /work-feed`. Dipakai POSKO, ROW, dan HARSUS;
+/// navigasi bawah milik `RoleShell`.
 class DaftarWoScreen extends StatefulWidget {
   const DaftarWoScreen({
     super.key,
     required this.source,
     required this.subtitle,
-    this.pendingSyncCount = 0,
+    this.title = 'WO APKUK',
+    this.scope = WoListScope.all,
+    this.showBack = true,
   });
 
   final WorkOrderSource source;
+  final String title;
   final String subtitle;
-  final int pendingSyncCount;
+  final WoListScope scope;
+
+  /// False saat dipakai sebagai tab utama (tanpa tombol kembali).
+  final bool showBack;
 
   @override
   State<DaftarWoScreen> createState() => _DaftarWoScreenState();
@@ -68,11 +86,11 @@ class _DaftarWoScreenState extends State<DaftarWoScreen> {
     });
     try {
       final results = await Future.wait([
-        widget.source.active(),
-        widget.source.history(),
+        if (widget.scope != WoListScope.history) widget.source.active(),
+        if (widget.scope != WoListScope.active) widget.source.history(),
       ]);
       if (!mounted) return;
-      setState(() => _items = [...results[0], ...results[1]]);
+      setState(() => _items = [for (final list in results) ...list]);
     } on WorkOrderReadError catch (e) {
       if (e.sessionInvalid && mounted) {
         // Token tidak berlaku / akun nonaktif: akhiri sesi, kembali ke Login.
@@ -117,7 +135,11 @@ class _DaftarWoScreenState extends State<DaftarWoScreen> {
           Padding(
             padding: const EdgeInsets.all(32),
             child: Text(
-              'Tidak ada WO pada filter ini.',
+              widget.scope == WoListScope.all
+                  ? 'Tidak ada WO pada filter ini.'
+                  : widget.scope == WoListScope.active
+                  ? 'Belum ada pekerjaan aktif.'
+                  : 'Belum ada riwayat pekerjaan.',
               textAlign: TextAlign.center,
               style: AppText.body.copyWith(color: AppColors.textSecondary),
             ),
@@ -147,33 +169,34 @@ class _DaftarWoScreenState extends State<DaftarWoScreen> {
 
     return Scaffold(
       appBar: SubpageAppBar(
-        title: 'WO APKUK',
+        title: widget.title,
         subtitle: widget.subtitle,
-        backTooltip: 'Kembali ke beranda',
+        backTooltip: widget.showBack ? 'Kembali ke beranda' : null,
       ),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSizes.screenPadding,
-              vertical: 8,
+          if (widget.scope == WoListScope.all)
+            Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSizes.screenPadding,
+                vertical: 8,
+              ),
+              // Wrap: pil turun ke baris baru bila font HP diperbesar.
+              child: Wrap(
+                spacing: 8,
+                children: [
+                  for (final filter in _WoFilter.values)
+                    _FilterPill(
+                      label:
+                          '${filter.label} '
+                          '${_items.where(filter.matches).length}',
+                      selected: filter == _filter,
+                      onTap: () => setState(() => _filter = filter),
+                    ),
+                ],
+              ),
             ),
-            // Wrap: pil turun ke baris baru bila font HP diperbesar.
-            child: Wrap(
-              spacing: 8,
-              children: [
-                for (final filter in _WoFilter.values)
-                  _FilterPill(
-                    label:
-                        '${filter.label} '
-                        '${_items.where(filter.matches).length}',
-                    selected: filter == _filter,
-                    onTap: () => setState(() => _filter = filter),
-                  ),
-              ],
-            ),
-          ),
           Expanded(
             child: RefreshIndicator(onRefresh: _load, child: _buildList()),
           ),
@@ -194,21 +217,6 @@ class _DaftarWoScreenState extends State<DaftarWoScreen> {
               ),
             ),
         ],
-      ),
-      bottomNavigationBar: AppBottomNav(
-        current: AppTab.pekerjaan,
-        pendingSyncCount: widget.pendingSyncCount,
-        onSelected: (tab) {
-          switch (tab) {
-            case AppTab.beranda:
-              Navigator.of(context).pop();
-            case AppTab.pekerjaan:
-              break;
-            case AppTab.sinkron:
-            case AppTab.akun:
-              showNotReady(context, tab.label);
-          }
-        },
       ),
     );
   }

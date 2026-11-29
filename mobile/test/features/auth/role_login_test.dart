@@ -12,7 +12,7 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/screens/login_screen.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
 import 'package:mobile/features/posko/home/beranda_screen.dart';
-import 'package:mobile/features/role_home/role_home_pending_screen.dart';
+import 'package:mobile/features/role_home/team_home_screen.dart';
 
 import '../../support/fake_posko_auth.dart';
 import '../../support/fake_work_orders.dart';
@@ -76,16 +76,13 @@ void main() {
     });
 
     for (final role in ['HARSUS', 'INSPEKSI', 'ROW']) {
-      testWidgets('$role → beranda $role (belum tersedia, tanpa data palsu)', (
-        tester,
-      ) async {
+      testWidgets('$role → beranda tim $role', (tester) async {
         await _pumpApp(tester, FakePoskoAuth(role: role));
         await _login(tester);
 
-        expect(find.byType(RoleHomePendingScreen), findsOneWidget);
+        expect(find.byType(TeamHomeScreen), findsOneWidget);
         expect(find.byType(BerandaScreen), findsNothing);
         expect(find.text('TIM $role'), findsOneWidget);
-        expect(find.text('Beranda Tim $role sedang disiapkan'), findsOneWidget);
         expect(find.text('Shift A · Pagi'), findsOneWidget);
       });
     }
@@ -96,7 +93,7 @@ void main() {
       await _pumpApp(tester, FakePoskoAuth(role: 'ROW'));
       await _login(tester);
 
-      await tester.tap(find.text('Akun'));
+      await tester.tap(find.text('Profil'));
       await tester.pumpAndSettle();
 
       expect(find.byType(PoskoSessionScreen), findsOneWidget);
@@ -218,7 +215,7 @@ void main() {
 
         pending.complete();
         await tester.pumpAndSettle();
-        expect(find.byType(RoleHomePendingScreen), findsOneWidget);
+        expect(find.byType(TeamHomeScreen), findsOneWidget);
       },
     );
 
