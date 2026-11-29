@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 
 import 'package:mobile/app/app_scope.dart';
-import 'package:mobile/features/auth/data/posko_auth.dart';
+import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/screens/login_screen.dart';
 import 'package:mobile/features/work_orders/screens/work_order_live_screen.dart';
 
-/// Temporary pilot screen: shows live API identity / roster, NOT mock WO data.
+/// Layar Akun sementara (belum mengikuti desain): identitas dari server,
+/// roster kru khusus POSKO, dan logout. Dipakai semua role.
 class PoskoSessionScreen extends StatefulWidget {
   const PoskoSessionScreen({
     super.key,
@@ -13,8 +14,8 @@ class PoskoSessionScreen extends StatefulWidget {
     required this.auth,
   });
 
-  final PoskoSession session;
-  final PoskoAuth auth;
+  final FieldSession session;
+  final FieldAuth auth;
 
   @override
   State<PoskoSessionScreen> createState() => _PoskoSessionScreenState();
@@ -39,7 +40,7 @@ class _PoskoSessionScreenState extends State<PoskoSessionScreen> {
         MaterialPageRoute<void>(builder: (_) => LoginScreen(auth: widget.auth)),
         (_) => false,
       );
-    } on PoskoAuthError catch (e) {
+    } on FieldAuthError catch (e) {
       if (mounted) setState(() => _error = e.message);
     } on Exception {
       if (mounted) {
@@ -55,8 +56,9 @@ class _PoskoSessionScreenState extends State<PoskoSessionScreen> {
   @override
   Widget build(BuildContext context) {
     final session = widget.session;
+    final isPosko = session.role == FieldRole.posko;
     return Scaffold(
-      appBar: AppBar(title: const Text('Verifikasi akun POSKO')),
+      appBar: AppBar(title: const Text('Akun tim')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(20),
@@ -77,29 +79,37 @@ class _PoskoSessionScreenState extends State<PoskoSessionScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Akun: ${session.username}'),
+                    Text('Role: ${session.role?.apiValue ?? '-'}'),
                     Text('Tim: ${session.teamName}'),
+                    if (session.poskoName != null)
+                      Text('Posko: ${session.poskoName}'),
                     Text('Petugas aktif: ${session.personnelCount}'),
-                    Text(
-                      'Roster lengkap: ${session.rosterComplete ? 'Ya' : 'Tidak'}',
-                    ),
-                    Text(
-                      session.rotationConfigured
-                          ? 'Rotasi: aktif'
-                          : 'Rotasi: belum berlaku / belum terkonfigurasi',
-                    ),
+                    if (isPosko) ...[
+                      Text(
+                        'Roster lengkap: ${session.rosterComplete ? 'Ya' : 'Tidak'}',
+                      ),
+                      Text(
+                        session.rotationConfigured
+                            ? 'Rotasi: aktif'
+                            : 'Rotasi: belum berlaku / belum terkonfigurasi',
+                      ),
+                    ],
                   ],
                 ),
               ),
             ),
-            const SizedBox(height: 16),
-            const Text(
-              'Daftar pasangan dari server',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 8),
-            if (session.crews.isEmpty)
-              const Text('Belum ada data pasangan yang bisa ditampilkan.'),
-            for (final crew in session.crews)
+            // Pasangan kru dan rotasi hanya berlaku untuk POSKO.
+            if (isPosko) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Daftar pasangan dari server',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 8),
+              if (session.crews.isEmpty)
+                const Text('Belum ada data pasangan yang bisa ditampilkan.'),
+            ],
+            for (final crew in isPosko ? session.crews : const [])
               Card(
                 child: ListTile(
                   title: Text(
@@ -120,15 +130,16 @@ class _PoskoSessionScreenState extends State<PoskoSessionScreen> {
               ),
             ],
             const SizedBox(height: 20),
-            OutlinedButton.icon(
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => WorkOrderLiveScreen(token: session.token),
+            if (isPosko)
+              OutlinedButton.icon(
+                onPressed: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(
+                    builder: (_) => WorkOrderLiveScreen(token: session.token),
+                  ),
                 ),
+                icon: const Icon(Icons.assignment_outlined),
+                label: const Text('Lihat WO asli dari Laravel'),
               ),
-              icon: const Icon(Icons.assignment_outlined),
-              label: const Text('Lihat WO asli dari Laravel'),
-            ),
             const SizedBox(height: 12),
             FilledButton(
               onPressed: _loggingOut ? null : _logout,

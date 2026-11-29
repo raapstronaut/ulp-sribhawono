@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 
 import 'package:mobile/core/storage/session_store.dart';
-import 'package:mobile/features/auth/data/posko_auth.dart';
+import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 
 /// Semua dependensi aplikasi di satu tempat: API, repository, penyimpanan.
@@ -19,12 +19,12 @@ class AppServices {
   /// Implementasi nyata: API Laravel dari `--dart-define=ULP_API_BASE_URL`,
   /// sesi di memori (Tahap 1).
   factory AppServices.production() => AppServices(
-    auth: HttpPoskoAuth(),
+    auth: HttpFieldAuth(),
     sessions: MemorySessionStore(),
     workOrdersFor: ApiWorkOrderSource.new,
   );
 
-  final PoskoAuth auth;
+  final FieldAuth auth;
   final SessionStore sessions;
 
   /// Repository WO untuk token sesi yang sedang login.

@@ -2,20 +2,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'package:mobile/app/app_scope.dart';
+import 'package:mobile/app/role_router.dart';
 import 'package:mobile/core/theme/app_colors.dart';
 import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/core/theme/app_theme.dart';
-import 'package:mobile/features/auth/data/posko_auth.dart';
-import 'package:mobile/features/posko/home/beranda_screen.dart';
+import 'package:mobile/features/auth/data/field_auth.dart';
 
 /// Artboard desain "1 · Login Tim".
 ///
-/// Login memakai API Laravel. Setelah berhasil, buka Beranda yang membaca
-/// WO dari server. Identitas dan roster tim ada di tab Akun.
+/// Satu login untuk POSKO, HARSUS, INSPEKSI, dan ROW. Pengguna tidak memilih
+/// role; role dan tim dibaca dari server, lalu beranda dipilih oleh
+/// [homeForSession]. ADMIN ditolak.
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, this.auth});
 
-  final PoskoAuth? auth;
+  final FieldAuth? auth;
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -28,7 +29,7 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _hidePassword = true;
   bool _busy = false;
   String? _error;
-  late final PoskoAuth _auth;
+  late final FieldAuth _auth;
 
   @override
   void initState() {
@@ -56,15 +57,19 @@ class _LoginScreenState extends State<LoginScreen> {
         _passwordController.text,
       );
       if (!mounted) return;
+      if (session.role == null) {
+        // Pengaman terakhir: sesi tanpa role lapangan sah tidak dibuka.
+        await _auth.logout(session).catchError((_) {});
+        throw const FieldAuthError(HttpFieldAuth.unknownRole);
+      }
+      if (!mounted) return;
       await AppScope.of(context).sessions.save(session.toJson());
       if (!mounted) return;
       _passwordController.clear();
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(
-          builder: (_) => BerandaScreen(session: session, auth: _auth),
-        ),
+        MaterialPageRoute<void>(builder: (_) => homeForSession(session, _auth)),
       );
-    } on PoskoAuthError catch (error) {
+    } on FieldAuthError catch (error) {
       if (mounted) setState(() => _error = error.message);
     } on Exception {
       if (mounted) {
@@ -156,6 +161,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 6),
             TextFormField(
               controller: _usernameController,
+              enabled: !_busy,
               textInputAction: TextInputAction.next,
               autocorrect: false,
               style: AppText.body.copyWith(fontSize: 15),
@@ -172,6 +178,7 @@ class _LoginScreenState extends State<LoginScreen> {
             const SizedBox(height: 6),
             TextFormField(
               controller: _passwordController,
+              enabled: !_busy,
               obscureText: _hidePassword,
               textInputAction: TextInputAction.done,
               onFieldSubmitted: (_) => _submit(),
@@ -210,7 +217,14 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(_busy ? 'Menghubungkan...' : 'Masuk'),
+                  // Flexible: teks tidak meluber di HP sempit/font besar.
+                  Flexible(
+                    child: Text(
+                      _busy ? 'Menghubungkan...' : 'Masuk',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   if (_busy)
                     const SizedBox(

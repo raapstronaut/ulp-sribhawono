@@ -84,7 +84,14 @@ Aturan ringkas:
 ## 3. Satu aplikasi untuk empat role
 
 - **Login sama untuk semua role** (`POST /auth/login`). API melayani keempat role.
-- **Beranda dipilih berdasarkan `account.role`.** Contoh: POSKO → `features/posko/home`, INSPEKSI → `features/inspection/home`. Tahap 1 masih **khusus POSKO**: `HttpPoskoAuth` menolak role lain. Ini disengaja, supaya perilaku tidak berubah sebelum layar role lain ada.
+- **Beranda dipilih berdasarkan role dari server**, lewat `app/role_router.dart` (`homeForSession`).
+  - `HttpFieldAuth` (`features/auth/data/field_auth.dart`) melayani POSKO, HARSUS, INSPEKSI, dan ROW.
+  - **Role tidak pernah dipilih atau dikirim aplikasi.** Body login hanya berisi username, password, dan nama perangkat.
+  - Role dicek ulang dari `GET /me` dan tim dari `GET /bootstrap`. Kalau tidak cocok, token dicabut dan login dibatalkan.
+  - **ADMIN ditolak.** Server membalas 422, dan aplikasi juga menolak kalau server ternyata mengizinkan. Role yang tidak dikenal juga ditolak.
+  - POSKO wajib terhubung ke Posko.
+  - Saat ini POSKO → `BerandaScreen`. HARSUS, INSPEKSI, ROW → `RoleHomePendingScreen` (identitas dan shift nyata, layar kerja jujur ditandai belum tersedia), sampai beranda role tersebut dibuat.
+  - Nama lama `PoskoAuth`/`PoskoSession`/`HttpPoskoAuth` tetap ada sebagai `typedef` di `posko_auth.dart` untuk kompatibilitas.
 - **Fitur bersama dipakai ulang lintas role:**
   - `work_orders` (daftar, detail, laporan) untuk POSKO, HARSUS, ROW. Perbedaan per role cukup lewat data (`work_type`, `report_types`).
   - `shared/widgets` dan `core/theme` untuk semua.

@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/features/posko/home/beranda_data.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
-import 'package:mobile/features/auth/data/posko_auth.dart';
+import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/work_orders/data/work_order_read_api.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 import 'package:mobile/core/theme/app_colors.dart';
@@ -28,8 +28,8 @@ class BerandaScreen extends StatefulWidget {
     this.source,
   });
 
-  final PoskoSession session;
-  final PoskoAuth auth;
+  final FieldSession session;
+  final FieldAuth auth;
 
   /// Diisi palsu di tes; bawaan membaca API dengan token sesi.
   final WorkOrderSource? source;
