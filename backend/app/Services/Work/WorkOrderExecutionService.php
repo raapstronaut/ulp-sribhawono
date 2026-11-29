@@ -359,7 +359,9 @@ class WorkOrderExecutionService
         }
 
         return DB::transaction(function () use ($workOrder, $actor, $data, $note, $targetTeam): WorkEscalation {
-            WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->getKey());
+            $workOrder = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->getKey());
+            // The status may have changed while waiting for the source row lock.
+            $this->assertWorkable($workOrder, self::WORKABLE);
             if (WorkEscalation::query()->where('source_work_order_id', $workOrder->getKey())
                 ->where('status', WorkEscalation::STATUS_MENUNGGU_ACC)->exists()) {
                 throw ValidationException::withMessages(['target_team_type' => 'WO ini sudah memiliki permintaan limpahan yang menunggu ACC.']);

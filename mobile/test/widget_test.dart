@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/main.dart';
 import 'package:mobile/screens/login_screen.dart';
-import 'package:mobile/screens/posko_session_screen.dart';
+import 'package:mobile/screens/beranda_screen.dart';
 
 import 'support/fake_posko_auth.dart';
 
 void main() {
+  // Setiap tes mulai tanpa sesi tersimpan (login di tes lain tidak terbawa).
+  setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+
   testWidgets('aplikasi dibuka di layar login tim', (tester) async {
     await tester.pumpWidget(const UlpSribhawonoApp());
+    await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai
 
     expect(find.text('Operasional Lapangan'), findsOneWidget);
     expect(find.text('Masuk akun tim'), findsOneWidget);
@@ -17,13 +22,14 @@ void main() {
 
   testWidgets('login menolak isian kosong', (tester) async {
     await tester.pumpWidget(const UlpSribhawonoApp());
+    await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai
 
     await tester.tap(find.text('Masuk'));
     await tester.pump();
 
     expect(find.text('Username tim wajib diisi'), findsOneWidget);
     expect(find.text('Kata sandi wajib diisi'), findsOneWidget);
-    expect(find.byType(PoskoSessionScreen), findsNothing);
+    expect(find.byType(BerandaScreen), findsNothing);
   });
 
   testWidgets('login baru membuka sesi setelah autentikasi', (tester) async {
@@ -39,10 +45,11 @@ void main() {
     await tester.tap(find.text('Masuk'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(PoskoSessionScreen), findsOneWidget);
+    expect(find.byType(BerandaScreen), findsOneWidget);
   });
   testWidgets('tombol mata menampilkan kata sandi', (tester) async {
     await tester.pumpWidget(const UlpSribhawonoApp());
+    await tester.pumpAndSettle(); // tunggu pemulihan sesi selesai
 
     EditableText passwordField() =>
         tester.widget<EditableText>(find.byType(EditableText).at(1));

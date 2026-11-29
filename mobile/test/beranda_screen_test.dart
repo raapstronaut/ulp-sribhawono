@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:mobile/mock/mock_beranda.dart';
 import 'package:mobile/screens/beranda_screen.dart';
 import 'package:mobile/screens/detail_wo_screen.dart';
+import 'package:mobile/screens/daftar_wo_screen.dart';
 import 'package:mobile/theme/app_theme.dart';
+
+import 'support/fake_posko_auth.dart';
+import 'support/fake_work_orders.dart';
 
 Future<void> pumpBeranda(
   WidgetTester tester, {
-  BerandaData data = mockBeranda,
+  FakeWorkOrderSource? source,
   Size size = const Size(360, 800),
 }) async {
   tester.view.devicePixelRatio = 1;
@@ -16,45 +19,58 @@ Future<void> pumpBeranda(
   await tester.pumpWidget(
     MaterialApp(
       theme: AppTheme.light(),
-      home: BerandaScreen(data: data),
+      home: BerandaScreen(
+        session: fakeSession(),
+        auth: FakePoskoAuth(),
+        source: source ?? FakeWorkOrderSource(),
+      ),
     ),
   );
+  await tester.pumpAndSettle();
 }
 
 void main() {
-  testWidgets('menampilkan shift, progres, dan tugas berikutnya', (
+  testWidgets('menampilkan shift, progres, dan tugas berikutnya dari server', (
     tester,
   ) async {
     await pumpBeranda(tester);
 
-    expect(find.text('Sribhawono'), findsOneWidget);
+    expect(find.text('POSKO JABUNG'), findsOneWidget);
     expect(find.text('Shift A · Pagi'), findsOneWidget);
+    expect(find.text('Sabtu, 24 Okt · 08:00–16:00'), findsOneWidget);
     expect(find.text('/ 6 selesai'), findsOneWidget);
     expect(find.text('Selesai 2'), findsOneWidget);
     expect(find.text('Dikerjakan 1'), findsOneWidget);
     expect(find.text('Belum 3'), findsOneWidget);
     expect(find.text('Tiang JP-045'), findsOneWidget);
     expect(find.text('4 sisa di shift ini'), findsOneWidget);
-    expect(find.text('1 laporan menunggu sinkronisasi'), findsOneWidget);
+    // Antrean offline belum ada, jadi banner sinkron tidak tampil.
+    expect(find.textContaining('menunggu sinkronisasi'), findsNothing);
   });
 
-  testWidgets('banner sinkron hilang jika tidak ada antrean', (tester) async {
-    const data = BerandaData(
-      teamName: 'Sribhawono',
-      shiftLabel: 'Shift A · Pagi',
-      shiftSchedule: 'Sabtu, 24 Okt · 08:00–16:00',
-      woTarget: 6,
-      woDone: 0,
-      woInProgress: 0,
-      pendingSyncCount: 0,
-      nextTask: null,
-      pasilaSummary: 'Sesi siap · 0 temuan',
+  testWidgets('tanpa WO aktif menampilkan pesan kosong', (tester) async {
+    await pumpBeranda(
+      tester,
+      source: FakeWorkOrderSource(active: [], history: []),
     );
 
-    await pumpBeranda(tester, data: data);
-
-    expect(find.textContaining('menunggu sinkronisasi'), findsNothing);
     expect(find.text('Belum ada tugas pada shift ini.'), findsOneWidget);
+    expect(find.text('/ 0 selesai'), findsOneWidget);
+  });
+
+  testWidgets('galat server tampil dengan tombol coba lagi', (tester) async {
+    await pumpBeranda(
+      tester,
+      source: FakeWorkOrderSource(
+        error: 'Sesi berakhir. Logout lalu login kembali.',
+      ),
+    );
+
+    expect(
+      find.text('Sesi berakhir. Logout lalu login kembali.'),
+      findsOneWidget,
+    );
+    expect(find.text('Coba lagi'), findsOneWidget);
   });
 
   testWidgets('tombol lanjutkan membuka detail tugas berikutnya', (
@@ -71,6 +87,22 @@ void main() {
     expect(find.byType(DetailWoScreen), findsOneWidget);
     expect(find.text('Tiang JP-045'), findsOneWidget);
   });
+
+  testWidgets(
+    'tanpa shell: pintasan WO APKUK membuka Daftar WO dengan tombol kembali',
+    (tester) async {
+      await pumpBeranda(tester);
+
+      await tester.ensureVisible(find.text('WO APKUK'));
+      await tester.tap(find.text('WO APKUK'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(DaftarWoScreen), findsOneWidget);
+      await tester.tap(find.byTooltip('Kembali ke beranda'));
+      await tester.pumpAndSettle();
+      expect(find.byType(DaftarWoScreen), findsNothing);
+    },
+  );
 
   testWidgets('menu yang belum dibuat memberi tahu belum tersedia', (
     tester,

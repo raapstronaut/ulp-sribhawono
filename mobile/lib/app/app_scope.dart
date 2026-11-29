@@ -1,0 +1,103 @@
+import 'package:flutter/widgets.dart';
+
+import 'package:mobile/core/location/location_service.dart';
+import 'package:mobile/core/media/photo_capture.dart';
+import 'package:mobile/core/media/photo_store.dart';
+import 'package:mobile/core/storage/account_local_store.dart';
+import 'package:mobile/core/storage/local_database.dart';
+import 'package:mobile/core/storage/outbox_repository.dart';
+import 'package:mobile/core/storage/outbox_store.dart';
+import 'package:mobile/core/storage/session_store.dart';
+import 'package:mobile/features/auth/data/field_auth.dart';
+import 'package:mobile/features/auth/data/session_manager.dart';
+import 'package:mobile/features/work_orders/data/work_order_source.dart';
+
+/// Semua dependensi aplikasi di satu tempat: API, repository, penyimpanan.
+///
+/// Layar mengambilnya lewat [AppScope.of], bukan membuat sendiri, sehingga
+/// tes bisa memasang versi palsu dan fitur baru (PASILA, INSPEKSI, ROW,
+/// HARSUS) cukup menambah satu field di sini.
+class AppServices {
+  AppServices({
+    required this.auth,
+    required this.sessions,
+    required this.workOrdersFor,
+    this.outbox = const EmptyOutboxStore(),
+    PhotoStore? photos,
+    PhotoCapture? camera,
+    LocationService? location,
+    LocalDatabase? local,
+  }) : local = local ?? LocalDatabase(),
+       photos = photos ?? PhotoStore(),
+       camera = camera ?? CameraPhotoCapture(),
+       location = location ?? GeolocatorLocationService();
+
+  /// Implementasi nyata: API Laravel dari `--dart-define=ULP_API_BASE_URL`,
+  /// sesi terenkripsi di Android Keystore.
+  factory AppServices.production() {
+    final local = LocalDatabase();
+    return AppServices(
+      auth: HttpFieldAuth(),
+      sessions: SecureSessionStore(),
+      workOrdersFor: ApiWorkOrderSource.new,
+      local: local,
+      outbox: SqliteOutboxStore(local),
+    );
+  }
+
+  final FieldAuth auth;
+  final SessionStore sessions;
+
+  /// Jumlah kiriman outbox per akun (logout, sesi berakhir).
+  final OutboxStore outbox;
+
+  /// SQLite lokal: cache, draf, outbox, referensi foto, status sinkron.
+  /// Dibuka saat pertama dipakai.
+  final LocalDatabase local;
+
+  /// Penyimpanan lokal milik satu akun (`FieldSession.accountKey`).
+  AccountLocalStore localStoreFor(String accountKey) =>
+      AccountLocalStore(local, accountKey);
+
+  /// Foto laporan/temuan yang tersimpan permanen per akun dan draf.
+  final PhotoStore photos;
+
+  /// Kamera HP (palsu di tes).
+  final PhotoCapture camera;
+
+  /// GPS HP untuk lokasi aktual pelaksanaan (palsu di tes).
+  final LocationService location;
+
+  /// Repository WO untuk token sesi yang sedang login. Dibuat ulang per
+  /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.
+  final WorkOrderSource Function(String token) workOrdersFor;
+
+  /// Pengelola sesi. [authOverride] dipakai layar yang menerima auth lewat
+  /// parameter (tes).
+  SessionManager sessionManager([FieldAuth? authOverride]) => SessionManager(
+    auth: authOverride ?? auth,
+    store: sessions,
+    outbox: outbox,
+  );
+}
+
+/// Menyediakan [AppServices] ke seluruh pohon widget.
+///
+/// Isinya tidak berubah selama aplikasi berjalan, jadi tidak memicu
+/// build ulang. State layar tetap dikelola oleh tiap layar.
+class AppScope extends InheritedWidget {
+  const AppScope({super.key, required this.services, required super.child});
+
+  final AppServices services;
+
+  static AppServices? _fallback;
+
+  /// Boleh dipanggil dari `initState`. Bila tidak ada [AppScope] di atasnya
+  /// (mis. tes yang memompa satu layar), dipakai implementasi produksi.
+  static AppServices of(BuildContext context) =>
+      context.getInheritedWidgetOfExactType<AppScope>()?.services ??
+      (_fallback ??= AppServices.production());
+
+  @override
+  bool updateShouldNotify(AppScope oldWidget) => services != oldWidget.services;
+}
