@@ -62,11 +62,13 @@ Urutan pengiriman diatur `nextReady`:
 - Sudah dipakai aplikasi:
   - `SqliteOutboxStore`: jumlah laporan tertunda saat logout dan saat sesi berakhir. Kalau database gagal dibuka, logout tetap jalan dan jumlahnya dianggap tidak diketahui.
   - **Outbox laporan WO** (lihat §6).
+  - **Draf form laporan WO** (`drafts`, `kind` `WO_REPORT`): petugas, jumlah terpasang, catatan, dan waktu pelaksanaan disimpan sesaat setelah diubah lalu dipulihkan saat form dibuka lagi. Lokasi GPS sengaja tidak disimpan karena wajib diambil ulang. Petugas yang sudah tidak aktif dibuang saat dipulihkan. Draf dihapus dalam transaksi yang sama dengan `enqueue`.
+  - **Mulai pekerjaan** (`WO_START`, `work-orders/{id}/start`): dikirim langsung bila server terjangkau. Bila offline, timeout, 5xx, atau 429, masuk outbox grup `wo-<id>` sehingga terkirim sebelum laporan WO yang sama. Server idempoten untuk start, jadi pengiriman ulang aman. 409 tidak diantrekan; pesannya ditampilkan.
   - **Cache WO** (`ApiWorkOrderSource`): halaman 1 `work-feed` mengganti isi cakupannya, halaman berikutnya ditambahkan, dan detail disimpan saat dibuka. Saat server tidak terjangkau, Daftar WO halaman 1 dan Detail WO tampil dari cache dengan waktu unduhnya. Pemuatan halaman berikutnya tetap butuh sinyal. Beranda tidak memakai cache ini; Beranda punya snapshot angka sendiri (`sync_meta` `dashboard.posko`).
   - Cakupan tim diperiksa ulang di HP (`WorkOrderTeamScope`): `team_type` harus sama dengan role akun, dan untuk POSKO `posko.id` harus Posko akun. WO di luar cakupan tidak ditampilkan dan tidak disimpan.
 - Belum dipakai:
   - Cache referensi `bootstrap` untuk mode offline.
-  - Tabel `drafts`. Isian form belum disimpan sebagai draf; yang sudah tersimpan baru fotonya, lewat `PhotoStore`.
+
 
 ## 6. Pengiriman offline-first
 

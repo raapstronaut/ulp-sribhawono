@@ -20,6 +20,7 @@ import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/reports/data/report_submitter.dart';
 import 'package:mobile/features/posko/data/dashboard_snapshot_store.dart';
 import 'package:mobile/features/posko/data/posko_ops_source.dart';
+import 'package:mobile/features/work_orders/data/work_order_actions.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 
 /// Semua dependensi aplikasi di satu tempat: API, repository, penyimpanan.
@@ -41,7 +42,9 @@ class AppServices {
     SyncController? sync,
     PoskoOpsSource Function(String token)? poskoOpsFor,
     DashboardSnapshotStore? dashboardSnapshots,
-  }) : poskoOpsFor = poskoOpsFor ?? ApiPoskoOpsSource.new,
+    ApiClient? fieldApi,
+  }) : fieldApi = fieldApi ?? ApiClient(),
+       poskoOpsFor = poskoOpsFor ?? ApiPoskoOpsSource.new,
        dashboardSnapshots =
            dashboardSnapshots ?? MemoryDashboardSnapshotStore(),
        local = local ?? LocalDatabase(),
@@ -117,6 +120,13 @@ class AppServices {
   /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.
   /// WO untuk sesi: token, cakupan tim, dan cache offline milik akun.
   final WorkOrderSource Function(FieldSession session) workOrdersFor;
+
+  /// Klien API lapangan untuk aksi langsung (mis. mulai pekerjaan).
+  final ApiClient fieldApi;
+
+  /// Mulai pekerjaan: langsung ke server, atau antre di outbox.
+  WorkOrderStarter get workOrderStarter =>
+      WorkOrderStarter(api: fieldApi, local: local);
 
   /// PASILA dan P0 Posko tim (`GET /pasila`, `GET /p0`).
   final PoskoOpsSource Function(String token) poskoOpsFor;

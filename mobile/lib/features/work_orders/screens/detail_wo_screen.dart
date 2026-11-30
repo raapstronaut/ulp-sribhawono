@@ -1,5 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'package:mobile/app/app_scope.dart';
+import 'package:mobile/features/auth/data/field_auth.dart';
+import 'package:mobile/features/work_orders/data/work_order_actions.dart';
 
 import 'package:mobile/core/location/maps_launcher.dart';
 import 'package:mobile/core/time/wib_format.dart';
@@ -40,10 +46,96 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
   late bool _loading = widget.source != null;
   String? _error;
 
+  late final AppServices _services = AppScope.of(context);
+
+  /// Sesi login (untuk token mulai pekerjaan dan antrean akun).
+  FieldSession? _session;
+
+  /// Kiriman WO ini yang masih di HP.
+  WoPendingWork _pending = const WoPendingWork();
+  bool _starting = false;
+
   @override
   void initState() {
     super.initState();
+    _services.sync.addListener(_onSync);
     if (widget.source != null) _load();
+    _loadPending();
+  }
+
+  @override
+  void dispose() {
+    _services.sync.removeListener(_onSync);
+    super.dispose();
+  }
+
+  Future<void> _loadPending() async {
+    try {
+      final session =
+          _session ?? FieldSession.fromJson(await _services.sessions.read());
+      if (session == null) return;
+      final pending = await _services.workOrderStarter.pending(
+        session.accountKey,
+        _item.id,
+      );
+      if (!mounted) return;
+      final hadPending = _pending.entries.length;
+      setState(() {
+        _session = session;
+        _pending = pending;
+      });
+      // Kiriman baru diterima server: muat status terbaru dari server.
+      if (pending.entries.length < hadPending && widget.source != null) {
+        unawaited(_load());
+      }
+    } on Object {
+      // Antrean tidak terbaca: aksi tetap mengikuti status server.
+    }
+  }
+
+  void _onSync() {
+    if (!_services.sync.running) _loadPending();
+  }
+
+  Future<void> _start() async {
+    final session = _session;
+    if (session == null) {
+      _showMessage('Sesi tidak ditemukan. Silakan login ulang.');
+      return;
+    }
+    setState(() => _starting = true);
+    final StartResult result;
+    try {
+      result = await _services.workOrderStarter.start(
+        session: session,
+        item: _item,
+      );
+    } on Object {
+      if (mounted) setState(() => _starting = false);
+      _showMessage('Mulai pekerjaan gagal disimpan. Coba lagi.');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _starting = false);
+    switch (result) {
+      case StartAccepted(:final item):
+        // Status dari respons server, bukan diubah sendiri.
+        setState(() => _item = item.copyWith(history: _item.history));
+        _showMessage('Pekerjaan dimulai.');
+        if (widget.source != null) unawaited(_load());
+      case StartQueued():
+        _showMessage(
+          'Belum ada sinyal. Mulai pekerjaan tersimpan di HP dan dikirim '
+          'otomatis.',
+        );
+        await _loadPending();
+        unawaited(_services.sync.requestSync());
+      case StartRejected(:final message):
+        _showMessage(message);
+        if (widget.source != null) unawaited(_load());
+      case StartSessionInvalid(:final message):
+        await endSessionAndShowLogin(context, message);
+    }
   }
 
   Future<void> _load() async {
@@ -69,11 +161,19 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
   }
 
   /// Form laporan sesuai jenis laporan (foto BEFORE/AFTER atau bukti).
-  Future<void> _openReport(String reportType) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => WorkReportScreen(item: _item, reportType: reportType),
-    ),
-  );
+  Future<void> _openReport(String reportType) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WorkReportScreen(
+          item: _item,
+          reportType: reportType,
+          ownerKey: _session?.accountKey,
+        ),
+      ),
+    );
+    // Laporan baru di antrean: sembunyikan aksi agar tidak ganda.
+    if (mounted) await _loadPending();
+  }
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
@@ -112,6 +212,7 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
   @override
   Widget build(BuildContext context) {
     final item = _item;
+    final actions = WoActions.of(item, _pending);
     return Scaffold(
       appBar: SubpageAppBar(
         title: 'Detail WO',
@@ -136,6 +237,10 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
               onOpenMaps: _openMaps,
             ),
             const SizedBox(height: 14),
+            if (actions.notice != null) ...[
+              _PendingNotice(message: actions.notice!),
+              const SizedBox(height: 14),
+            ],
             if (_loading)
               const LoadingCard('Memuat riwayat...')
             else if (_error != null)
@@ -145,11 +250,21 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: item.canAct
-          ? _ActionBar(
-              onComplete: () => _openReport(item.completionReportType),
+      bottomNavigationBar: actions.canStart
+          ? _StartBar(
+              starting: _starting,
+              onStart: _start,
               onReschedule: () => showNotReady(context, 'Form reschedule'),
-              onAlreadyComplete: item.canReportAlreadyComplete
+            )
+          : actions.canReport
+          ? _ActionBar(
+              onComplete:
+                  actions.reportTypes.contains(item.completionReportType)
+                  ? () => _openReport(item.completionReportType)
+                  : null,
+              onReschedule: () => showNotReady(context, 'Form reschedule'),
+              onAlreadyComplete:
+                  actions.reportTypes.contains('TEMUAN_SUDAH_LENGKAP')
                   ? () => _openReport('TEMUAN_SUDAH_LENGKAP')
                   : null,
             )
@@ -629,6 +744,94 @@ class _HistoryCard extends StatelessWidget {
   }
 }
 
+class _PendingNotice extends StatelessWidget {
+  const _PendingNotice({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.syncWaitingBackground,
+        borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+        border: Border.all(color: AppColors.syncWaitingBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.cloud_upload_outlined,
+            size: 20,
+            color: AppColors.syncWaitingIcon,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: AppText.caption.copyWith(
+                fontWeight: FontWeight.w600,
+                color: AppColors.syncWaitingText,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// WO belum dimulai: hanya Mulai pekerjaan dan Reschedule.
+class _StartBar extends StatelessWidget {
+  const _StartBar({
+    required this.starting,
+    required this.onStart,
+    required this.onReschedule,
+  });
+
+  final bool starting;
+  final VoidCallback onStart;
+  final VoidCallback onReschedule;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: const BoxDecoration(
+        color: AppColors.surface,
+        border: Border(top: BorderSide(color: AppColors.border)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSizes.screenPadding,
+            12,
+            AppSizes.screenPadding,
+            16,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              FilledButton.icon(
+                onPressed: starting ? null : onStart,
+                icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                label: Text(starting ? 'Memulai...' : 'Mulai pekerjaan'),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton(
+                onPressed: onReschedule,
+                child: const Text('Reschedule'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _ActionBar extends StatelessWidget {
   const _ActionBar({
     required this.onComplete,
@@ -636,7 +839,8 @@ class _ActionBar extends StatelessWidget {
     required this.onAlreadyComplete,
   });
 
-  final VoidCallback onComplete;
+  /// Null bila jenis laporan selesai tidak diizinkan server untuk WO ini.
+  final VoidCallback? onComplete;
   final VoidCallback onReschedule;
 
   /// Null bila WO tidak menerima laporan "APKUK sudah lengkap" (mis. P0).

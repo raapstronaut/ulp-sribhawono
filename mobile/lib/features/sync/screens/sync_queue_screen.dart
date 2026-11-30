@@ -140,6 +140,7 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
 }
 
 const _kindLabels = {
+  'WO_START': 'Mulai pekerjaan',
   'WO_REPORT': 'Laporan pekerjaan',
   'WO_RESCHEDULE': 'Pengajuan reschedule',
   'PASILA_FINDING': 'Temuan PASILA',

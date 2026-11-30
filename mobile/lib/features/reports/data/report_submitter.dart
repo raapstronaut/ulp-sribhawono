@@ -4,6 +4,7 @@ import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/sync/outbox_media_store.dart';
 import 'package:mobile/features/reports/data/photo_rules.dart';
+import 'package:mobile/features/work_orders/data/work_order_actions.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
 
 /// Versi aturan form laporan WO (spec §4.2). Naikkan bila aturan berubah.
@@ -92,14 +93,16 @@ class ReportSubmitter {
     try {
       id = await OutboxRepository(local, ownerKey).enqueue(
         NewSubmission(
-          kind: 'WO_REPORT',
+          kind: woReportKind,
           path: 'work-orders/${item.id}/reports',
           payload: payload,
           formVersion: workReportFormVersion,
           media: refs,
           clientRequestId: key,
-          // Kiriman lain untuk WO yang sama dikirim berurutan.
-          groupKey: 'wo-${item.id}',
+          // Isian draf dihapus dalam transaksi yang sama.
+          draftKey: draftKey,
+          // Mulai dan laporan WO yang sama dikirim berurutan.
+          groupKey: woGroupKey(item.id),
         ),
       );
     } on Object {

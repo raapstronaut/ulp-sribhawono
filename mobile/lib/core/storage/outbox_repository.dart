@@ -300,6 +300,21 @@ class OutboxRepository {
     return [for (final row in rows) await _entry(db, row)];
   }
 
+  /// Kiriman grup [groupKey] (mis. `wo-<id>`) yang belum diterima server,
+  /// urut dibuat. Dipakai Detail WO agar tidak membuat kiriman ganda.
+  Future<List<OutboxEntry>> pendingInGroup(String groupKey) async {
+    final db = await _local.database;
+    final rows = await db.query(
+      'outbox',
+      where:
+          "owner_key = ? AND group_key = ? "
+          "AND state NOT IN ('ACKNOWLEDGED', 'SUPERSEDED')",
+      whereArgs: [ownerKey, groupKey],
+      orderBy: 'id',
+    );
+    return [for (final row in rows) await _entry(db, row)];
+  }
+
   Future<int> pendingCount() async {
     final db = await _local.database;
     final result = await db.rawQuery(
