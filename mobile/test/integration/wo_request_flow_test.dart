@@ -377,7 +377,13 @@ void main() {
       session: _session(escalationReasons: false),
     );
     await tester.tap(find.text('Limpahkan'));
-    await settle(tester);
+    await settle(
+      tester,
+      until: () =>
+          find.byType(WoRequestScreen).evaluate().isNotEmpty &&
+          find.textContaining('Alasan limpahan belum diisi Admin')
+              .evaluate().isNotEmpty,
+    );
     expect(
       find.textContaining('Alasan limpahan belum diisi Admin'),
       findsOneWidget,
