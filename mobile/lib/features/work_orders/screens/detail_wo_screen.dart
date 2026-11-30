@@ -123,6 +123,10 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
         child: ListView(
           padding: const EdgeInsets.all(AppSizes.screenPadding),
           children: [
+            if (item.cachedAt != null) ...[
+              _OfflineNotice(cachedAt: item.cachedAt!),
+              const SizedBox(height: 14),
+            ],
             _SummaryCard(item: item),
             const SizedBox(height: 14),
             _LocationCard(
@@ -150,6 +154,43 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
                   : null,
             )
           : null,
+    );
+  }
+}
+
+class _OfflineNotice extends StatelessWidget {
+  const _OfflineNotice({required this.cachedAt});
+
+  final DateTime cachedAt;
+
+  @override
+  Widget build(BuildContext context) {
+    final wib = cachedAt.toUtc().add(const Duration(hours: 7));
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+        border: Border.all(color: AppColors.borderStrong),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.wifi_off_rounded,
+            size: 20,
+            color: AppColors.textSecondary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Offline · detail tersimpan di HP, diunduh '
+              '${formatWibDateTime(wib)} WIB. Status terbaru bisa berbeda.',
+              style: AppText.caption.copyWith(fontWeight: FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -253,6 +294,23 @@ class _SummaryCard extends StatelessWidget {
               ),
             ],
           ),
+          if (item.scheduledStartAt != null) ...[
+            const SizedBox(height: 12),
+            _InfoField(
+              label: 'Mulai dijadwalkan',
+              value: formatWibDateTime(item.scheduledStartAt!),
+            ),
+          ],
+          if (item.p0Code != null) ...[
+            const SizedBox(height: 12),
+            _InfoField(
+              label: 'P0 asal',
+              value: [
+                item.p0Code!,
+                if (item.p0SessionCode != null) 'PASILA ${item.p0SessionCode}',
+              ].join(' · '),
+            ),
+          ],
           if (item.notes != null) ...[
             const SizedBox(height: 12),
             _InfoField(label: 'Catatan', value: item.notes!),

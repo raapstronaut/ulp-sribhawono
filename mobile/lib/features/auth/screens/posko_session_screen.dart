@@ -186,11 +186,11 @@ class _PoskoSessionScreenState extends State<PoskoSessionScreen> {
               OutlinedButton.icon(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => WorkOrderLiveScreen(token: session.token),
+                    builder: (_) => WorkOrderLiveScreen(session: session),
                   ),
                 ),
                 icon: const Icon(Icons.assignment_outlined),
-                label: const Text('Lihat WO asli dari Laravel'),
+                label: const Text('Daftar Work Order'),
               ),
             const SizedBox(height: 12),
             FilledButton(

@@ -22,6 +22,7 @@ WorkOrderItem testWorkOrder(
   int? order,
   String workType = 'PEMASANGAN_APKUK',
   String shiftCode = 'A',
+  String workDate = '2026-10-24',
   String feeder = 'JAIPONG',
   String section = 'REC JABO',
   int quantity = 3,
@@ -38,7 +39,7 @@ WorkOrderItem testWorkOrder(
   latitude: lat,
   longitude: lng,
   targetQuantity: quantity,
-  workDate: '2026-10-24',
+  workDate: workDate,
   shiftCode: shiftCode,
   dueAt: DateTime.utc(2026, 10, 24, 16),
   routeOrder: order,
@@ -90,6 +91,9 @@ class FakeWorkOrderSource implements WorkOrderSource {
     this.error,
     this.sessionInvalid = false,
     this.offline = false,
+    this.pageSize = 50,
+    this.cachedAt,
+    this.failMorePages,
   }) : activeItems = active ?? sampleActive,
        historyItems = history ?? sampleHistory;
 
@@ -104,6 +108,18 @@ class FakeWorkOrderSource implements WorkOrderSource {
 
   /// Galat [error] dianggap timeout/koneksi putus.
   final bool offline;
+
+  /// Ukuran halaman [feed] (server: 50).
+  final int pageSize;
+
+  /// Bila diisi, [feed] mengembalikan data seolah dari cache HP.
+  final DateTime? cachedAt;
+
+  /// Bila diisi, halaman ≥ 2 gagal dengan galat ini.
+  WorkOrderReadError? failMorePages;
+
+  /// Halaman yang diminta lewat [feed], mis. `['active:1', 'active:2']`.
+  final List<String> pagesRequested = [];
 
   /// Bila diisi, [active] menunggu sampai di-complete (tes loading).
   Completer<void>? hold;
@@ -125,6 +141,28 @@ class FakeWorkOrderSource implements WorkOrderSource {
   }
 
   @override
+  Future<WorkOrderPage> feed(WoFeedScope scope, {int page = 1}) async {
+    pagesRequested.add('${scope.api}:$page');
+    if (scope == WoFeedScope.active) {
+      activeCalls++;
+      await hold?.future;
+    } else {
+      historyCalls++;
+    }
+    _maybeFail();
+    if (page > 1 && failMorePages != null) throw failMorePages!;
+    final all = scope == WoFeedScope.active ? activeItems : historyItems;
+    final lastPage = all.isEmpty ? 1 : (all.length / pageSize).ceil();
+    return WorkOrderPage(
+      items: all.skip((page - 1) * pageSize).take(pageSize).toList(),
+      page: page,
+      lastPage: cachedAt == null ? lastPage : 1,
+      total: all.length,
+      cachedAt: cachedAt,
+    );
+  }
+
+  @override
   Future<List<WorkOrderItem>> active() async {
     activeCalls++;
     await hold?.future;
@@ -143,6 +181,10 @@ class FakeWorkOrderSource implements WorkOrderSource {
   Future<WorkOrderItem> detail(WorkOrderItem item) async {
     detailCalls++;
     _maybeFail();
-    return item.copyWith(lastInstalled: 2, history: sampleHistoryEntries);
+    return item.copyWith(
+      lastInstalled: 2,
+      history: sampleHistoryEntries,
+      cachedAt: cachedAt,
+    );
   }
 }

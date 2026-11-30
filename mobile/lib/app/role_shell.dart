@@ -68,8 +68,7 @@ class RoleShellState extends State<RoleShell> {
       throw StateError('Role ${_role.apiValue} tidak boleh mengakses WO.');
     }
     return _source ??=
-        widget.source ??
-        AppScope.of(context).workOrdersFor(widget.session.token);
+        widget.source ?? AppScope.of(context).workOrdersFor(widget.session);
   }
 
   /// Pindah ke [tab] bila ada di menu role ini.

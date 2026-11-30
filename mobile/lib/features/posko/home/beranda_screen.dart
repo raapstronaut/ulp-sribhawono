@@ -77,7 +77,7 @@ typedef _Result<T> = (T?, WorkOrderReadError?);
 class _BerandaScreenState extends State<BerandaScreen> {
   late final _services = AppScope.of(context);
   late final WorkOrderSource _source =
-      widget.source ?? _services.workOrdersFor(widget.session.token);
+      widget.source ?? _services.workOrdersFor(widget.session);
   late final PoskoOpsSource _ops =
       widget.ops ?? _services.poskoOpsFor(widget.session.token);
   late final CurrentShift? _shift = CurrentShift.fromBootstrap(

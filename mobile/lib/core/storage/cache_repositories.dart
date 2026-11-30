@@ -66,6 +66,44 @@ class WorkOrderCacheRepository {
     });
   }
 
+  /// Tambahkan halaman berikutnya (`page` ≥ 2) tanpa membuang halaman
+  /// sebelumnya. [startIndex] = posisi item pertama di daftar server.
+  Future<void> appendFeedPage(
+    String scope,
+    List<Map<String, dynamic>> items, {
+    required int startIndex,
+    required DateTime fetchedAt,
+  }) async {
+    if (scope != 'active' && scope != 'history') {
+      throw ArgumentError.value(scope, 'scope');
+    }
+    final db = await _local.database;
+    await db.transaction((txn) async {
+      for (final (offset, item) in items.indexed) {
+        final id = item['id'].toString();
+        final values = {
+          'scope': scope,
+          'sort_index': startIndex + offset,
+          'summary_json': encodeSafeJson(item),
+          'fetched_at': isoUtc(fetchedAt),
+        };
+        final updated = await txn.update(
+          'work_order_cache',
+          values,
+          where: 'owner_key = ? AND id = ?',
+          whereArgs: [ownerKey, id],
+        );
+        if (updated == 0) {
+          await txn.insert('work_order_cache', {
+            'owner_key': ownerKey,
+            'id': id,
+            ...values,
+          });
+        }
+      }
+    });
+  }
+
   /// Daftar WO tersimpan untuk [scope], urut seperti dari server.
   Future<List<Map<String, dynamic>>> feed(String scope) async {
     final db = await _local.database;
@@ -82,21 +120,46 @@ class WorkOrderCacheRepository {
     ];
   }
 
+  /// Simpan detail WO. Bila WO belum ada di cache daftar dan [scope]
+  /// diberikan, baris baru dibuat (ringkasan = detail).
   Future<void> saveDetail(
     String id,
     Map<String, dynamic> detail, {
     required DateTime fetchedAt,
+    String? scope,
   }) async {
     final db = await _local.database;
-    await db.update(
+    final encoded = encodeSafeJson(detail);
+    final updated = await db.update(
       'work_order_cache',
-      {
-        'detail_json': encodeSafeJson(detail),
-        'detail_fetched_at': isoUtc(fetchedAt),
-      },
+      {'detail_json': encoded, 'detail_fetched_at': isoUtc(fetchedAt)},
       where: 'owner_key = ? AND id = ?',
       whereArgs: [ownerKey, id],
     );
+    if (updated == 0 && (scope == 'active' || scope == 'history')) {
+      await db.insert('work_order_cache', {
+        'owner_key': ownerKey,
+        'id': id,
+        'scope': scope,
+        // Di akhir daftar sampai daftar dimuat ulang dari server.
+        'sort_index': 1 << 30,
+        'summary_json': encoded,
+        'fetched_at': isoUtc(fetchedAt),
+        'detail_json': encoded,
+        'detail_fetched_at': isoUtc(fetchedAt),
+      });
+    }
+  }
+
+  Future<DateTime?> detailFetchedAt(String id) async {
+    final db = await _local.database;
+    final rows = await db.query(
+      'work_order_cache',
+      columns: ['detail_fetched_at'],
+      where: 'owner_key = ? AND id = ?',
+      whereArgs: [ownerKey, id],
+    );
+    return parseIso(rows.firstOrNull?['detail_fetched_at'] as String?);
   }
 
   /// Detail tersimpan, atau null bila belum pernah diunduh / WO tidak

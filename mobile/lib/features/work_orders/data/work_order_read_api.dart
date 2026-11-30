@@ -43,6 +43,14 @@ class LiveWorkOrder {
     this.shiftCode,
     this.targetQuantity,
     this.reportTypes = const [],
+    this.source,
+    this.scheduledStartAt,
+    this.googleMapsUrl,
+    this.poskoId,
+    this.poskoName,
+    this.p0Code,
+    this.p0SessionCode,
+    this.raw = const {},
   });
 
   final String id;
@@ -64,16 +72,55 @@ class LiveWorkOrder {
   final int? targetQuantity;
   final List<String> reportTypes;
 
+  /// `ADMIN_MANUAL`, `SYSTEM`, ...
+  final String? source;
+  final String? scheduledStartAt;
+
+  /// URL Google Maps dari server (null bila WO tanpa koordinat).
+  final String? googleMapsUrl;
+
+  /// Posko pemilik WO; dipakai pemeriksaan cakupan tim di HP.
+  final String? poskoId;
+  final String? poskoName;
+
+  /// Khusus WO P0: kode P0 dan sesi PASILA asalnya.
+  final String? p0Code;
+  final String? p0SessionCode;
+
+  /// JSON respons apa adanya, untuk cache offline.
+  final Map<String, dynamic> raw;
+
   bool get hasCoordinates =>
       latitude != null &&
       longitude != null &&
       latitude!.abs() <= 90 &&
       longitude!.abs() <= 180;
 
+  /// Null bila item tidak punya `id` UUID atau `code`: baris rusak tidak
+  /// ditampilkan dan tidak disimpan.
+  static LiveWorkOrder? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final map = Map<String, dynamic>.from(value);
+    final id = map['id']?.toString() ?? '';
+    final code = map['code']?.toString() ?? '';
+    if (!isWorkOrderId(id) || code.trim().isEmpty) return null;
+    return LiveWorkOrder.fromJson(map);
+  }
+
   factory LiveWorkOrder.fromJson(Map<String, dynamic> value) {
     final target = _asMap(value['target']);
     final penyulang = _asMap(value['penyulang']);
+    final posko = _asMap(value['posko']);
+    final p0 = _asMap(value['p0']);
     return LiveWorkOrder(
+      raw: value,
+      source: _optional(value['source']),
+      scheduledStartAt: _optional(value['scheduled_start_at']),
+      googleMapsUrl: _optional(target['google_maps_url']),
+      poskoId: _optional(posko['id']),
+      poskoName: _optional(posko['name']),
+      p0Code: _optional(p0['code']),
+      p0SessionCode: _optional(p0['pasila_session_code']),
       id: _label(value['id']),
       code: _label(value['code']),
       status: _label(value['status']),
@@ -105,17 +152,26 @@ class LiveWorkOrder {
   }
 }
 
+/// UUID WO dari server (`01a1960d-ed3d-...`).
+bool isWorkOrderId(String id) => RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id);
+
 class LiveWorkOrderPage {
   const LiveWorkOrderPage({
     required this.items,
     required this.page,
     required this.lastPage,
     required this.total,
+    this.skipped = 0,
   });
   final List<LiveWorkOrder> items;
   final int page;
   final int lastPage;
   final int total;
+
+  /// Baris yang dibuang karena tidak punya `id`/`code` yang sah.
+  final int skipped;
+
+  bool get hasMore => page < lastPage;
 }
 
 class LiveWorkOrderDetail {
@@ -125,6 +181,7 @@ class LiveWorkOrderDetail {
     required this.reschedules,
     required this.escalations,
     required this.issues,
+    this.raw = const {},
   });
   final LiveWorkOrder item;
   final List<Map<String, dynamic>> reports;
@@ -139,7 +196,11 @@ class LiveWorkOrderDetail {
         reschedules: _asListOfMaps(json['reschedules']),
         escalations: _asListOfMaps(json['escalations']),
         issues: _asListOfMaps(json['issues']),
+        raw: json,
       );
+
+  /// JSON respons apa adanya, untuk cache offline.
+  final Map<String, dynamic> raw;
 }
 
 class WorkOrderReadApi {
@@ -170,6 +231,9 @@ class WorkOrderReadApi {
     if (scope != 'active' && scope != 'history') {
       throw const WorkOrderReadError('Filter pekerjaan tidak valid.');
     }
+    if (page < 1) {
+      throw const WorkOrderReadError('Halaman tidak valid.');
+    }
     final result = await _read(
       'work-feed',
       token,
@@ -180,18 +244,21 @@ class WorkOrderReadApi {
     );
     final raw = result.data;
     final meta = result.meta;
+    final items = [for (final entry in raw) ?LiveWorkOrder.tryParse(entry)];
+    final current = _asInt(meta['page'], page);
     return LiveWorkOrderPage(
-      items: raw
-          .map((entry) => LiveWorkOrder.fromJson(_asMap(entry)))
-          .toList(growable: false),
-      page: _asInt(meta['page'], page),
-      lastPage: _asInt(meta['last_page'], page),
-      total: _asInt(meta['total'], raw.length),
+      items: List.unmodifiable(items),
+      page: current,
+      // last_page tidak boleh lebih kecil dari halaman ini (mis. data
+      // berkurang di antara dua permintaan).
+      lastPage: _asInt(meta['last_page'], current).clamp(current, 1 << 20),
+      total: _asInt(meta['total'], items.length),
+      skipped: raw.length - items.length,
     );
   }
 
   Future<LiveWorkOrderDetail> detail(String token, String id) async {
-    if (!RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(id)) {
+    if (!isWorkOrderId(id)) {
       throw const WorkOrderReadError('ID pekerjaan tidak valid.');
     }
     final result = await _read(
@@ -201,7 +268,14 @@ class WorkOrderReadApi {
           ? data
           : throw const WorkOrderReadError('Detail pekerjaan tidak tersedia.'),
     );
-    return LiveWorkOrderDetail.fromJson(result.data);
+    final detail = LiveWorkOrderDetail.fromJson(result.data);
+    // Respons harus untuk WO yang diminta; selain itu jangan ditampilkan.
+    if (detail.item.id != id) {
+      throw const WorkOrderReadError(
+        'Format respons dari server tidak sesuai.',
+      );
+    }
+    return detail;
   }
 
   void close() => _api.close();

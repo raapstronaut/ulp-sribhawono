@@ -62,8 +62,10 @@ Urutan pengiriman diatur `nextReady`:
 - Sudah dipakai aplikasi:
   - `SqliteOutboxStore`: jumlah laporan tertunda saat logout dan saat sesi berakhir. Kalau database gagal dibuka, logout tetap jalan dan jumlahnya dianggap tidak diketahui.
   - **Outbox laporan WO** (lihat §6).
+  - **Cache WO** (`ApiWorkOrderSource`): halaman 1 `work-feed` mengganti isi cakupannya, halaman berikutnya ditambahkan, dan detail disimpan saat dibuka. Saat server tidak terjangkau, Daftar WO halaman 1 dan Detail WO tampil dari cache dengan waktu unduhnya. Pemuatan halaman berikutnya tetap butuh sinyal. Beranda tidak memakai cache ini; Beranda punya snapshot angka sendiri (`sync_meta` `dashboard.posko`).
+  - Cakupan tim diperiksa ulang di HP (`WorkOrderTeamScope`): `team_type` harus sama dengan role akun, dan untuk POSKO `posko.id` harus Posko akun. WO di luar cakupan tidak ditampilkan dan tidak disimpan.
 - Belum dipakai:
-  - Cache WO dan referensi untuk mode offline.
+  - Cache referensi `bootstrap` untuk mode offline.
   - Tabel `drafts`. Isian form belum disimpan sebagai draf; yang sudah tersimpan baru fotonya, lewat `PhotoStore`.
 
 ## 6. Pengiriman offline-first

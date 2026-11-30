@@ -20,7 +20,7 @@ Future<void> _pumpApp(
   required FieldAuth auth,
   required SessionStore sessions,
   OutboxStore outbox = const EmptyOutboxStore(),
-  WorkOrderSource Function(String token)? workOrdersFor,
+  WorkOrderSource Function(FieldSession session)? workOrdersFor,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(360, 800);
@@ -247,10 +247,10 @@ void main() {
       tester,
       auth: FakePoskoAuth(perUserToken: true),
       sessions: store,
-      workOrdersFor: (token) {
-        tokensUsed.add(token);
+      workOrdersFor: (session) {
+        tokensUsed.add(session.token);
         // Tiap akun hanya punya WO miliknya sendiri.
-        return token == 'token-POSKO_A'
+        return session.token == 'token-POSKO_A'
             ? FakeWorkOrderSource()
             : FakeWorkOrderSource(active: [], history: []);
       },

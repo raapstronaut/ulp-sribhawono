@@ -26,6 +26,11 @@ class WorkOrderItem {
     this.routeOrder,
     this.reportTypes = const [],
     this.history = const [],
+    this.scheduledStartAt,
+    this.poskoName,
+    this.p0Code,
+    this.p0SessionCode,
+    this.cachedAt,
   });
 
   factory WorkOrderItem.fromLive(LiveWorkOrder wo, {int? routeOrder}) =>
@@ -47,6 +52,10 @@ class WorkOrderItem {
         notes: wo.notes,
         routeOrder: routeOrder,
         reportTypes: wo.reportTypes,
+        scheduledStartAt: parseApiTime(wo.scheduledStartAt),
+        poskoName: wo.poskoName,
+        p0Code: wo.p0Code,
+        p0SessionCode: wo.p0SessionCode,
       );
 
   /// Melengkapi WO dari daftar dengan riwayat dari `GET /work-orders/{id}`.
@@ -95,6 +104,17 @@ class WorkOrderItem {
 
   /// Terbaru di atas. Kosong sampai detail dimuat.
   final List<WoHistoryEntry> history;
+
+  /// Mulai jadwal (jam WIB, lihat [parseApiTime]).
+  final DateTime? scheduledStartAt;
+  final String? poskoName;
+
+  /// Khusus WO P0: kode P0 dan sesi PASILA asalnya.
+  final String? p0Code;
+  final String? p0SessionCode;
+
+  /// Terisi bila data ini dari cache HP (offline): waktu unduh terakhir.
+  final DateTime? cachedAt;
 
   bool get isApkuk => workType == 'PEMASANGAN_APKUK';
   bool get isClosed => status.isClosed;
@@ -147,28 +167,36 @@ class WorkOrderItem {
       ? '${latitude!.toStringAsFixed(5)}, ${longitude!.toStringAsFixed(5)}'
       : 'Belum ada koordinat';
 
-  WorkOrderItem copyWith({int? lastInstalled, List<WoHistoryEntry>? history}) =>
-      WorkOrderItem(
-        id: id,
-        code: code,
-        status: status,
-        workType: workType,
-        targetLabel: targetLabel,
-        feeder: feeder,
-        section: section,
-        isOverdue: isOverdue,
-        latitude: latitude,
-        longitude: longitude,
-        targetQuantity: targetQuantity,
-        lastInstalled: lastInstalled ?? this.lastInstalled,
-        workDate: workDate,
-        shiftCode: shiftCode,
-        dueAt: dueAt,
-        notes: notes,
-        routeOrder: routeOrder,
-        reportTypes: reportTypes,
-        history: history ?? this.history,
-      );
+  WorkOrderItem copyWith({
+    int? lastInstalled,
+    List<WoHistoryEntry>? history,
+    DateTime? cachedAt,
+  }) => WorkOrderItem(
+    id: id,
+    code: code,
+    status: status,
+    workType: workType,
+    targetLabel: targetLabel,
+    feeder: feeder,
+    section: section,
+    isOverdue: isOverdue,
+    latitude: latitude,
+    longitude: longitude,
+    targetQuantity: targetQuantity,
+    lastInstalled: lastInstalled ?? this.lastInstalled,
+    workDate: workDate,
+    shiftCode: shiftCode,
+    dueAt: dueAt,
+    notes: notes,
+    routeOrder: routeOrder,
+    reportTypes: reportTypes,
+    history: history ?? this.history,
+    scheduledStartAt: scheduledStartAt,
+    poskoName: poskoName,
+    p0Code: p0Code,
+    p0SessionCode: p0SessionCode,
+    cachedAt: cachedAt ?? this.cachedAt,
+  );
 }
 
 class WoHistoryEntry {
@@ -187,6 +215,12 @@ const _reportLabels = {
   'PEMASANGAN_SELESAI': 'Laporan selesai',
   'TEMUAN_SUDAH_LENGKAP': 'Dilaporkan APKUK sudah lengkap',
   'PEKERJAAN_SELESAI': 'Laporan pekerjaan selesai',
+};
+
+const _verificationLabels = {
+  'MENUNGGU_VERIFIKASI': 'Menunggu verifikasi Admin',
+  'DISETUJUI': 'Diterima Admin',
+  'DITOLAK': 'Ditolak Admin',
 };
 
 const _rescheduleLabels = {
@@ -238,11 +272,15 @@ List<WoHistoryEntry> buildHistory(
         ? (report['personnel'] as List).join(', ')
         : '';
     final quantity = report['installed_quantity'];
+    final verification = report['verification_status']?.toString();
+    final note = report['verification_note']?.toString().trim() ?? '';
     entries.add(
       WoHistoryEntry(
-        status: report['verification_status'] == 'MENUNGGU_VERIFIKASI'
-            ? WoStatus.menungguVerifikasi
-            : WoStatus.selesai,
+        status: switch (verification) {
+          'MENUNGGU_VERIFIKASI' => WoStatus.menungguVerifikasi,
+          'DITOLAK' => WoStatus.terlambat,
+          _ => WoStatus.selesai,
+        },
         title:
             _reportLabels[report['report_type']] ??
             '${report['report_type'] ?? 'Laporan'}',
@@ -250,6 +288,8 @@ List<WoHistoryEntry> buildHistory(
           if (when != null) formatWibDateTime(when),
           if (quantity is num) 'Terpasang ${quantity.toInt()} bh',
           if (people.isNotEmpty) people,
+          ?_verificationLabels[verification],
+          if (note.isNotEmpty) 'Catatan Admin: $note',
         ].join(' · '),
       ),
     );

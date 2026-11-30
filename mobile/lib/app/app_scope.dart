@@ -14,6 +14,7 @@ import 'package:mobile/core/storage/session_store.dart';
 import 'package:mobile/core/sync/outbox_media_store.dart';
 import 'package:mobile/core/sync/outbox_sync_engine.dart';
 import 'package:mobile/core/sync/sync_controller.dart';
+import 'package:mobile/core/storage/cache_repositories.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/reports/data/report_submitter.dart';
@@ -59,7 +60,10 @@ class AppServices {
     return AppServices(
       auth: HttpFieldAuth(),
       sessions: sessions,
-      workOrdersFor: ApiWorkOrderSource.new,
+      workOrdersFor: (session) => ApiWorkOrderSource.forSession(
+        session,
+        cache: WorkOrderCacheRepository(local, session.accountKey),
+      ),
       local: local,
       outbox: SqliteOutboxStore(local),
       outboxMedia: media,
@@ -111,7 +115,8 @@ class AppServices {
 
   /// Repository WO untuk token sesi yang sedang login. Dibuat ulang per
   /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.
-  final WorkOrderSource Function(String token) workOrdersFor;
+  /// WO untuk sesi: token, cakupan tim, dan cache offline milik akun.
+  final WorkOrderSource Function(FieldSession session) workOrdersFor;
 
   /// PASILA dan P0 Posko tim (`GET /pasila`, `GET /p0`).
   final PoskoOpsSource Function(String token) poskoOpsFor;
