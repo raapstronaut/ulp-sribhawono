@@ -28,6 +28,10 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
 
         Route::get('/work-feed', [WorkOrderController::class, 'index'])->name('work-feed');
         Route::get('/work-orders/{workOrder}', [WorkOrderController::class, 'show'])->name('work-orders.show');
+        Route::get('/work-orders/{workOrder}/media/{media}', [WorkOrderController::class, 'media'])
+            ->whereUuid('workOrder')
+            ->whereUuid('media')
+            ->name('work-orders.media');
         Route::post('/work-orders/{workOrder}/start', [WorkOrderController::class, 'start'])->name('work-orders.start');
         Route::post('/work-orders/{workOrder}/reports', [WorkOrderController::class, 'report'])->name('work-orders.reports');
         Route::post('/work-orders/{workOrder}/reschedules', [WorkOrderController::class, 'reschedule'])->name('work-orders.reschedules');

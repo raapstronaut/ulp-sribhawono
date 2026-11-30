@@ -6,6 +6,7 @@ use App\Enums\WorkOrderStatus;
 use App\Http\Controllers\Controller;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderIssue;
+use App\Models\WorkOrderMedia;
 use App\Services\Work\FieldActor;
 use App\Services\Work\FieldWorkScope;
 use App\Services\Work\MediaStore;
@@ -13,9 +14,11 @@ use App\Services\Work\PoskoWorkOrderCrewReview;
 use App\Services\Work\WorkOrderExecutionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Work feed dan tindakan pelaksanaan WO untuk tim lapangan. WO di luar cakupan tim
@@ -95,7 +98,7 @@ class WorkOrderController extends Controller
     public function show(Request $request, string $workOrder, PoskoWorkOrderCrewReview $crewReview): JsonResponse
     {
         $wo = $this->scoped($request, $workOrder);
-        $wo->load(['apkukTarget', 'locationTarget', 'penyulang', 'posko', 'reports.personnel', 'reschedules', 'escalations', 'issues']);
+        $wo->load(['apkukTarget', 'locationTarget', 'penyulang', 'posko', 'reports.personnel', 'reports.media', 'reschedules', 'escalations', 'issues']);
 
         $detail = $this->detail($wo);
         if ($wo->team_type === WorkOrder::TEAM_POSKO
@@ -105,6 +108,55 @@ class WorkOrderController extends Controller
         }
 
         return $this->respond($detail);
+    }
+
+    /**
+     * Foto laporan privat, hanya untuk akun yang berhak melihat WO.
+     */
+    public function media(Request $request, string $workOrder, string $media): Response
+    {
+        $wo = $this->scoped($request, $workOrder);
+
+        $photo = WorkOrderMedia::query()
+            ->whereKey($media)
+            ->where('work_order_id', $wo->getKey())
+            ->whereNotNull('work_order_report_id')
+            ->whereHas('report', fn ($query) => $query
+                ->where('work_order_id', $wo->getKey()))
+            ->first();
+
+        abort_if($photo === null, 404, 'Foto laporan tidak ditemukan.');
+
+        $disk = Storage::disk($photo->disk);
+
+        abort_unless(
+            $disk->exists($photo->storage_path),
+            404,
+            'Foto laporan tidak ditemukan.'
+        );
+
+        $allowedMimeTypes = [
+            'image/jpeg',
+            'image/png',
+            'image/webp',
+            'image/heic',
+            'image/heif',
+        ];
+
+        $mime = in_array($photo->mime_type, $allowedMimeTypes, true)
+            ? $photo->mime_type
+            : 'application/octet-stream';
+
+        return $disk->response(
+            $photo->storage_path,
+            basename($photo->storage_path),
+            [
+                'Content-Type' => $mime,
+                'Cache-Control' => 'private, no-store',
+                'X-Content-Type-Options' => 'nosniff',
+            ],
+            'inline'
+        );
     }
 
     public function start(Request $request, string $workOrder): JsonResponse
@@ -274,6 +326,23 @@ class WorkOrderController extends Controller
                 'installed_quantity' => $r->installed_quantity,
                 'occurred_at' => $r->occurred_at?->toIso8601String(),
                 'personnel' => $r->personnel->pluck('personnel_name')->all(),
+                'photos' => $r->media
+                    ->filter(fn (WorkOrderMedia $photo) =>
+                        $photo->work_order_id === $wo->getKey())
+                    ->sortBy('id')
+                    ->values()
+                    ->map(fn (WorkOrderMedia $photo) => [
+                        'id' => $photo->getKey(),
+                        'type' => $photo->photo_type,
+                        'mime_type' => $photo->mime_type,
+                        'size_bytes' => $photo->size_bytes,
+                        'captured_at' => $photo->captured_at?->toIso8601String(),
+                        'uploaded_at' => $photo->uploaded_at?->toIso8601String(),
+                        'url' => route('api.mobile.work-orders.media', [
+                            'workOrder' => $wo->getKey(),
+                            'media' => $photo->getKey(),
+                        ], false),
+                    ])->all(),
             ])->all(),
             'reschedules' => $wo->reschedules->map(fn ($r) => [
                 'id' => $r->getKey(),
