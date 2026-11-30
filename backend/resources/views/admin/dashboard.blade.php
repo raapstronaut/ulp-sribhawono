@@ -196,12 +196,55 @@
             <p class="mt-3 text-xs leading-5 text-slate-600">
                 Jumlah aset merupakan record sumber, bukan jumlah aset fisik
                 yang telah diverifikasi. Record TIANG_TM masih dapat mencakup
-                kandidat node jaringan. JTM belum dihitung sebelum integrasi
-                sumber segmen selesai.
+                kandidat node jaringan. Panjang JTM belum dihitung sebelum validasi
+                satuan dan kualitas segmen selesai.
             </p>
         </div>
     </section>
     {{-- NETWORK-INVENTORY-P3: END --}}
+    {{-- JTM-DASHBOARD-V2C2 --}}
+    <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+                <h2 class="text-lg font-bold text-slate-900">
+                    Infrastruktur Jaringan JTM
+                </h2>
+                <p class="text-xs text-slate-500">
+                    Record segmen dari JTM_RAW
+                </p>
+            </div>
+            <a href="{{ route('admin.maps.index') }}"
+               class="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white">
+                Lihat Peta Jaringan
+            </a>
+        </div>
+
+        <div class="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            @php
+                $jtmCards = [
+                    'Total Segmen' => $inventory['jtm_total'],
+                    'SUTM' => $inventory['jtm_total'] === null ? null : ($inventory['jtm_types']['SUTM'] ?? 0),
+                    'SKUTM' => $inventory['jtm_total'] === null ? null : ($inventory['jtm_types']['SKUTM'] ?? 0),
+                    'SKTM' => $inventory['jtm_total'] === null ? null : ($inventory['jtm_types']['SKTM'] ?? 0),
+                ];
+            @endphp
+
+            @foreach ($jtmCards as $label => $value)
+                <div class="rounded-lg border border-slate-200 bg-slate-50 p-3">
+                    <p class="text-xs font-semibold text-slate-500">{{ $label }}</p>
+                    <p class="mt-1 text-2xl font-black text-blue-800">
+                        {{ $value === null ? 'N/A' : number_format($value, 0, ',', '.') }}
+                    </p>
+                </div>
+            @endforeach
+        </div>
+
+        <p class="mt-3 text-xs text-slate-500">
+            Statistik record sumber, termasuk kandidat duplikasi.
+            Bukan panjang jaringan atau konektivitas listrik terverifikasi.
+        </p>
+    </section>
+
 
     {{-- 1. Monitoring harian --}}
     <section aria-labelledby="monitor-heading" class="space-y-3">

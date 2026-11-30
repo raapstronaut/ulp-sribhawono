@@ -119,7 +119,15 @@ class DashboardService
             'poles' => $assetsReady ? (int) ($types['TIANG_TM'] ?? 0) : null,
             'transformers' => $assetsReady ? (int) ($types['GARDU'] ?? 0) : null,
             'vegetation' => $count('vegetasi_source_rows'),
-            'keypoints' => $count('keypoint_source_rows'),
+            'jtm_total' => $count('jtm_source_rows'),
+            'jtm_types' => $schema::hasTable('jtm_source_rows')
+                ? DB::table('jtm_source_rows')
+                    ->selectRaw('jenis_jaringan_raw, COUNT(*) AS total')
+                    ->groupBy('jenis_jaringan_raw')
+                    ->pluck('total', 'jenis_jaringan_raw')
+                    ->all()
+                : [],
+            'keypoints' => $count('keypoints'),
             'faults' => $count('gangguans'),
         ];
     }
