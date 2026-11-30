@@ -8,11 +8,12 @@ import 'package:mobile/core/storage/session_store.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
+import 'package:mobile/features/pasila/screens/pasila_screens.dart';
 import 'package:mobile/features/posko/home/beranda_screen.dart';
+import 'package:mobile/features/posko/home/p0_screen.dart';
 import 'package:mobile/features/role_home/team_home_screen.dart';
 import 'package:mobile/features/work_orders/screens/daftar_wo_screen.dart';
 import 'package:mobile/shared/widgets/app_bottom_nav.dart';
-import 'package:mobile/shared/widgets/feature_pending.dart';
 
 import '../support/fake_posko_auth.dart';
 import '../support/fake_work_orders.dart';
@@ -186,10 +187,10 @@ void main() {
       expect(find.text('Semua 6'), findsOneWidget);
 
       await _tapTab(tester, 'PASILA');
-      expect(find.text('PASILA belum tersedia'), findsOneWidget);
+      expect(find.byType(PasilaScreen), findsOneWidget);
 
       await _tapTab(tester, 'P0');
-      expect(find.text('P0 belum tersedia'), findsOneWidget);
+      expect(find.byType(P0Screen), findsOneWidget);
 
       await _tapTab(tester, 'Profil');
       expect(find.byType(PoskoSessionScreen), findsOneWidget);
@@ -201,8 +202,7 @@ void main() {
       (tester) async {
         await _pumpShell(tester, 'POSKO');
 
-        await tester.ensureVisible(find.text('WO APKUK'));
-        await tester.tap(find.text('WO APKUK'));
+        await tester.tap(find.text('Aktif'));
         await tester.pumpAndSettle();
         expect(
           tester.state<RoleShellState>(find.byType(RoleShell)).currentTab,
@@ -211,11 +211,24 @@ void main() {
         expect(find.byTooltip('Kembali ke beranda'), findsNothing);
 
         await _tapTab(tester, 'Beranda');
-        await tester.ensureVisible(find.text('PASILA & P0'));
-        await tester.tap(find.text('PASILA & P0'));
+        // Kartu PASILA (ikon lokasi; ikon tab PASILA berbeda).
+        await tester.ensureVisible(find.byIcon(Icons.location_on_outlined));
+        await tester.tap(find.byIcon(Icons.location_on_outlined));
         await tester.pumpAndSettle();
-        expect(find.byType(FeaturePendingTab), findsOneWidget);
-        expect(find.text('PASILA belum tersedia'), findsOneWidget);
+        expect(
+          tester.state<RoleShellState>(find.byType(RoleShell)).currentTab,
+          RoleTab.pasila,
+        );
+        expect(find.byType(PasilaScreen), findsOneWidget);
+
+        await _tapTab(tester, 'Beranda');
+        await tester.ensureVisible(find.text('P0 selesai'));
+        await tester.tap(find.text('P0 selesai'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.state<RoleShellState>(find.byType(RoleShell)).currentTab,
+          RoleTab.p0,
+        );
       },
     );
 

@@ -38,6 +38,35 @@ enum OutboxState {
 
   /// Masih menjadi tanggungan HP (belum selesai di server).
   bool get isPending => this != acknowledged && this != superseded;
+
+  /// Status sederhana untuk petugas (QUEUED / SENDING / SYNCED / FAILED).
+  SubmissionStatus get submissionStatus => switch (this) {
+    queued || retryableError => SubmissionStatus.queued,
+    sending => SubmissionStatus.sending,
+    acknowledged => SubmissionStatus.synced,
+    actionRequired ||
+    rejectedValidation ||
+    superseded => SubmissionStatus.failed,
+  };
+}
+
+/// Empat status yang dilihat petugas.
+enum SubmissionStatus {
+  /// Tersimpan di HP, dikirim otomatis saat ada sinyal.
+  queued('QUEUED', 'Tersimpan di HP'),
+
+  /// Sedang dikirim ke server.
+  sending('SENDING', 'Mengirim'),
+
+  /// Diterima server.
+  synced('SYNCED', 'Diterima server'),
+
+  /// Perlu tindakan; laporan tetap tersimpan di HP.
+  failed('FAILED', 'Gagal — tetap tersimpan');
+
+  const SubmissionStatus(this.code, this.label);
+  final String code;
+  final String label;
 }
 
 /// Referensi foto yang terikat ke kiriman (file tidak disalin ke DB).
@@ -119,6 +148,7 @@ class OutboxEntry {
     this.fieldErrors = const {},
     this.serverId,
     this.acknowledgedAt,
+    this.responseMeta = const {},
   });
 
   final int id;
@@ -138,6 +168,9 @@ class OutboxEntry {
   final String? lastError;
   final Map<String, dynamic> fieldErrors;
   final String? serverId;
+
+  /// `meta` respons server yang disimpan saat diterima (mis. `warnings`).
+  final Map<String, dynamic> responseMeta;
   final DateTime? acknowledgedAt;
 }
 
@@ -271,6 +304,34 @@ class OutboxRepository {
     return [for (final row in rows) await _entry(db, row)];
   }
 
+  /// Kiriman grup [groupKey] yang sudah diterima server (selama masa
+  /// simpan 7 hari), terbaru dulu. Dipakai untuk peringatan penutupan.
+  Future<List<OutboxEntry>> acknowledgedInGroup(String groupKey) async {
+    final db = await _local.database;
+    final rows = await db.query(
+      'outbox',
+      where: "owner_key = ? AND group_key = ? AND state = 'ACKNOWLEDGED'",
+      whereArgs: [ownerKey, groupKey],
+      orderBy: 'id DESC',
+    );
+    return [for (final row in rows) await _entry(db, row)];
+  }
+
+  /// Kiriman grup [groupKey] (mis. `wo-<id>`) yang belum diterima server,
+  /// urut dibuat. Dipakai Detail WO agar tidak membuat kiriman ganda.
+  Future<List<OutboxEntry>> pendingInGroup(String groupKey) async {
+    final db = await _local.database;
+    final rows = await db.query(
+      'outbox',
+      where:
+          "owner_key = ? AND group_key = ? "
+          "AND state NOT IN ('ACKNOWLEDGED', 'SUPERSEDED')",
+      whereArgs: [ownerKey, groupKey],
+      orderBy: 'id',
+    );
+    return [for (final row in rows) await _entry(db, row)];
+  }
+
   Future<int> pendingCount() async {
     final db = await _local.database;
     final result = await db.rawQuery(
@@ -290,15 +351,24 @@ class OutboxRepository {
   );
 
   /// 2xx dari server (termasuk replay idempoten).
-  Future<void> markAcknowledged(int id, {String? serverId, DateTime? now}) =>
-      _update(id, {
-        'state': OutboxState.acknowledged.code,
-        'server_id': serverId,
-        'acknowledged_at': isoUtc(now ?? DateTime.now()),
-        'next_attempt_at': null,
-        'last_error': null,
-        'field_errors_json': null,
-      }, now);
+  /// [responseMeta]: bagian `meta` respons yang perlu ditampilkan nanti
+  /// (mis. `warnings`). Tidak boleh berisi token.
+  Future<void> markAcknowledged(
+    int id, {
+    String? serverId,
+    Map<String, dynamic>? responseMeta,
+    DateTime? now,
+  }) => _update(id, {
+    'state': OutboxState.acknowledged.code,
+    'server_id': serverId,
+    'response_meta_json': responseMeta == null || responseMeta.isEmpty
+        ? null
+        : encodeSafeJson(responseMeta),
+    'acknowledged_at': isoUtc(now ?? DateTime.now()),
+    'next_attempt_at': null,
+    'last_error': null,
+    'field_errors_json': null,
+  }, now);
 
   /// Jaringan, timeout, 5xx, 429: jadwalkan ulang dengan backoff (atau
   /// [retryAfter] dari server).
@@ -380,7 +450,15 @@ class OutboxRepository {
 
   /// Saat aplikasi dibuka: kiriman yang terputus di tengah (aplikasi mati
   /// saat SENDING) dijadwalkan ulang dengan kunci yang sama.
-  Future<int> recoverInterrupted({DateTime? now}) async {
+  ///
+  /// [staleAfter]: hanya yang sudah SENDING lebih lama dari ini, supaya
+  /// kiriman yang sedang berjalan di proses lain (worker latar) tidak
+  /// diganggu. Kalaupun terkirim dua kali, kuncinya sama (aman).
+  Future<int> recoverInterrupted({
+    DateTime? now,
+    Duration staleAfter = Duration.zero,
+  }) async {
+    final at = now ?? DateTime.now();
     final db = await _local.database;
     return db.update(
       'outbox',
@@ -388,10 +466,14 @@ class OutboxRepository {
         'state': OutboxState.retryableError.code,
         'last_error': 'Terputus saat mengirim; dicoba lagi otomatis.',
         'next_attempt_at': null,
-        'updated_at': isoUtc(now ?? DateTime.now()),
+        'updated_at': isoUtc(at),
       },
-      where: 'owner_key = ? AND state = ?',
-      whereArgs: [ownerKey, OutboxState.sending.code],
+      where: 'owner_key = ? AND state = ? AND updated_at <= ?',
+      whereArgs: [
+        ownerKey,
+        OutboxState.sending.code,
+        isoUtc(at.subtract(staleAfter)),
+      ],
     );
   }
 
@@ -494,6 +576,10 @@ class OutboxRepository {
           : jsonDecode(errors) as Map<String, dynamic>,
       serverId: row['server_id'] as String?,
       acknowledgedAt: parseIso(row['acknowledged_at']),
+      responseMeta: row['response_meta_json'] == null
+          ? const {}
+          : jsonDecode(row['response_meta_json']! as String)
+                as Map<String, dynamic>,
       media: [
         for (final m in media)
           MediaRef(
@@ -517,4 +603,29 @@ class SqliteOutboxStore implements OutboxStore {
   @override
   Future<int> pendingCount(String accountKey) =>
       OutboxRepository(_local, accountKey).pendingCount();
+
+  @override
+  Future<OutboxCounts> counts(String accountKey) async {
+    final db = await _local.database;
+    final rows = await db.rawQuery(
+      'SELECT state, COUNT(*) AS n FROM outbox WHERE owner_key = ? '
+      "AND state NOT IN ('ACKNOWLEDGED', 'SUPERSEDED') GROUP BY state",
+      [accountKey],
+    );
+    var waiting = 0;
+    var failed = 0;
+    for (final row in rows) {
+      final n = row['n']! as int;
+      final state = OutboxState.values.firstWhere(
+        (s) => s.code == row['state'],
+        orElse: () => OutboxState.actionRequired,
+      );
+      if (state.submissionStatus == SubmissionStatus.failed) {
+        failed += n;
+      } else {
+        waiting += n;
+      }
+    }
+    return OutboxCounts(waiting: waiting, failed: failed);
+  }
 }

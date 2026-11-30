@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
+import 'package:mobile/features/sync/screens/sync_queue_screen.dart';
 import 'package:mobile/features/auth/screens/login_screen.dart';
 import 'package:mobile/features/work_orders/screens/work_order_live_screen.dart';
 
@@ -170,15 +171,26 @@ class _PoskoSessionScreenState extends State<PoskoSessionScreen> {
               ),
             ],
             const SizedBox(height: 20),
+            // Antrean laporan offline akun ini (semua role).
+            OutlinedButton.icon(
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => SyncQueueScreen(ownerKey: session.accountKey),
+                ),
+              ),
+              icon: const Icon(Icons.sync_rounded),
+              label: const Text('Antrean kiriman'),
+            ),
+            const SizedBox(height: 12),
             if (isPosko)
               OutlinedButton.icon(
                 onPressed: () => Navigator.of(context).push(
                   MaterialPageRoute<void>(
-                    builder: (_) => WorkOrderLiveScreen(token: session.token),
+                    builder: (_) => WorkOrderLiveScreen(session: session),
                   ),
                 ),
                 icon: const Icon(Icons.assignment_outlined),
-                label: const Text('Lihat WO asli dari Laravel'),
+                label: const Text('Daftar Work Order'),
               ),
             const SizedBox(height: 12),
             FilledButton(

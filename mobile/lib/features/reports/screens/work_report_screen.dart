@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'package:mobile/app/app_scope.dart';
@@ -9,25 +11,33 @@ import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/reports/data/photo_rules.dart';
+import 'package:mobile/features/reports/data/report_submitter.dart';
+import 'package:mobile/core/storage/draft_repository.dart';
+import 'package:mobile/core/storage/local_database.dart';
+import 'package:mobile/core/time/wib_format.dart';
+import 'package:mobile/features/work_orders/data/work_order_actions.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
 import 'package:mobile/shared/widgets/actual_location_field.dart';
 import 'package:mobile/shared/widgets/load_state.dart';
 import 'package:mobile/shared/widgets/photo_attachment_field.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
 
-/// Form laporan WO: bagian foto sesuai jenis laporan ([PhotoRequirement]).
+/// Form laporan WO: foto sesuai jenis laporan ([PhotoRequirement]), lokasi
+/// GPS aktual, petugas pelaksana, jumlah APKUK terpasang, dan catatan.
 ///
-/// Foto tersimpan permanen per akun dan per draf (`wo-<id>-<report_type>`),
-/// jadi aman saat aplikasi ditutup atau kiriman gagal. Pengiriman laporan
-/// (GPS, petugas, jumlah terpasang, antrean offline) dibuat di modul
-/// berikutnya; tombol kirim saat ini memeriksa kelengkapan foto.
+/// SUBMIT = simpan aman di HP (outbox SQLite + salinan foto) lalu dikirim
+/// otomatis; status "terkirim" hanya setelah server menerima.
 class WorkReportScreen extends StatefulWidget {
   const WorkReportScreen({
     super.key,
     required this.item,
     required this.reportType,
     this.ownerKey,
+    this.clock,
   });
+
+  /// Waktu sekarang (tes).
+  final DateTime Function()? clock;
 
   final WorkOrderItem item;
 
@@ -53,6 +63,47 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
   Map<PhotoGroup, String> _errors = const {};
   String? _locationError;
   String? _fatal;
+  FieldSession? _session;
+  final Set<String> _personnel = {};
+  String? _personnelError;
+  final _quantity = TextEditingController();
+  String? _quantityError;
+  final _notes = TextEditingController();
+  bool _submitting = false;
+
+  /// Waktu pelaksanaan pilihan petugas. Null = waktu saat menekan Kirim.
+  DateTime? _occurredAt;
+  String? _occurredError;
+
+  /// Draf isian (SQLite `drafts`), disimpan sesaat setelah diubah.
+  DraftRepository? _drafts;
+  Timer? _draftTimer;
+  bool _restoring = false;
+
+  String get _draftKey =>
+      WorkReportScreen.draftKeyFor(widget.item, widget.reportType);
+
+  bool get _needsQuantity => widget.reportType == 'PEMASANGAN_SELESAI';
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  /// Jam dinding WIB untuk ditampilkan (lihat `formatWibDateTime`).
+  static DateTime _wib(DateTime t) => t.toUtc().add(const Duration(hours: 7));
+
+  /// Peringatan (tidak memblokir): terpasang melebihi kekurangan data.
+  String? get _quantityWarning {
+    final target = widget.item.targetQuantity;
+    final value = int.tryParse(_quantity.text.trim());
+    if (target == null || value == null || value <= target) return null;
+    return 'Melebihi kekurangan menurut data ($target bh). Pastikan jumlah '
+        'sesuai yang benar-benar terpasang.';
+  }
+
+  /// Petugas aktif tim dari data awal server (`bootstrap.personnel`).
+  List<Map<String, dynamic>> get _roster {
+    final list = _session?.bootstrap['personnel'];
+    return list is List ? list.whereType<Map<String, dynamic>>().toList() : [];
+  }
 
   @override
   void initState() {
@@ -67,11 +118,11 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       setState(() => _fatal = 'Jenis laporan ini tidak berlaku untuk WO ini.');
       return;
     }
-    final owner =
-        widget.ownerKey ??
-        FieldSession.fromJson(await services.sessions.read())?.accountKey;
+    final session = FieldSession.fromJson(await services.sessions.read());
+    final owner = widget.ownerKey ?? session?.accountKey;
     if (!mounted) return;
-    if (owner == null) {
+    _session = session;
+    if (owner == null || session == null) {
       setState(() => _fatal = 'Sesi tidak ditemukan. Silakan login ulang.');
       return;
     }
@@ -85,12 +136,115 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       service: services.location,
       target: widget.item.targetLocation,
     )..addListener(_onLocationChanged);
+    _drafts = services.localStoreFor(owner).drafts;
     setState(() {
       _photos = controller;
       _location = location;
     });
+    await _restoreDraft();
+    if (!mounted) return;
+    _quantity.addListener(_scheduleDraftSave);
+    _notes.addListener(_scheduleDraftSave);
     await controller.load();
   }
+
+  /// Pulihkan isian draf. Lokasi tidak dipulihkan: GPS wajib diambil
+  /// ulang saat melapor. Petugas yang tidak lagi aktif dibuang.
+  Future<void> _restoreDraft() async {
+    final Draft? draft;
+    try {
+      draft = await _drafts?.get(_draftKey);
+    } on Object {
+      return; // Draf hanya pelengkap; form tetap bisa diisi.
+    }
+    if (draft == null || !mounted) return;
+    if (draft.formVersion != workReportFormVersion) return;
+    final data = draft.payload;
+    final active = {for (final p in _roster) '${p['id']}'};
+    _restoring = true;
+    setState(() {
+      _personnel
+        ..clear()
+        ..addAll([
+          for (final id in (data['personnel_ids'] as List?) ?? const [])
+            if (active.contains('$id')) '$id',
+        ]);
+      _quantity.text = '${data['installed_quantity'] ?? ''}';
+      _notes.text = '${data['notes'] ?? ''}';
+      _occurredAt = parseIso(data['occurred_at']);
+    });
+    _restoring = false;
+  }
+
+  void _scheduleDraftSave() {
+    if (_restoring) return;
+    if (mounted) setState(() {}); // peringatan jumlah ikut diperbarui
+    if (_drafts == null) return;
+    _draftTimer?.cancel();
+    _draftTimer = Timer(const Duration(milliseconds: 400), _saveDraft);
+  }
+
+  Future<void> _saveDraft() async {
+    final drafts = _drafts;
+    if (drafts == null || _submitting) return;
+    try {
+      await drafts.save(
+        Draft(
+          draftKey: _draftKey,
+          kind: woReportKind,
+          workOrderId: widget.item.id,
+          formVersion: workReportFormVersion,
+          payload: {
+            'report_type': widget.reportType,
+            'personnel_ids': _personnel.toList(),
+            if (_quantity.text.trim().isNotEmpty)
+              'installed_quantity': _quantity.text.trim(),
+            if (_notes.text.trim().isNotEmpty) 'notes': _notes.text,
+            if (_occurredAt != null) 'occurred_at': isoUtc(_occurredAt!),
+          },
+        ),
+        now: _now(),
+      );
+    } on Object {
+      // Draf hanya pelengkap.
+    }
+  }
+
+  Future<void> _pickOccurredAt() async {
+    final now = _now();
+    final current = (_occurredAt ?? now).toLocal();
+    final date = await showDatePicker(
+      context: context,
+      initialDate: current,
+      firstDate: now.subtract(const Duration(days: 30)),
+      lastDate: now,
+      helpText: 'Tanggal pelaksanaan',
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(current),
+      helpText: 'Jam pelaksanaan',
+    );
+    if (time == null || !mounted) return;
+    setState(() {
+      _occurredAt = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      );
+      _occurredError = null;
+    });
+    _scheduleDraftSave();
+  }
+
+  /// Sama dengan server: tidak boleh lebih dari 10 menit ke depan.
+  String? _validateOccurredAt(DateTime value) =>
+      value.isAfter(_now().add(const Duration(minutes: 10)))
+      ? 'Waktu pelaksanaan tidak boleh di masa depan.'
+      : null;
 
   void _onPhotosChanged() {
     final controller = _photos;
@@ -116,37 +270,99 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     }
   }
 
-  void _submit() {
+  Future<void> _submit() async {
     final controller = _photos;
-    if (controller == null) return;
+    final session = _session;
+    if (controller == null || session == null || _submitting) return;
     final errors = _requirement!.validate(controller.photos);
     // Kontrak: latitude/longitude laporan wajib = GPS HP saat melapor.
-    final locationError = _location?.location == null
+    final location = _location?.location;
+    final locationError = location == null
         ? 'Lokasi pelaksanaan wajib diambil dari GPS HP.'
         : null;
+    final personnelError = _personnel.isEmpty
+        ? 'Pilih minimal satu petugas pelaksana.'
+        : null;
+    final quantity = int.tryParse(_quantity.text.trim());
+    final quantityError =
+        _needsQuantity && (quantity == null || quantity < 1 || quantity > 1000)
+        ? 'Isi jumlah APKUK terpasang (1–1000).'
+        : null;
+    final occurredAt = _occurredAt ?? _now();
+    final occurredError = _validateOccurredAt(occurredAt);
     setState(() {
       _errors = errors;
       _locationError = locationError;
+      _personnelError = personnelError;
+      _quantityError = quantityError;
+      _occurredError = occurredError;
     });
-    if (errors.isNotEmpty || locationError != null) return;
-    ScaffoldMessenger.of(context)
+    if (errors.isNotEmpty ||
+        location == null ||
+        personnelError != null ||
+        quantityError != null ||
+        occurredError != null) {
+      return;
+    }
+
+    _draftTimer?.cancel();
+    setState(() => _submitting = true);
+    final services = AppScope.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await services.reportSubmitter.submitWorkReport(
+        ownerKey: widget.ownerKey ?? session.accountKey,
+        item: widget.item,
+        draftKey: _draftKey,
+        input: WorkReportInput(
+          reportType: widget.reportType,
+          personnelIds: _personnel.toList(),
+          location: location,
+          photos: controller.photos,
+          occurredAt: occurredAt,
+          installedQuantity: _needsQuantity ? quantity : null,
+          notes: _notes.text,
+        ),
+      );
+    } on Object {
+      if (mounted) setState(() => _submitting = false);
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Laporan gagal disimpan di HP. Foto tetap ada; tekan Kirim lagi.',
+          ),
+        ),
+      );
+      return;
+    }
+    // Sudah aman di HP. Pengiriman berjalan di belakang; tidak menunggu.
+    unawaited(services.sync.requestSync());
+    messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(
         const SnackBar(
           content: Text(
-            'Foto dan lokasi lengkap. Pengiriman laporan (petugas, jumlah '
-            'terpasang, antrean offline) belum tersedia di aplikasi.',
+            'Laporan tersimpan di HP dan dikirim otomatis saat ada sinyal. '
+            'Pantau di Antrean kiriman.',
           ),
         ),
       );
+    if (mounted) await Navigator.of(context).maybePop(true);
   }
 
   @override
   void dispose() {
+    // Simpan perubahan terakhir yang belum sempat tersimpan.
+    if (_draftTimer?.isActive ?? false) {
+      _draftTimer!.cancel();
+      unawaited(_saveDraft());
+    }
     _photos?.removeListener(_onPhotosChanged);
     _photos?.dispose();
     _location?.removeListener(_onLocationChanged);
     _location?.dispose();
+    _quantity.dispose();
+    _notes.dispose();
     super.dispose();
   }
 
@@ -165,6 +381,8 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
         children: [
           Text(widget.item.workTypeLabel, style: AppText.caption),
           Text(widget.item.title, style: AppText.titleSmall),
+          const SizedBox(height: 10),
+          _ResultBanner(reportType: widget.reportType),
           const SizedBox(height: 14),
           if (_fatal != null)
             ErrorCard(
@@ -188,6 +406,90 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
               errorText: _locationError,
             ),
             const SizedBox(height: 12),
+            _Section(
+              title: 'Petugas pelaksana *',
+              errorText: _personnelError,
+              child: _roster.isEmpty
+                  ? Text(
+                      'Belum ada petugas aktif di tim ini. Hubungi Admin.',
+                      style: AppText.caption,
+                    )
+                  : Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        for (final person in _roster)
+                          FilterChip(
+                            label: Text(
+                              '${person['name'] ?? person['code'] ?? person['id']}',
+                            ),
+                            selected: _personnel.contains('${person['id']}'),
+                            onSelected: (on) {
+                              setState(() {
+                                final id = '${person['id']}';
+                                on ? _personnel.add(id) : _personnel.remove(id);
+                                if (_personnel.isNotEmpty) {
+                                  _personnelError = null;
+                                }
+                              });
+                              _scheduleDraftSave();
+                            },
+                          ),
+                      ],
+                    ),
+            ),
+            const SizedBox(height: 12),
+            if (_needsQuantity) ...[
+              _Section(
+                title: 'Jumlah APKUK terpasang *',
+                child: TextField(
+                  controller: _quantity,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    hintText: widget.item.targetQuantity == null
+                        ? 'mis. 3'
+                        : 'Kekurangan menurut data: ${widget.item.targetQuantity}',
+                    errorText: _quantityError,
+                    helperText: _quantityWarning,
+                    helperMaxLines: 2,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            _Section(
+              title: 'Waktu pelaksanaan *',
+              errorText: _occurredError,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _occurredAt == null
+                          ? 'Sekarang (saat laporan dikirim)'
+                          : '${formatWibDateTime(_wib(_occurredAt!))} WIB',
+                      style: AppText.body,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _pickOccurredAt,
+                    child: const Text('Ubah'),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            _Section(
+              title: 'Catatan (opsional)',
+              child: TextField(
+                controller: _notes,
+                maxLines: 3,
+                maxLength: 2000,
+                decoration: const InputDecoration(
+                  hintText: 'Kondisi lapangan, kendala kecil, dsb.',
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -199,9 +501,9 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
                 const SizedBox(width: 6),
                 Expanded(
                   child: Text(
-                    'Foto disimpan di HP ini dan tidak hilang saat aplikasi '
-                    'ditutup atau kiriman gagal. Foto dihapus setelah laporan '
-                    'diterima server.',
+                    'Laporan dan foto disimpan di HP lebih dulu, lalu dikirim '
+                    'otomatis. Tidak hilang saat sinyal putus, aplikasi '
+                    'ditutup, atau kiriman gagal.',
                     style: AppText.caption,
                   ),
                 ),
@@ -216,12 +518,92 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
               child: Padding(
                 padding: const EdgeInsets.all(AppSizes.screenPadding),
                 child: FilledButton.icon(
-                  onPressed: _submit,
+                  onPressed: _submitting ? null : _submit,
                   icon: const Icon(Icons.send_rounded, size: 20),
-                  label: const Text('Kirim laporan'),
+                  label: Text(_submitting ? 'Menyimpan...' : 'Kirim laporan'),
                 ),
               ),
             ),
+    );
+  }
+}
+
+/// Hasil pekerjaan yang dilaporkan dan apa yang terjadi setelah server
+/// menerima. Status WO hanya diubah server.
+class _ResultBanner extends StatelessWidget {
+  const _ResultBanner({required this.reportType});
+
+  final String reportType;
+
+  @override
+  Widget build(BuildContext context) {
+    final (title, next) = switch (reportType) {
+      'PEMASANGAN_SELESAI' => (
+        'Hasil: APKUK terpasang',
+        'Status WO diperbarui server setelah laporan diterima.',
+      ),
+      'TEMUAN_SUDAH_LENGKAP' => (
+        'Hasil: APKUK sudah lengkap, tidak perlu dipasang',
+        'Setelah diterima server, WO menunggu verifikasi Admin.',
+      ),
+      'PEKERJAAN_SELESAI' => (
+        'Hasil: pekerjaan selesai',
+        'Setelah diterima server, WO menunggu verifikasi Admin.',
+      ),
+      _ => (reportType, ''),
+    };
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: AppText.label.copyWith(color: AppColors.primary)),
+          if (next.isNotEmpty) Text(next, style: AppText.caption),
+        ],
+      ),
+    );
+  }
+}
+
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.child, this.errorText});
+
+  final String title;
+  final Widget child;
+  final String? errorText;
+
+  @override
+  Widget build(BuildContext context) {
+    final hasError = errorText != null;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(AppSizes.radiusCard),
+        border: Border.all(
+          color: hasError ? AppColors.danger : AppColors.border,
+          width: hasError ? 1.5 : 1,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: AppText.label),
+          const SizedBox(height: 10),
+          child,
+          if (hasError) ...[
+            const SizedBox(height: 8),
+            Text(
+              errorText!,
+              style: AppText.caption.copyWith(color: AppColors.danger),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

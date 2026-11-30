@@ -4,8 +4,10 @@ import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/role_menu.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
+import 'package:mobile/features/pasila/screens/pasila_screens.dart';
 import 'package:mobile/features/posko/home/beranda_data.dart';
 import 'package:mobile/features/posko/home/beranda_screen.dart';
+import 'package:mobile/features/posko/home/p0_screen.dart';
 import 'package:mobile/features/role_home/team_home_screen.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 import 'package:mobile/features/work_orders/screens/daftar_wo_screen.dart';
@@ -47,14 +49,28 @@ class RoleShellState extends State<RoleShell> {
   /// Tab yang sedang terbuka.
   RoleTab get currentTab => _tabs[_index];
 
+  late final _sync = AppScope.of(context).sync;
+
+  @override
+  void initState() {
+    super.initState();
+    // Setelah login: kirim antrean tertunda akun ini (laporan offline).
+    _sync.start();
+  }
+
+  @override
+  void dispose() {
+    _sync.stop();
+    super.dispose();
+  }
+
   WorkOrderSource get _workOrders {
     // Pengaman kedua selain menu: role tanpa tab WO tidak mendapat repository.
     if (!_tabs.any((tab) => tab.usesWorkOrders)) {
       throw StateError('Role ${_role.apiValue} tidak boleh mengakses WO.');
     }
     return _source ??=
-        widget.source ??
-        AppScope.of(context).workOrdersFor(widget.session.token);
+        widget.source ?? AppScope.of(context).workOrdersFor(widget.session);
   }
 
   /// Pindah ke [tab] bila ada di menu role ini.
@@ -81,6 +97,7 @@ class RoleShellState extends State<RoleShell> {
       source: _workOrders,
       onOpenWorkOrders: () => select(RoleTab.workOrder),
       onOpenPasila: () => select(RoleTab.pasila),
+      onOpenP0: () => select(RoleTab.p0),
     ),
     RoleTab.beranda => TeamHomeScreen(
       session: widget.session,
@@ -110,22 +127,8 @@ class RoleShellState extends State<RoleShell> {
       scope: WoListScope.history,
       showBack: false,
     ),
-    RoleTab.pasila => FeaturePendingTab(
-      title: 'PASILA',
-      subtitle: _shiftSubtitle,
-      icon: RoleTab.pasila.icon,
-      description:
-          'Sesi PASILA dibuat server di awal shift. Pencatatan temuan per '
-          'titik, laporan nihil, dan penutupan sesi sedang disiapkan.',
-    ),
-    RoleTab.p0 => FeaturePendingTab(
-      title: 'P0',
-      subtitle: _shiftSubtitle,
-      icon: RoleTab.p0.icon,
-      description:
-          'P0 yang sudah disetujui Admin akan tampil di sini dan dikerjakan '
-          'seperti WO. Halaman ini sedang disiapkan.',
-    ),
+    RoleTab.pasila => PasilaScreen(session: widget.session),
+    RoleTab.p0 => P0Screen(session: widget.session, workOrders: _workOrders),
     RoleTab.inspeksi => FeaturePendingTab(
       title: 'Inspeksi',
       subtitle: widget.session.teamName,

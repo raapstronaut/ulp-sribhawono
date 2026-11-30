@@ -1,5 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import 'package:mobile/app/app_scope.dart';
+import 'package:mobile/features/auth/data/field_auth.dart';
+import 'package:mobile/core/storage/outbox_repository.dart';
+import 'package:mobile/features/sync/screens/sync_queue_screen.dart';
+import 'package:mobile/features/work_orders/data/work_order_actions.dart';
+import 'package:mobile/features/work_orders/models/wo_request.dart';
+import 'package:mobile/features/work_orders/screens/wo_request_screen.dart';
 
 import 'package:mobile/core/location/maps_launcher.dart';
 import 'package:mobile/core/time/wib_format.dart';
@@ -10,7 +20,6 @@ import 'package:mobile/core/theme/app_colors.dart';
 import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/shared/widgets/load_state.dart';
-import 'package:mobile/shared/widgets/not_ready.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/features/reports/screens/work_report_screen.dart';
@@ -40,10 +49,103 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
   late bool _loading = widget.source != null;
   String? _error;
 
+  late final AppServices _services = AppScope.of(context);
+
+  /// Sesi login (untuk token mulai pekerjaan dan antrean akun).
+  FieldSession? _session;
+
+  /// Kiriman WO ini yang masih di HP.
+  WoPendingWork _pending = const WoPendingWork();
+  bool _starting = false;
+
   @override
   void initState() {
     super.initState();
+    _services.sync.addListener(_onSync);
     if (widget.source != null) _load();
+    _loadPending();
+  }
+
+  @override
+  void dispose() {
+    _services.sync.removeListener(_onSync);
+    super.dispose();
+  }
+
+  Future<void> _loadPending() async {
+    try {
+      final session =
+          _session ?? FieldSession.fromJson(await _services.sessions.read());
+      if (session == null) return;
+      final pending = await _services.workOrderStarter.pending(
+        session.accountKey,
+        _item.id,
+      );
+      if (!mounted) return;
+      final hadPending = _pending.entries.length;
+      setState(() {
+        _session = session;
+        _pending = pending;
+      });
+      // Kiriman baru diterima server: muat status terbaru dari server.
+      if (pending.entries.length < hadPending && widget.source != null) {
+        unawaited(_load());
+      }
+    } on Object {
+      // Antrean tidak terbaca: aksi tetap mengikuti status server.
+    }
+  }
+
+  void _onSync() {
+    final sync = _services.sync;
+    if (sync.running) return;
+    _loadPending();
+    // Ada kiriman yang diterima server: muat status terbaru dari server
+    // (bisa terjadi sebelum layar ini sempat melihatnya di antrean).
+    if ((sync.lastReport?.synced ?? 0) > 0 && widget.source != null) {
+      unawaited(_load());
+    }
+  }
+
+  Future<void> _start() async {
+    final session = _session;
+    if (session == null) {
+      _showMessage('Sesi tidak ditemukan. Silakan login ulang.');
+      return;
+    }
+    setState(() => _starting = true);
+    final StartResult result;
+    try {
+      result = await _services.workOrderStarter.start(
+        session: session,
+        item: _item,
+      );
+    } on Object {
+      if (mounted) setState(() => _starting = false);
+      _showMessage('Mulai pekerjaan gagal disimpan. Coba lagi.');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _starting = false);
+    switch (result) {
+      case StartAccepted(:final item):
+        // Status dari respons server, bukan diubah sendiri.
+        setState(() => _item = item.copyWith(history: _item.history));
+        _showMessage('Pekerjaan dimulai.');
+        if (widget.source != null) unawaited(_load());
+      case StartQueued():
+        _showMessage(
+          'Belum ada sinyal. Mulai pekerjaan tersimpan di HP dan dikirim '
+          'otomatis.',
+        );
+        await _loadPending();
+        unawaited(_services.sync.requestSync());
+      case StartRejected(:final message):
+        _showMessage(message);
+        if (widget.source != null) unawaited(_load());
+      case StartSessionInvalid(:final message):
+        await endSessionAndShowLogin(context, message);
+    }
   }
 
   Future<void> _load() async {
@@ -68,12 +170,47 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
     }
   }
 
+  /// Form reschedule, limpahan, atau kendala.
+  Future<void> _openRequest(WoRequestKind kind) async {
+    final session = _session;
+    if (session == null) {
+      _showMessage('Sesi tidak ditemukan. Silakan login ulang.');
+      return;
+    }
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            WoRequestScreen(item: _item, kind: kind, session: session),
+      ),
+    );
+    // Pengajuan baru di antrean: aksi yang pasti ditolak disembunyikan.
+    if (mounted) await _loadPending();
+  }
+
+  void _openQueue() {
+    final session = _session;
+    if (session == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SyncQueueScreen(ownerKey: session.accountKey),
+      ),
+    );
+  }
+
   /// Form laporan sesuai jenis laporan (foto BEFORE/AFTER atau bukti).
-  Future<void> _openReport(String reportType) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => WorkReportScreen(item: _item, reportType: reportType),
-    ),
-  );
+  Future<void> _openReport(String reportType) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => WorkReportScreen(
+          item: _item,
+          reportType: reportType,
+          ownerKey: _session?.accountKey,
+        ),
+      ),
+    );
+    // Laporan baru di antrean: sembunyikan aksi agar tidak ganda.
+    if (mounted) await _loadPending();
+  }
 
   void _showMessage(String message) {
     ScaffoldMessenger.of(context)
@@ -112,6 +249,11 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
   @override
   Widget build(BuildContext context) {
     final item = _item;
+    final actions = WoActions.of(item, _pending);
+    final requests = WoRequest.fromDetail(
+      item.requestRows,
+      labels: WoLabels.fromBootstrap(_session?.bootstrap ?? const {}),
+    );
     return Scaffold(
       appBar: SubpageAppBar(
         title: 'Detail WO',
@@ -123,6 +265,10 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
         child: ListView(
           padding: const EdgeInsets.all(AppSizes.screenPadding),
           children: [
+            if (item.cachedAt != null) ...[
+              _OfflineNotice(cachedAt: item.cachedAt!),
+              const SizedBox(height: 14),
+            ],
             _SummaryCard(item: item),
             const SizedBox(height: 14),
             _LocationCard(
@@ -132,6 +278,18 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
               onOpenMaps: _openMaps,
             ),
             const SizedBox(height: 14),
+            if (actions.notice != null) ...[
+              _PendingNotice(message: actions.notice!),
+              const SizedBox(height: 14),
+            ],
+            if (requests.isNotEmpty || _pending.requests.isNotEmpty) ...[
+              _RequestsCard(
+                pending: _pending.requests,
+                requests: requests,
+                onOpenQueue: _openQueue,
+              ),
+              const SizedBox(height: 14),
+            ],
             if (_loading)
               const LoadingCard('Memuat riwayat...')
             else if (_error != null)
@@ -141,15 +299,69 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
           ],
         ),
       ),
-      bottomNavigationBar: item.canAct
+      bottomNavigationBar: actions.any
           ? _ActionBar(
-              onComplete: () => _openReport(item.completionReportType),
-              onReschedule: () => showNotReady(context, 'Form reschedule'),
-              onAlreadyComplete: item.canReportAlreadyComplete
+              starting: _starting,
+              onStart: actions.canStart ? _start : null,
+              onComplete:
+                  actions.canReport &&
+                      actions.reportTypes.contains(item.completionReportType)
+                  ? () => _openReport(item.completionReportType)
+                  : null,
+              onReschedule: actions.canReschedule
+                  ? () => _openRequest(WoRequestKind.reschedule)
+                  : null,
+              onAlreadyComplete:
+                  actions.reportTypes.contains('TEMUAN_SUDAH_LENGKAP')
                   ? () => _openReport('TEMUAN_SUDAH_LENGKAP')
+                  : null,
+              onEscalate: actions.canEscalate
+                  ? () => _openRequest(WoRequestKind.escalation)
+                  : actions.escalationBlocked != null
+                  ? () => _showMessage(actions.escalationBlocked!)
+                  : null,
+              onIssue: actions.canReportIssue
+                  ? () => _openRequest(WoRequestKind.issue)
                   : null,
             )
           : null,
+    );
+  }
+}
+
+class _OfflineNotice extends StatelessWidget {
+  const _OfflineNotice({required this.cachedAt});
+
+  final DateTime cachedAt;
+
+  @override
+  Widget build(BuildContext context) {
+    final wib = cachedAt.toUtc().add(const Duration(hours: 7));
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF1F5F9),
+        borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+        border: Border.all(color: AppColors.borderStrong),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.wifi_off_rounded,
+            size: 20,
+            color: AppColors.textSecondary,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Offline · detail tersimpan di HP, diunduh '
+              '${formatWibDateTime(wib)} WIB. Status terbaru bisa berbeda.',
+              style: AppText.caption.copyWith(fontWeight: FontWeight.w500),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -253,6 +465,23 @@ class _SummaryCard extends StatelessWidget {
               ),
             ],
           ),
+          if (item.scheduledStartAt != null) ...[
+            const SizedBox(height: 12),
+            _InfoField(
+              label: 'Mulai dijadwalkan',
+              value: formatWibDateTime(item.scheduledStartAt!),
+            ),
+          ],
+          if (item.p0Code != null) ...[
+            const SizedBox(height: 12),
+            _InfoField(
+              label: 'P0 asal',
+              value: [
+                item.p0Code!,
+                if (item.p0SessionCode != null) 'PASILA ${item.p0SessionCode}',
+              ].join(' · '),
+            ),
+          ],
           if (item.notes != null) ...[
             const SizedBox(height: 12),
             _InfoField(label: 'Catatan', value: item.notes!),
@@ -571,18 +800,199 @@ class _HistoryCard extends StatelessWidget {
   }
 }
 
-class _ActionBar extends StatelessWidget {
-  const _ActionBar({
-    required this.onComplete,
-    required this.onReschedule,
-    required this.onAlreadyComplete,
+class _PendingNotice extends StatelessWidget {
+  const _PendingNotice({required this.message});
+
+  final String message;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.syncWaitingBackground,
+        borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+        border: Border.all(color: AppColors.syncWaitingBorder),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(
+            Icons.cloud_upload_outlined,
+            size: 20,
+            color: AppColors.syncWaitingIcon,
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              message,
+              style: AppText.caption.copyWith(
+                fontWeight: FontWeight.w600,
+                color: AppColors.syncWaitingText,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Pengajuan WO ini: yang masih di HP (belum diterima server) dan yang sudah
+/// di server beserta keputusan Admin. Status hanya dari server.
+class _RequestsCard extends StatelessWidget {
+  const _RequestsCard({
+    required this.pending,
+    required this.requests,
+    required this.onOpenQueue,
   });
 
-  final VoidCallback onComplete;
-  final VoidCallback onReschedule;
+  final List<OutboxEntry> pending;
+  final List<WoRequest> requests;
+  final VoidCallback onOpenQueue;
+
+  static const _pendingTitles = {
+    woRescheduleKind: 'Reschedule',
+    woEscalationKind: 'Limpahan',
+    woIssueKind: 'Kendala',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('PENGAJUAN & KEPUTUSAN ADMIN', style: AppText.overline),
+          for (final entry in pending) ...[
+            const SizedBox(height: 12),
+            _RequestRow(
+              title: _pendingTitles[entry.kind] ?? entry.kind,
+              chip: entry.state.submissionStatus == SubmissionStatus.failed
+                  ? 'Gagal terkirim'
+                  : 'Belum terkirim',
+              chipColors:
+                  entry.state.submissionStatus == SubmissionStatus.failed
+                  ? (const Color(0xFFFEE2E2), AppColors.danger)
+                  : (
+                      AppColors.syncWaitingBackground,
+                      AppColors.syncWaitingText,
+                    ),
+              detail: entry.lastError ?? 'Tersimpan di HP, dikirim otomatis.',
+              action: TextButton(
+                onPressed: onOpenQueue,
+                child: const Text('Lihat antrean'),
+              ),
+            ),
+          ],
+          for (final request in requests) ...[
+            const SizedBox(height: 12),
+            _RequestRow(
+              title: request.title,
+              chip: request.decisionLabel,
+              chipColors: switch (request.decision) {
+                WoRequestDecision.approved || WoRequestDecision.resolved => (
+                  const Color(0xFFDCFCE7),
+                  const Color(0xFF166534),
+                ),
+                WoRequestDecision.rejected => (
+                  const Color(0xFFFEE2E2),
+                  AppColors.danger,
+                ),
+                _ => (AppColors.primarySoft, AppColors.primary),
+              },
+              detail: [
+                ?request.detail,
+                if (request.adminNote != null)
+                  'Catatan Admin: ${request.adminNote}',
+              ].join('\n'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _RequestRow extends StatelessWidget {
+  const _RequestRow({
+    required this.title,
+    required this.chip,
+    required this.chipColors,
+    required this.detail,
+    this.action,
+  });
+
+  final String title;
+  final String chip;
+  final (Color, Color) chipColors;
+  final String detail;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final (background, foreground) = chipColors;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                title,
+                style: AppText.body.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: background,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Text(
+                chip,
+                style: AppText.caption.copyWith(
+                  color: foreground,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (detail.isNotEmpty) ...[
+          const SizedBox(height: 2),
+          Text(detail, style: AppText.caption),
+        ],
+        ?action,
+      ],
+    );
+  }
+}
+
+/// Tombol tindakan sesuai [WoActions]. Tombol yang tidak diizinkan server
+/// tidak ditampilkan; limpahan yang diblokir menjelaskan alasannya.
+class _ActionBar extends StatelessWidget {
+  const _ActionBar({
+    required this.starting,
+    this.onStart,
+    this.onComplete,
+    this.onReschedule,
+    this.onAlreadyComplete,
+    this.onEscalate,
+    this.onIssue,
+  });
+
+  final bool starting;
+  final VoidCallback? onStart;
+  final VoidCallback? onComplete;
+  final VoidCallback? onReschedule;
 
   /// Null bila WO tidak menerima laporan "APKUK sudah lengkap" (mis. P0).
   final VoidCallback? onAlreadyComplete;
+  final VoidCallback? onEscalate;
+  final VoidCallback? onIssue;
 
   @override
   Widget build(BuildContext context) {
@@ -591,6 +1001,31 @@ class _ActionBar extends StatelessWidget {
       side: const BorderSide(color: AppColors.borderStrong, width: 1.5),
       textStyle: AppText.label.copyWith(fontSize: 14),
     );
+    Widget outlined(String label, VoidCallback onPressed) => Expanded(
+      child: OutlinedButton(
+        onPressed: onPressed,
+        style: neutralStyle,
+        child: Text(label),
+      ),
+    );
+    Widget row(List<Widget> buttons) => Row(
+      children: [
+        for (final (i, b) in buttons.indexed) ...[
+          if (i > 0) const SizedBox(width: 10),
+          b,
+        ],
+      ],
+    );
+
+    final secondary = [
+      if (onReschedule != null) outlined('Reschedule', onReschedule!),
+      if (onAlreadyComplete != null)
+        outlined('Sudah lengkap', onAlreadyComplete!),
+    ];
+    final tertiary = [
+      if (onEscalate != null) outlined('Limpahkan', onEscalate!),
+      if (onIssue != null) outlined('Kendala', onIssue!),
+    ];
 
     return Container(
       decoration: const BoxDecoration(
@@ -617,33 +1052,27 @@ class _ActionBar extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              FilledButton.icon(
-                onPressed: onComplete,
-                icon: const Icon(Icons.check_rounded, size: 22),
-                label: const Text('Laporkan selesai'),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: onReschedule,
-                      style: neutralStyle,
-                      child: const Text('Reschedule'),
-                    ),
-                  ),
-                  if (onAlreadyComplete != null) ...[
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: OutlinedButton(
-                        onPressed: onAlreadyComplete,
-                        style: neutralStyle,
-                        child: const Text('Sudah lengkap'),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
+              if (onStart != null)
+                FilledButton.icon(
+                  onPressed: starting ? null : onStart,
+                  icon: const Icon(Icons.play_arrow_rounded, size: 22),
+                  label: Text(starting ? 'Memulai...' : 'Mulai pekerjaan'),
+                )
+              else if (onComplete != null)
+                FilledButton.icon(
+                  onPressed: onComplete,
+                  icon: const Icon(Icons.check_rounded, size: 22),
+                  label: const Text('Laporkan selesai'),
+                ),
+              if (secondary.isNotEmpty) ...[
+                if (onStart != null || onComplete != null)
+                  const SizedBox(height: 10),
+                row(secondary),
+              ],
+              if (tertiary.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                row(tertiary),
+              ],
             ],
           ),
         ),

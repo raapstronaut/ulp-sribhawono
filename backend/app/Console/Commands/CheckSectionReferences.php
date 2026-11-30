@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Models\Posko;
 use App\Services\Apkuk\SectionPoskoMap;
+use App\Services\Topology\SectionReferenceStatus;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -42,6 +43,7 @@ class CheckSectionReferences extends Command
         $entries = $map->entries();
         $verified = array_values(array_filter($entries, fn (array $entry) => $entry['posko'] !== null));
         $held = array_values(array_filter($entries, fn (array $entry) => $entry['posko'] === null));
+        $status = SectionReferenceStatus::classify($map);
 
         $this->table(['Posko', 'Penyulang', 'Section'], array_map(fn (array $entry) => [$entry['posko']->nama_posko, $entry['penyulang'], $entry['section']], $verified));
         if ($held !== []) {
@@ -61,8 +63,8 @@ class CheckSectionReferences extends Command
             $this->warn('Posko aktif tanpa Section terverifikasi: '.implode(', ', $without));
         }
 
-        $this->line(sprintf('SECTION_REFERENCES section=%d terverifikasi=%d ditahan=%d posko_tanpa_section=%d',
-            count($entries), count($verified), count($held), count($without)));
+        $this->line(sprintf('SECTION_REFERENCES status=%s section=%d terverifikasi=%d ditahan=%d posko_tanpa_section=%d',
+            $status, count($entries), count($verified), count($held), count($without)));
 
         return self::SUCCESS;
     }

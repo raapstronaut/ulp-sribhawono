@@ -364,4 +364,8 @@ class _BrokenOutbox implements OutboxStore {
   @override
   Future<int> pendingCount(String accountKey) =>
       Future.error(StateError('database tidak bisa dibuka'));
+
+  @override
+  Future<OutboxCounts> counts(String accountKey) =>
+      Future.error(StateError('database tidak bisa dibuka'));
 }

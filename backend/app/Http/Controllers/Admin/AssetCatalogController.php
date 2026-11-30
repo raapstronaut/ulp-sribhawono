@@ -70,7 +70,7 @@ final class AssetCatalogController extends Controller
     public function show(int $asset): View
     {
         abort_unless(Schema::hasTable('asset_source_rows'), 503);
-        $row = DB::table('asset_source_rows')->where('id', $asset)->first();
+        $row = \App\Models\AssetSourceRow::query()->where('id', $asset)->first();
         abort_if($row === null, 404);
 
         $sameIdCount = 0;

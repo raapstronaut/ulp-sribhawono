@@ -110,7 +110,7 @@ Contoh 409 dan 422 yang nyata:
     },
     "issue_types": [{"code": "TIDAK_DAPAT_DILAKSANAKAN", "label": "Pekerjaan tidak dapat dilaksanakan"}, "..."],
     "shifts": [{"code": "A", "name": "Pagi", "time": "08:00–16:00 WIB", "index": "1/3"}, "..."],
-    "current_shift": {"code": "A", "name": "Pagi", "time": "08:00–16:00 WIB", "index": "1/3", "operational_date": "2026-10-29"},
+    "current_shift": {"code": "A", "name": "Pagi", "time": "08:00–16:00 WIB", "index": "1/3", "operational_date": "2026-10-29", "apkuk_target_per_shift": 6},
     "penyulangs": [{"id": "...", "code": "REOG", "name": "REOG"}]
   },
   "meta": {"server_time": "..."}
@@ -120,6 +120,7 @@ Contoh 409 dan 422 yang nyata:
 - `personnel`: petugas **aktif** tim. Semua laporan wajib memilih minimal satu petugas dari sini (`personnel_ids`).
 - Dropdown alasan reschedule dan kode temuan PASILA diambil dari sini (atau dari `GET /pasila/{id}`), **jangan di-hardcode**. Daftar bisa kosong bila Admin belum mengisi Master Data. Tampilkan sebagai kosong, jangan buat kode sendiri.
 - Hari operasional 08.00–08.00 WIB. Shift C (00.00–08.00) memakai tanggal operasional hari sebelumnya.
+- `current_shift.apkuk_target_per_shift`: target produksi WO APKUK SYSTEM baru per Posko per shift asal (6, dari `InspectionFullGeneratorPilot::TARGET`); `null` untuk akun non-POSKO atau tim tanpa Posko. Ini target, bukan jaminan jumlah WO tersedia atau jumlah WO selesai. WO manual dan carry-over tidak memenuhi target produksi SYSTEM. Progres penyelesaian WO terjadwal harus dihitung terpisah. Field ini tidak mengaktifkan generator operasional.
 
 ## 5. Work Order (WO APKUK dan WO P0)
 
@@ -357,7 +358,6 @@ Hanya bila patroli **benar-benar** tanpa temuan.
   "meta": {
     "server_time": "...", "idempotent_replay": false,
     "warnings": {
-      "P0_TARGET_BELUM_TERPENUHI": "Target P0 shift belum terpenuhi; status tetap tercatat belum terpenuhi.",
       "APKUK_RESCHEDULE_MENUNGGU_ACC": "1 WO APKUK menunggu ACC reschedule; kewajiban WO tetap berjalan.",
       "APKUK_BELUM_SELESAI": "1 WO APKUK belum selesai."
     }
@@ -388,7 +388,7 @@ Hanya P0 yang **sudah menjadi pekerjaan** (punya WO P0) milik Posko tim. Usulan 
 
 - `stage`: `AKTIF`, `MENUNGGU_VERIFIKASI`, `SELESAI`, `TIDAK_DILANJUTKAN`.
 - Pelaksanaan: `GET/POST /work-orders/{work_order.id}/...` (§5) dengan `report_type: "PEKERJAAN_SELESAI"`, foto BEFORE + AFTER, GPS, dan petugas.
-- **Target P0 shift terpenuhi hanya bila `work_order.status == "SELESAI"`** (setelah verifikasi Admin). `MENUNGGU_VERIFIKASI` belum dihitung selesai.
+- **P0 tidak memiliki target minimal per Posko per shift.** P0 adalah tugas khusus yang diterbitkan Admin bila diperlukan dan tidak termasuk kuota APKUK. Pekerjaan dihitung selesai hanya bila `work_order.status == "SELESAI"` (setelah verifikasi Admin). `MENUNGGU_VERIFIKASI` belum dihitung selesai.
 - WO P0 tidak dapat dibatalkan oleh aplikasi maupun dilimpahkan.
 
 ## 8. Offline dan pengiriman ulang

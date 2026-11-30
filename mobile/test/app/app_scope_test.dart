@@ -42,8 +42,8 @@ void main() {
     final services = AppServices(
       auth: FakePoskoAuth(),
       sessions: sessions,
-      workOrdersFor: (token) {
-        tokenUsed = token;
+      workOrdersFor: (session) {
+        tokenUsed = session.token;
         return FakeWorkOrderSource();
       },
     );

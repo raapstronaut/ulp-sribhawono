@@ -43,6 +43,7 @@ dependencies:
   geolocator: ^14.1.2
   sqflite: ^2.4.6
   crypto: ^3.0.8
+  workmanager: ^0.10.10
 
 dev_dependencies:
   flutter_test:

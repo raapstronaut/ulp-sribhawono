@@ -1,5 +1,8 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:mobile/app/background_sync.dart';
+import 'package:mobile/core/api/api_client.dart';
+
 import 'package:mobile/core/location/location_service.dart';
 import 'package:mobile/core/media/photo_capture.dart';
 import 'package:mobile/core/media/photo_store.dart';
@@ -8,8 +11,19 @@ import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/storage/outbox_store.dart';
 import 'package:mobile/core/storage/session_store.dart';
+import 'package:mobile/core/sync/outbox_media_store.dart';
+import 'package:mobile/core/sync/outbox_sync_engine.dart';
+import 'package:mobile/core/sync/sync_controller.dart';
+import 'package:mobile/core/storage/cache_repositories.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
+import 'package:mobile/features/reports/data/report_submitter.dart';
+import 'package:mobile/features/pasila/data/pasila_api.dart';
+import 'package:mobile/features/pasila/data/pasila_submitter.dart';
+import 'package:mobile/features/posko/data/dashboard_snapshot_store.dart';
+import 'package:mobile/features/posko/data/posko_ops_source.dart';
+import 'package:mobile/features/work_orders/data/wo_request_submitter.dart';
+import 'package:mobile/features/work_orders/data/work_order_actions.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 
 /// Semua dependensi aplikasi di satu tempat: API, repository, penyimpanan.
@@ -27,7 +41,19 @@ class AppServices {
     PhotoCapture? camera,
     LocationService? location,
     LocalDatabase? local,
-  }) : local = local ?? LocalDatabase(),
+    OutboxMediaStore? outboxMedia,
+    SyncController? sync,
+    PoskoOpsSource Function(String token)? poskoOpsFor,
+    DashboardSnapshotStore? dashboardSnapshots,
+    ApiClient? fieldApi,
+    this.pasilaOverride,
+  }) : fieldApi = fieldApi ?? ApiClient(),
+       poskoOpsFor = poskoOpsFor ?? ApiPoskoOpsSource.new,
+       dashboardSnapshots =
+           dashboardSnapshots ?? MemoryDashboardSnapshotStore(),
+       local = local ?? LocalDatabase(),
+       outboxMedia = outboxMedia ?? OutboxMediaStore(),
+       sync = sync ?? SyncController.disabled(),
        photos = photos ?? PhotoStore(),
        camera = camera ?? CameraPhotoCapture(),
        location = location ?? GeolocatorLocationService();
@@ -36,12 +62,28 @@ class AppServices {
   /// sesi terenkripsi di Android Keystore.
   factory AppServices.production() {
     final local = LocalDatabase();
+    final sessions = SecureSessionStore();
+    final media = OutboxMediaStore();
     return AppServices(
       auth: HttpFieldAuth(),
-      sessions: SecureSessionStore(),
-      workOrdersFor: ApiWorkOrderSource.new,
+      sessions: sessions,
+      workOrdersFor: (session) => ApiWorkOrderSource.forSession(
+        session,
+        cache: WorkOrderCacheRepository(local, session.accountKey),
+      ),
       local: local,
       outbox: SqliteOutboxStore(local),
+      outboxMedia: media,
+      dashboardSnapshots: SqliteDashboardSnapshotStore(local),
+      sync: SyncController(
+        engine: OutboxSyncEngine(
+          local: local,
+          api: ApiClient(),
+          credentials: () => credentialsFrom(sessions),
+          media: media,
+        ),
+        onStillPending: scheduleBackgroundSyncOnce,
+      ),
     );
   }
 
@@ -68,9 +110,53 @@ class AppServices {
   /// GPS HP untuk lokasi aktual pelaksanaan (palsu di tes).
   final LocationService location;
 
+  /// Salinan foto yang dibekukan untuk kiriman outbox.
+  final OutboxMediaStore outboxMedia;
+
+  /// Pemicu sinkronisasi outbox (nonaktif di tes kecuali dipasang).
+  final SyncController sync;
+
+  /// SUBMIT laporan ke outbox lokal.
+  ReportSubmitter get reportSubmitter =>
+      ReportSubmitter(local: local, media: outboxMedia, photos: photos);
+
   /// Repository WO untuk token sesi yang sedang login. Dibuat ulang per
   /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.
-  final WorkOrderSource Function(String token) workOrdersFor;
+  /// WO untuk sesi: token, cakupan tim, dan cache offline milik akun.
+  final WorkOrderSource Function(FieldSession session) workOrdersFor;
+
+  /// Klien API lapangan untuk aksi langsung (mis. mulai pekerjaan).
+  final ApiClient fieldApi;
+
+  /// Sumber PASILA palsu untuk tes; null = API sungguhan.
+  final PasilaSource Function(FieldSession session)? pasilaOverride;
+
+  /// PASILA untuk sesi: `GET /pasila` dengan cache offline milik akun.
+  PasilaSource pasilaFor(FieldSession session) =>
+      pasilaOverride?.call(session) ??
+      ApiPasilaSource(
+        session.token,
+        api: fieldApi,
+        local: local,
+        ownerKey: session.accountKey,
+      );
+
+  /// Temuan, laporan nihil, dan penutupan PASILA ke outbox.
+  PasilaSubmitter get pasilaSubmitter =>
+      PasilaSubmitter(local: local, media: outboxMedia, photos: photos);
+
+  /// Reschedule, limpahan, dan kendala ke outbox.
+  WoRequestSubmitter get woRequests => WoRequestSubmitter(local);
+
+  /// Mulai pekerjaan: langsung ke server, atau antre di outbox.
+  WorkOrderStarter get workOrderStarter =>
+      WorkOrderStarter(api: fieldApi, local: local);
+
+  /// PASILA dan P0 Posko tim (`GET /pasila`, `GET /p0`).
+  final PoskoOpsSource Function(String token) poskoOpsFor;
+
+  /// Angka Beranda terakhir dari server, untuk tampilan offline.
+  final DashboardSnapshotStore dashboardSnapshots;
 
   /// Pengelola sesi. [authOverride] dipakai layar yang menerima auth lewat
   /// parameter (tes).

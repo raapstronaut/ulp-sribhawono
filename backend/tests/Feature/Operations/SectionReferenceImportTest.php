@@ -167,6 +167,7 @@ class SectionReferenceImportTest extends OperationsTestCase
         [$code, $output] = $this->import(['--only' => ['SECTION_PIC_RAW'], '--replace' => true]);
         $this->assertSame(0, $code, $output);
         $this->assertStringContainsString('Berganti Posko: LBSM GUNUNG MAS (REOG), dari PUGUNG ke WAY JEPARA', $output);
+        $this->assertStringContainsString('Konflik sesi PASILA aktif: 1 sesi tetap menyimpan histori lama', $output);
 
         // SectionPoskoMap membaca staging baru tanpa cache.
         $this->assertSame('WAY JEPARA', SectionPoskoMap::load()->entry('LBSM GUNUNG MAS')['posko']?->nama_posko);

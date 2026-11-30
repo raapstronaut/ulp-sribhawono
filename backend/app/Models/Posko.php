@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Posko extends Model
 {
@@ -31,5 +32,10 @@ class Posko extends Model
     {
         return $this->belongsToMany(Penyulang::class, 'posko_penyulang', 'posko_id', 'penyulang_id')
             ->withTimestamps();
+    }
+
+    public function externalIdentifiers(): HasMany
+    {
+        return $this->hasMany(PoskoExternalIdentifier::class);
     }
 }

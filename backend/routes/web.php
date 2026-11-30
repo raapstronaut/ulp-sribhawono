@@ -56,6 +56,8 @@ Route::prefix('admin')
         Route::view('/maps', 'admin.maps.index')
             ->name('maps.index');
         Route::get('/maps/data', [MapDataController::class, 'index'])->name('maps.data');
+        Route::get('/maps/keypoint/{keypoint}', [MapDataController::class, 'showKeypoint'])
+            ->where('keypoint', '[0-9]{1,18}')->name('maps.keypoint.show');
 
         // Data Keypoint untuk marker Leaflet
         Route::get('/maps/keypoints', function () {

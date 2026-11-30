@@ -89,9 +89,9 @@ class MobileApiContractTest extends OperationsTestCase
             'reference_codes' => ['RESCHEDULE_REASON' => [['code', 'label']], 'ESCALATION_REASON', 'INSPECTION_FINDING', 'PASILA_FINDING' => [['code', 'label']]],
             'issue_types' => [['code', 'label']],
             'shifts' => [['code', 'name', 'time', 'index']],
-            'current_shift' => ['code', 'name', 'time', 'index', 'operational_date'],
+            'current_shift' => ['code', 'name', 'time', 'index', 'operational_date', 'apkuk_target_per_shift'],
             'penyulangs' => [['id', 'code', 'name']],
-        ], 'meta' => ['server_time']]);
+        ], 'meta' => ['server_time']])->assertJsonPath('data.current_shift.apkuk_target_per_shift', 6);
 
         $done = $this->createApkukWorkOrder($this->apkuk());
         $later = $this->createApkukWorkOrder($this->apkuk());
@@ -121,6 +121,22 @@ class MobileApiContractTest extends OperationsTestCase
 
         $this->api()->getJson('/api/v1/mobile/work-feed?scope=history')->assertOk()->assertJsonPath('meta.scope', 'history')->assertJsonPath('data.0.code', $done->code);
         $this->api()->getJson('/api/v1/mobile/work-orders/00000000-0000-0000-0000-000000000000')->assertNotFound()->assertExactJson(['message' => 'WO tidak ditemukan.']);
+    }
+
+    public function test_bootstrap_apkuk_target_is_posko_only_and_uses_operational_shift(): void
+    {
+        $this->travelTo(\Carbon\Carbon::create(2026, 10, 29, 3, 0, 0, 'Asia/Jakarta'));
+        $this->api()->getJson('/api/v1/mobile/bootstrap')->assertOk()
+            ->assertJsonPath('data.current_shift.code', 'C')
+            ->assertJsonPath('data.current_shift.operational_date', '2026-10-28')
+            ->assertJsonPath('data.current_shift.apkuk_target_per_shift', 6);
+
+        foreach ([$this->rowTeam, $this->harsusTeam, $this->inspeksiTeam] as $team) {
+            $account = $this->fieldAccount($team, 'quota_'.strtolower($team->role));
+            $this->api($account)->getJson('/api/v1/mobile/bootstrap')->assertOk()
+                ->assertJsonStructure(['data' => ['current_shift' => ['apkuk_target_per_shift']]])
+                ->assertJsonPath('data.current_shift.apkuk_target_per_shift', null);
+        }
     }
 
     public function test_pasila_findings_closure_and_p0_shapes(): void
