@@ -176,7 +176,10 @@ void main() {
     await tester.tap(find.text('Mulai pekerjaan'));
     await settle(
       tester,
-      until: () => find.text('Laporkan selesai').evaluate().isNotEmpty,
+      until: () =>
+          find.textContaining('Mulai pekerjaan tersimpan di HP')
+              .evaluate().isNotEmpty &&
+          find.text('Laporkan selesai').evaluate().isNotEmpty,
     );
     expect(
       find.textContaining('Mulai pekerjaan tersimpan di HP'),
@@ -253,7 +256,9 @@ void main() {
     await tester.tap(find.text('Mulai pekerjaan'));
     await settle(
       tester,
-      until: () => find.text('Laporkan selesai').evaluate().isNotEmpty,
+      until: () =>
+          find.text('Pekerjaan dimulai.').evaluate().isNotEmpty &&
+          find.text('Laporkan selesai').evaluate().isNotEmpty,
     );
     expect(find.text('Pekerjaan dimulai.'), findsOneWidget);
     expect(server.statusOf(woId(2)), 'DIKERJAKAN');
