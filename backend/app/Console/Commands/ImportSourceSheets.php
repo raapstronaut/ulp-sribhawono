@@ -14,9 +14,19 @@ class ImportSourceSheets extends Command
 {
     protected $signature = 'sources:import
                             {--replace : Hapus data staging lama sebelum import; wajib bila staging tujuan sudah berisi}
-                            {--only=* : Hanya sheet tertentu (ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW); default semua}';
+                            {--only=* : Hanya sheet tertentu (ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW); default semua}
+                            {--asset-expected-rows= : Jumlah baris ASSET_RAW V2 yang diverifikasi secara independen}';
 
-    protected $description = 'Import ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, KEYPOINT_RAW dari Google Sheets ke PostgreSQL';
+    protected $description = 'Import ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW dari Google Sheets ke PostgreSQL';
+
+    private const ASSET_V2_EXTRA_HEADERS = [
+        'ID_GI', 'NAMA_GI', 'ID_JTM', 'KODE_ULP', 'UP3',
+        'ULP', 'KONSTRUKSI', 'MATERIAL_TIANG', 'UKURAN_TIANG_M', 'JARAK_M',
+        'UB_PENYULANG', 'JENIS_PENGHANTAR', 'UKURAN_PENGHANTAR', 'NAMA_KEYPOINT_SUMBER', 'TIPE_GARDU',
+        'KAPASITAS_TRAFO', 'STATUS_PEMILIK', 'MERK', 'NOMOR_SERI', 'ID_ASET_LAMA_KANDIDAT',
+        'NAMA_KEYPOINT_LAMA_BELUM_VERIFIKASI', 'JUMLAH_POHON_COCOK', 'JUMLAH_BARIS_SUMBER', 'STATUS_REKONSILIASI', 'TANGGAL_SNAPSHOT',
+        'RELASI_SUMBER_JSON', 'SUMBER_INVENTARIS', 'PENYULANG_JAHIT_JTM', 'ID_JTM_JAHIT', 'CATATAN_VALIDASI_JTM',
+    ];
 
     /**
      * Jumlah baris per batch insert.
@@ -30,6 +40,12 @@ class ImportSourceSheets extends Command
         $only = array_values(array_unique(array_map(fn ($sheet) => mb_strtoupper(trim((string) $sheet)), (array) $this->option('only'))));
         if ($unknown = array_diff($only, $known)) {
             $this->error('Sheet tidak dikenal untuk --only: '.implode(', ', $unknown).'. Pilihan: '.implode(', ', $known).'.');
+
+            return self::FAILURE;
+        }
+
+        if ($this->option('asset-expected-rows') !== null && $only !== ['ASSET_RAW']) {
+            $this->error('--asset-expected-rows wajib dipakai bersama --only=ASSET_RAW.');
 
             return self::FAILURE;
         }
@@ -189,6 +205,29 @@ class ImportSourceSheets extends Command
 
         // ─── Phase 2: Validasi header ───
 
+        $assetV2 = false;
+        $assetExpectedRows = null;
+        if ($modelClass === AssetSourceRow::class) {
+            $v2Headers = [...$expectedHeaders, ...self::ASSET_V2_EXTRA_HEADERS];
+            $actualHeader = array_map(fn ($value) => $this->cleanString($value), $allRows[0]);
+            $assetV2 = array_slice($actualHeader, 0, count($v2Headers)) === $v2Headers;
+            if ($assetV2) {
+                $columnCount = count($v2Headers);
+                $definition['column_count'] = $columnCount;
+                $definition['headers'] = $v2Headers;
+                $assetExpectedRows = filter_var($this->option('asset-expected-rows'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($assetExpectedRows === false) {
+                    $this->error('ASSET_RAW V2 wajib memiliki --only=ASSET_RAW dan --asset-expected-rows dengan jumlah baris terverifikasi.');
+
+                    return false;
+                }
+            } elseif ($this->option('asset-expected-rows') !== null) {
+                $this->error('ASSET_RAW V2 tidak terdeteksi; header harus persis 40 kolom sesuai kontrak.');
+
+                return false;
+            }
+        }
+
         $resolved = $this->resolveHeader($allRows, $definition);
 
         if ($resolved['error'] !== null) {
@@ -219,6 +258,7 @@ class ImportSourceSheets extends Command
         $now = now();
         $buffer = [];
         $skipped = 0;
+        $assetIds = [];
 
         foreach ($allRows as $index => $row) {
             // headerRowIndex accounts for skipped leading rows.
@@ -231,6 +271,12 @@ class ImportSourceSheets extends Command
                 continue;
             }
 
+            if ($assetV2 && ! $this->isEmptyRow(array_slice($row, $columnCount))) {
+                $this->error("ASSET_RAW V2 baris {$sourceRowNumber} memiliki data di luar 40 kolom.");
+
+                return false;
+            }
+
             $row = array_pad($row, $columnCount, null);
             $row = array_slice($row, 0, $columnCount);
 
@@ -238,6 +284,21 @@ class ImportSourceSheets extends Command
 
             foreach ($dbColumns as $colIndex => $dbColumn) {
                 $record[$dbColumn] = $this->nullableString($row[$colIndex]);
+            }
+
+            if ($assetV2) {
+                $id = $record['id_aset_raw'];
+                if ($id === null || isset($assetIds[$id])) {
+                    $this->error("ASSET_RAW V2 baris {$sourceRowNumber}: ID_ASET kosong atau duplikat.");
+
+                    return false;
+                }
+                $assetIds[$id] = true;
+                $extra = [];
+                foreach (self::ASSET_V2_EXTRA_HEADERS as $offset => $header) {
+                    $extra[$header] = $this->nullableString($row[10 + $offset]);
+                }
+                $record['source_metadata_raw'] = json_encode($extra, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             }
 
             $record['source_row_number'] = $sourceRowNumber;
@@ -250,6 +311,19 @@ class ImportSourceSheets extends Command
 
         $totalSourceRows = count($allRows);
         $totalToImport = count($buffer);
+
+        if ($assetV2 && $totalToImport !== $assetExpectedRows) {
+            $this->error("ASSET_RAW V2 jumlah baris tidak sesuai: expected {$assetExpectedRows}, actual {$totalToImport}.");
+
+            return false;
+        }
+
+        if ($modelClass === AssetSourceRow::class && ! $assetV2 && $this->option('replace')
+            && $modelClass::query()->whereNotNull('source_metadata_raw')->exists()) {
+            $this->error('ASSET_RAW V2 tidak boleh diganti snapshot 10 kolom; metadata baru akan hilang.');
+
+            return false;
+        }
 
         if ($totalToImport === 0) {
             $this->warn("Tidak ada data untuk diimport dari \"{$sheetName}\".");

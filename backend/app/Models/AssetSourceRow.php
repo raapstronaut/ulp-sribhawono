@@ -21,6 +21,7 @@ class AssetSourceRow extends Model
         'foto_raw',
         'section_raw',
         'posko_raw',
+        'source_metadata_raw',
         'source_row_number',
         'imported_at',
     ];
@@ -28,6 +29,7 @@ class AssetSourceRow extends Model
     protected function casts(): array
     {
         return [
+            'source_metadata_raw' => 'array',
             'source_row_number' => 'integer',
             'imported_at' => 'datetime',
         ];
