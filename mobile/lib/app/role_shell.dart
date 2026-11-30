@@ -4,6 +4,7 @@ import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/role_menu.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
+import 'package:mobile/features/pasila/screens/pasila_screens.dart';
 import 'package:mobile/features/posko/home/beranda_data.dart';
 import 'package:mobile/features/posko/home/beranda_screen.dart';
 import 'package:mobile/features/role_home/team_home_screen.dart';
@@ -125,14 +126,7 @@ class RoleShellState extends State<RoleShell> {
       scope: WoListScope.history,
       showBack: false,
     ),
-    RoleTab.pasila => FeaturePendingTab(
-      title: 'PASILA',
-      subtitle: _shiftSubtitle,
-      icon: RoleTab.pasila.icon,
-      description:
-          'Sesi PASILA dibuat server di awal shift. Pencatatan temuan per '
-          'titik, laporan nihil, dan penutupan sesi sedang disiapkan.',
-    ),
+    RoleTab.pasila => PasilaScreen(session: widget.session),
     RoleTab.p0 => FeaturePendingTab(
       title: 'P0',
       subtitle: _shiftSubtitle,

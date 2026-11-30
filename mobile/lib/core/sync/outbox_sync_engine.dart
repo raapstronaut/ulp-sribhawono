@@ -161,9 +161,14 @@ class OutboxSyncEngine {
               ],
               parse: asJsonObject,
             );
+      final warnings = result.meta['warnings'];
       await outbox.markAcknowledged(
         entry.id,
         serverId: _serverId(result.data),
+        // Peringatan server (mis. penutupan PASILA) disimpan untuk layar.
+        responseMeta: warnings is Map && warnings.isNotEmpty
+            ? {'warnings': Map<String, dynamic>.from(warnings)}
+            : null,
         now: _clock(),
       );
       return _Outcome.synced;

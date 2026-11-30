@@ -97,7 +97,7 @@ class FakeWoServer {
     }
     if (tail.length == 3 && tail[2] == 'reports') {
       log.add('POST reports $id');
-      return _report(id, wo, _multipart(request));
+      return _report(id, wo, parseForm(request));
     }
     return _json({'message': 'Not found'}, 404);
   }
@@ -397,7 +397,7 @@ class FakeWoServer {
   );
 
   /// Field teks dan nama field file dari body multipart (atau JSON).
-  static ({Map<String, List<String>> fields, Set<String> files}) _multipart(
+  static ({Map<String, List<String>> fields, Set<String> files}) parseForm(
     http.Request request,
   ) {
     final fields = <String, List<String>>{};

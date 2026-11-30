@@ -17,7 +17,7 @@ typedef LocalMigration = Future<void> Function(DatabaseExecutor db);
 /// Aturan migrasi: tambahkan fungsi baru di akhir [migrations], jangan
 /// mengubah langkah yang sudah dirilis. Versi skema = panjang daftar.
 abstract final class LocalSchema {
-  static const List<LocalMigration> migrations = [_v1];
+  static const List<LocalMigration> migrations = [_v1, _v2];
 
   static int get version => migrations.length;
 }
@@ -32,6 +32,13 @@ const outboxStates = [
   'REJECTED_VALIDATION',
   'SUPERSEDED',
 ];
+
+/// v2: metadata respons server saat kiriman diterima (mis. `warnings`
+/// penutupan PASILA), agar peringatan dari kiriman offline tetap bisa
+/// ditampilkan setelah terkirim.
+Future<void> _v2(DatabaseExecutor db) async {
+  await db.execute('ALTER TABLE outbox ADD COLUMN response_meta_json TEXT');
+}
 
 Future<void> _v1(DatabaseExecutor db) async {
   final states = outboxStates.map((s) => "'$s'").join(',');

@@ -148,6 +148,7 @@ class OutboxEntry {
     this.fieldErrors = const {},
     this.serverId,
     this.acknowledgedAt,
+    this.responseMeta = const {},
   });
 
   final int id;
@@ -167,6 +168,9 @@ class OutboxEntry {
   final String? lastError;
   final Map<String, dynamic> fieldErrors;
   final String? serverId;
+
+  /// `meta` respons server yang disimpan saat diterima (mis. `warnings`).
+  final Map<String, dynamic> responseMeta;
   final DateTime? acknowledgedAt;
 }
 
@@ -300,6 +304,19 @@ class OutboxRepository {
     return [for (final row in rows) await _entry(db, row)];
   }
 
+  /// Kiriman grup [groupKey] yang sudah diterima server (selama masa
+  /// simpan 7 hari), terbaru dulu. Dipakai untuk peringatan penutupan.
+  Future<List<OutboxEntry>> acknowledgedInGroup(String groupKey) async {
+    final db = await _local.database;
+    final rows = await db.query(
+      'outbox',
+      where: "owner_key = ? AND group_key = ? AND state = 'ACKNOWLEDGED'",
+      whereArgs: [ownerKey, groupKey],
+      orderBy: 'id DESC',
+    );
+    return [for (final row in rows) await _entry(db, row)];
+  }
+
   /// Kiriman grup [groupKey] (mis. `wo-<id>`) yang belum diterima server,
   /// urut dibuat. Dipakai Detail WO agar tidak membuat kiriman ganda.
   Future<List<OutboxEntry>> pendingInGroup(String groupKey) async {
@@ -334,15 +351,24 @@ class OutboxRepository {
   );
 
   /// 2xx dari server (termasuk replay idempoten).
-  Future<void> markAcknowledged(int id, {String? serverId, DateTime? now}) =>
-      _update(id, {
-        'state': OutboxState.acknowledged.code,
-        'server_id': serverId,
-        'acknowledged_at': isoUtc(now ?? DateTime.now()),
-        'next_attempt_at': null,
-        'last_error': null,
-        'field_errors_json': null,
-      }, now);
+  /// [responseMeta]: bagian `meta` respons yang perlu ditampilkan nanti
+  /// (mis. `warnings`). Tidak boleh berisi token.
+  Future<void> markAcknowledged(
+    int id, {
+    String? serverId,
+    Map<String, dynamic>? responseMeta,
+    DateTime? now,
+  }) => _update(id, {
+    'state': OutboxState.acknowledged.code,
+    'server_id': serverId,
+    'response_meta_json': responseMeta == null || responseMeta.isEmpty
+        ? null
+        : encodeSafeJson(responseMeta),
+    'acknowledged_at': isoUtc(now ?? DateTime.now()),
+    'next_attempt_at': null,
+    'last_error': null,
+    'field_errors_json': null,
+  }, now);
 
   /// Jaringan, timeout, 5xx, 429: jadwalkan ulang dengan backoff (atau
   /// [retryAfter] dari server).
@@ -550,6 +576,10 @@ class OutboxRepository {
           : jsonDecode(errors) as Map<String, dynamic>,
       serverId: row['server_id'] as String?,
       acknowledgedAt: parseIso(row['acknowledged_at']),
+      responseMeta: row['response_meta_json'] == null
+          ? const {}
+          : jsonDecode(row['response_meta_json']! as String)
+                as Map<String, dynamic>,
       media: [
         for (final m in media)
           MediaRef(

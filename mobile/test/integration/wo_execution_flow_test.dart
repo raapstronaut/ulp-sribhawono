@@ -58,14 +58,19 @@ void main() {
   });
 
   /// IO nyata (SQLite, file, HTTP palsu) tidak berjalan di fake async.
+  /// Dibatasi waktu nyata (bukan jumlah putaran) agar tetap stabil saat
+  /// seluruh suite berjalan paralel dan mesin sedang sibuk.
   Future<void> settle(WidgetTester tester, {bool Function()? until}) async {
-    for (var i = 0; i < 250; i++) {
+    final watch = Stopwatch()..start();
+    var rounds = 0;
+    while (watch.elapsed < const Duration(seconds: 30)) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 40)),
       );
       await tester.pump(const Duration(milliseconds: 50));
+      rounds++;
       final idle = find.byType(CircularProgressIndicator).evaluate().isEmpty;
-      if (i >= 3 && (until?.call() ?? idle)) break;
+      if (rounds >= 4 && (until?.call() ?? idle)) break;
     }
     await tester.pump();
   }

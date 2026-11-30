@@ -20,14 +20,14 @@
    - Trigger `outbox_keep_unsent` menolak `DELETE` atas kiriman yang belum `ACKNOWLEDGED`/`SUPERSEDED`.
    - Logout, token kedaluwarsa, dan ganti akun tidak menyentuh outbox.
 
-## 2. Tabel (skema v1)
+## 2. Tabel (skema v2)
 
 | Tabel | Isi | Kunci |
 |---|---|---|
 | `work_order_cache` | Ringkasan WO dari `work-feed` (`summary_json`) dan detail `work-orders/{id}` (`detail_json`), urutan server, waktu unduh | `(owner_key, id)` |
 | `reference_cache` | Bagian `bootstrap`: `team`, `personnel`, `reference_codes`, `issue_types`, `shifts`, `current_shift`, `penyulangs`, `posko_crews`, `account_personnel` | `(owner_key, kind)` |
 | `drafts` | Isian form yang belum di-SUBMIT dan `form_version`. Foto draf ada di `PhotoStore` dengan `draft_key` yang sama. | `(owner_key, draft_key)` |
-| `outbox` | Kiriman beku: `client_request_id` (unik), `path`, `payload_json`, `form_version`, `group_key` (urutan per grup), `depends_on`, status, percobaan, jadwal ulang, galat terakhir, ID server | `id` |
+| `outbox` | Kiriman beku: `client_request_id` (unik), `path`, `payload_json`, `form_version`, `group_key` (urutan per grup), `depends_on`, status, percobaan, jadwal ulang, galat terakhir, ID server, `response_meta_json` (v2: `meta.warnings` server saat diterima) | `id` |
 | `media` | Referensi foto per kiriman: field multipart, path file, SHA-256, ukuran, waktu ambil | `(outbox_id, field)` |
 | `sync_meta` | Status dan waktu sinkronisasi per akun (mis. `feed.active.fetched_at`) | `(owner_key, key)` |
 
@@ -55,6 +55,7 @@ Urutan pengiriman diatur `nextReady`:
 - **Versi skema** disimpan di `PRAGMA user_version`. Nilainya = jumlah langkah di `LocalSchema.migrations`.
 - **Menambah perubahan:** tambahkan fungsi baru di akhir daftar. **Jangan mengubah langkah yang sudah dirilis.**
 - **Migrasi berjalan dalam transaksi.** Kalau gagal, perubahannya dibatalkan utuh dan versi tidak naik (diuji).
+- **v2** menambah kolom `outbox.response_meta_json` agar peringatan penutupan PASILA dari kiriman offline tetap tampil setelah terkirim.
 - **Turun versi ditolak** dengan `LocalSchemaException`, dan data tidak dihapus (diuji).
 
 ## 5. Status penerapan
@@ -66,6 +67,7 @@ Urutan pengiriman diatur `nextReady`:
   - **Mulai pekerjaan** (`WO_START`, `work-orders/{id}/start`): dikirim langsung bila server terjangkau. Bila offline, timeout, 5xx, atau 429, masuk outbox grup `wo-<id>` sehingga terkirim sebelum laporan WO yang sama. Server idempoten untuk start, jadi pengiriman ulang aman. 409 tidak diantrekan; pesannya ditampilkan.
   - **Cache WO** (`ApiWorkOrderSource`): halaman 1 `work-feed` mengganti isi cakupannya, halaman berikutnya ditambahkan, dan detail disimpan saat dibuka. Saat server tidak terjangkau, Daftar WO halaman 1 dan Detail WO tampil dari cache dengan waktu unduhnya. Pemuatan halaman berikutnya tetap butuh sinyal. Beranda tidak memakai cache ini; Beranda punya snapshot angka sendiri (`sync_meta` `dashboard.posko`).
   - Cakupan tim diperiksa ulang di HP (`WorkOrderTeamScope`): `team_type` harus sama dengan role akun, dan untuk POSKO `posko.id` harus Posko akun. WO di luar cakupan tidak ditampilkan dan tidak disimpan.
+  - **PASILA** (grup outbox `pasila-<sesi>`): temuan (multipart `photos[]`, foto dibekukan), laporan nihil, dan penutupan dikirim berurutan, sehingga penutupan tidak pernah mendahului laporan patroli. Daftar dan detail sesi terakhir disimpan di `sync_meta` (`pasila.list`, `pasila.<id>`) untuk tampilan offline.
 - Belum dipakai:
   - Cache referensi `bootstrap` untuk mode offline.
 

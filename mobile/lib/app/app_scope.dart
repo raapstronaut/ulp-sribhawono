@@ -18,6 +18,8 @@ import 'package:mobile/core/storage/cache_repositories.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/reports/data/report_submitter.dart';
+import 'package:mobile/features/pasila/data/pasila_api.dart';
+import 'package:mobile/features/pasila/data/pasila_submitter.dart';
 import 'package:mobile/features/posko/data/dashboard_snapshot_store.dart';
 import 'package:mobile/features/posko/data/posko_ops_source.dart';
 import 'package:mobile/features/work_orders/data/wo_request_submitter.dart';
@@ -44,6 +46,7 @@ class AppServices {
     PoskoOpsSource Function(String token)? poskoOpsFor,
     DashboardSnapshotStore? dashboardSnapshots,
     ApiClient? fieldApi,
+    this.pasilaOverride,
   }) : fieldApi = fieldApi ?? ApiClient(),
        poskoOpsFor = poskoOpsFor ?? ApiPoskoOpsSource.new,
        dashboardSnapshots =
@@ -124,6 +127,23 @@ class AppServices {
 
   /// Klien API lapangan untuk aksi langsung (mis. mulai pekerjaan).
   final ApiClient fieldApi;
+
+  /// Sumber PASILA palsu untuk tes; null = API sungguhan.
+  final PasilaSource Function(FieldSession session)? pasilaOverride;
+
+  /// PASILA untuk sesi: `GET /pasila` dengan cache offline milik akun.
+  PasilaSource pasilaFor(FieldSession session) =>
+      pasilaOverride?.call(session) ??
+      ApiPasilaSource(
+        session.token,
+        api: fieldApi,
+        local: local,
+        ownerKey: session.accountKey,
+      );
+
+  /// Temuan, laporan nihil, dan penutupan PASILA ke outbox.
+  PasilaSubmitter get pasilaSubmitter =>
+      PasilaSubmitter(local: local, media: outboxMedia, photos: photos);
 
   /// Reschedule, limpahan, dan kendala ke outbox.
   WoRequestSubmitter get woRequests => WoRequestSubmitter(local);
