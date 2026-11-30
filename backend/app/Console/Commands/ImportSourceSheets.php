@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\AssetSourceRow;
+use App\Models\JtmSourceRow;
 use App\Models\MasterPoskoSourceRow;
 use App\Models\PasilaSession;
 use App\Models\Penyulang;
@@ -21,7 +22,8 @@ class ImportSourceSheets extends Command
 {
     protected $signature = 'sources:import
                             {--replace : Hapus data staging lama sebelum import; wajib bila staging tujuan sudah berisi}
-                            {--only=* : Hanya sheet tertentu (ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, MASTER_POSKO); default semua}
+                            {--only=* : Hanya sheet tertentu (ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, MASTER_POSKO, JTM_RAW); default sumber lama}
+                            {--jtm-expected-rows= : Jumlah baris JTM_RAW yang diverifikasi}
                             {--asset-expected-rows= : Jumlah baris ASSET_RAW V2 yang diverifikasi secara independen}';
 
     protected $description = 'Import source snapshot yang disetujui dari Google Sheets ke staging PostgreSQL';
@@ -57,6 +59,22 @@ class ImportSourceSheets extends Command
             return self::FAILURE;
         }
 
+        if ($only === []) {
+            $known = array_values(array_diff($known, ['JTM_RAW']));
+        }
+
+        if (in_array('JTM_RAW', $only, true) || $this->option('jtm-expected-rows') !== null) {
+            if ($only !== ['JTM_RAW'] || filter_var(
+                $this->option('jtm-expected-rows'),
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            ) === false) {
+                $this->error('JTM_RAW wajib memakai --only=JTM_RAW dan --jtm-expected-rows.');
+
+                return self::FAILURE;
+            }
+        }
+
         $credentialsPath = config('services.google_sheets.credentials_path');
         $spreadsheetId = config('services.google_sheets.spreadsheet_id');
 
@@ -75,7 +93,8 @@ class ImportSourceSheets extends Command
         $hasError = false;
 
         foreach ($this->sourceDefinitions() as $definition) {
-            if ($only !== [] && ! in_array($definition['sheet'], $only, true)) {
+            if (($only === [] && $definition['sheet'] === 'JTM_RAW')
+                || ($only !== [] && ! in_array($definition['sheet'], $only, true))) {
                 continue;
             }
             if (! $this->importSource($sheets, $credentialsPath, $spreadsheetId, $definition)) {
@@ -105,6 +124,33 @@ class ImportSourceSheets extends Command
     private function sourceDefinitions(): array
     {
         return [
+            [
+                'sheet' => 'JTM_RAW',
+                'model' => JtmSourceRow::class,
+                'column_count' => 18,
+                'headers' => [
+                    'NO', 'ID JTM', 'PENYULANG',
+                    'ID AWAL', 'NAMA AWAL',
+                    'LATITUDE AWAL', 'LONGITUDE AWAL',
+                    'ID AKHIR', 'NAMA AKHIR',
+                    'LATITUDE AKHIR', 'LONGITUDE AKHIR',
+                    'JENIS JARINGAN', 'JENIS PENGHANTAR',
+                    'PANJANG JENIS PENGHANTAR', 'JARAK',
+                    'FILE PENYULANG', 'BARIS EXCEL',
+                    'TANGGAL SNAPSHOT',
+                ],
+                'db_columns' => [
+                    'no_raw', 'id_jtm_raw', 'penyulang_raw',
+                    'id_awal_raw', 'nama_awal_raw',
+                    'latitude_awal_raw', 'longitude_awal_raw',
+                    'id_akhir_raw', 'nama_akhir_raw',
+                    'latitude_akhir_raw', 'longitude_akhir_raw',
+                    'jenis_jaringan_raw', 'jenis_penghantar_raw',
+                    'panjang_jenis_penghantar_raw', 'jarak_raw',
+                    'file_penyulang_raw', 'baris_excel_raw',
+                    'tanggal_snapshot_raw',
+                ],
+            ],
             [
                 'sheet' => 'ASSET_RAW',
                 'model' => AssetSourceRow::class,
@@ -291,6 +337,13 @@ class ImportSourceSheets extends Command
                 return false;
             }
 
+            if ($modelClass === JtmSourceRow::class
+                && ! $this->isEmptyRow(array_slice($row, $columnCount))) {
+                $this->error("JTM_RAW baris {$sourceRowNumber} memiliki data di luar 18 kolom.");
+
+                return false;
+            }
+
             $row = array_pad($row, $columnCount, null);
             $row = array_slice($row, 0, $columnCount);
 
@@ -349,6 +402,16 @@ class ImportSourceSheets extends Command
             $this->error('ASSET_RAW V2 tidak boleh diganti snapshot 10 kolom; metadata baru akan hilang.');
 
             return false;
+        }
+
+        if ($modelClass === JtmSourceRow::class) {
+            $expected = (int) $this->option('jtm-expected-rows');
+
+            if ($totalToImport !== $expected) {
+                $this->error("JTM_RAW jumlah baris tidak sesuai: expected {$expected}, actual {$totalToImport}.");
+
+                return false;
+            }
         }
 
         if ($totalToImport === 0) {

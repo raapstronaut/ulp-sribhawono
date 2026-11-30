@@ -443,7 +443,7 @@ class PasilaSessionTest extends OperationsTestCase
     public function test_source_import_rejects_an_unknown_only_sheet_before_reading_google(): void
     {
         $this->assertSame(1, Artisan::call('sources:import', ['--only' => ['SECTION_PIC']]));
-        $this->assertStringContainsString('Sheet tidak dikenal untuk --only: SECTION_PIC. Pilihan: ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, MASTER_POSKO.', Artisan::output());
+        $this->assertStringContainsString('Sheet tidak dikenal untuk --only: SECTION_PIC. Pilihan: JTM_RAW, ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, MASTER_POSKO.', Artisan::output());
     }
 
     /**
