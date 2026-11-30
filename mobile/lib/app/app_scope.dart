@@ -21,6 +21,7 @@ import 'package:mobile/features/reports/data/report_submitter.dart';
 import 'package:mobile/features/pasila/data/pasila_api.dart';
 import 'package:mobile/features/pasila/data/pasila_submitter.dart';
 import 'package:mobile/features/posko/data/dashboard_snapshot_store.dart';
+import 'package:mobile/features/posko/data/p0_source.dart';
 import 'package:mobile/features/posko/data/posko_ops_source.dart';
 import 'package:mobile/features/work_orders/data/wo_request_submitter.dart';
 import 'package:mobile/features/work_orders/data/work_order_actions.dart';
@@ -47,6 +48,7 @@ class AppServices {
     DashboardSnapshotStore? dashboardSnapshots,
     ApiClient? fieldApi,
     this.pasilaOverride,
+    this.p0Override,
   }) : fieldApi = fieldApi ?? ApiClient(),
        poskoOpsFor = poskoOpsFor ?? ApiPoskoOpsSource.new,
        dashboardSnapshots =
@@ -135,6 +137,19 @@ class AppServices {
   PasilaSource pasilaFor(FieldSession session) =>
       pasilaOverride?.call(session) ??
       ApiPasilaSource(
+        session.token,
+        api: fieldApi,
+        local: local,
+        ownerKey: session.accountKey,
+      );
+
+  /// Sumber P0 palsu untuk tes; null = API sungguhan.
+  final P0Source Function(FieldSession session)? p0Override;
+
+  /// P0 Posko tim untuk sesi: `GET /p0` dengan cache offline milik akun.
+  P0Source p0For(FieldSession session) =>
+      p0Override?.call(session) ??
+      ApiP0Source(
         session.token,
         api: fieldApi,
         local: local,

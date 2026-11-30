@@ -21,6 +21,7 @@ import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/shared/widgets/load_state.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
+import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/features/reports/screens/work_report_screen.dart';
 
@@ -32,9 +33,14 @@ class DetailWoScreen extends StatefulWidget {
     required this.item,
     this.source,
     this.openUrl = openExternally,
+    this.header,
   });
 
   final WorkOrderItem item;
+
+  /// Konteks tambahan di bawah ringkasan, mis. kartu P0 (sesi PASILA dan
+  /// sumber temuan). Pelaksanaan tetap memakai alur WO bersama.
+  final Widget? header;
 
   /// Null = tampilkan [item] apa adanya tanpa memuat riwayat.
   final WorkOrderSource? source;
@@ -271,6 +277,17 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
             ],
             _SummaryCard(item: item),
             const SizedBox(height: 14),
+            if (widget.header != null) ...[
+              widget.header!,
+              const SizedBox(height: 14),
+            ],
+            if (item.verification != null) ...[
+              _VerificationCard(verification: item.verification!),
+              const SizedBox(height: 14),
+            ] else if (item.status == WoStatus.menungguVerifikasi) ...[
+              const _VerificationCard(),
+              const SizedBox(height: 14),
+            ],
             _LocationCard(
               coordinates: item.coordinates,
               hasCoordinates: item.hasCoordinates,
@@ -426,6 +443,16 @@ class _SummaryCard extends StatelessWidget {
             item.workTypeLabel,
             style: AppText.caption.copyWith(fontSize: 13),
           ),
+          if (item.isRow) ...[
+            const SizedBox(height: 6),
+            _InfoField(
+              label: 'Identitas pohon / titik vegetasi',
+              value: item.vegetationIdentity.isEmpty
+                  ? 'Identitas tidak tersedia dari server'
+                  : item.vegetationIdentity,
+            ),
+            const SizedBox(height: 8),
+          ],
           const SizedBox(height: 2),
           Text(
             item.title,
@@ -479,6 +506,7 @@ class _SummaryCard extends StatelessWidget {
               value: [
                 item.p0Code!,
                 if (item.p0SessionCode != null) 'PASILA ${item.p0SessionCode}',
+                if (item.p0SourceType != null) p0SourceLabel(item.p0SourceType),
               ].join(' · '),
             ),
           ],
@@ -793,6 +821,90 @@ class _HistoryCard extends StatelessWidget {
                 ),
               ],
             ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Hasil verifikasi Admin atas laporan terakhir (hanya dibaca; ACC dan
+/// penolakan dilakukan Admin di Web). Tanpa [verification]: WO sudah
+/// menunggu verifikasi tetapi detail laporan belum termuat.
+class _VerificationCard extends StatelessWidget {
+  const _VerificationCard({this.verification});
+
+  final WoVerification? verification;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = verification;
+    final (Color background, Color foreground, IconData icon) = switch (v) {
+      WoVerification(approved: true) => (
+        const Color(0xFFDCFCE7),
+        const Color(0xFF166534),
+        Icons.verified_outlined,
+      ),
+      WoVerification(rejected: true) => (
+        const Color(0xFFFEE2E2),
+        AppColors.danger,
+        Icons.cancel_outlined,
+      ),
+      _ => (
+        AppColors.primarySoft,
+        AppColors.primary,
+        Icons.hourglass_top_rounded,
+      ),
+    };
+    final detail = v == null
+        ? 'Laporan sudah diterima server dan menunggu verifikasi Admin.'
+        : [
+            if (v.occurredAt != null)
+              'Laporan ${formatWibDateTime(v.occurredAt!)}',
+            if (v.personnel.isNotEmpty) 'Petugas: ${v.personnel.join(', ')}',
+            if (v.pending)
+              'Pekerjaan dihitung selesai setelah diverifikasi Admin.',
+            if (v.rejected && v.note == null)
+              'Admin belum menulis catatan. Hubungi Admin untuk tindak lanjut.',
+          ].join('\n');
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('HASIL VERIFIKASI ADMIN', style: AppText.overline),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Icon(icon, size: 22, color: foreground),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: background,
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    v?.label ?? 'Menunggu verifikasi Admin',
+                    style: AppText.label.copyWith(
+                      color: foreground,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (v?.note != null) ...[
+            const SizedBox(height: 10),
+            _InfoField(label: 'Catatan Admin', value: v!.note!),
+          ],
+          if (detail.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text(detail, style: AppText.caption),
           ],
         ],
       ),

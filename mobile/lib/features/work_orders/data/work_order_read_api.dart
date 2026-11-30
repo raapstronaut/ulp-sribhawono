@@ -50,6 +50,7 @@ class LiveWorkOrder {
     this.poskoName,
     this.p0Code,
     this.p0SessionCode,
+    this.p0SourceType,
     this.raw = const {},
   });
 
@@ -87,6 +88,9 @@ class LiveWorkOrder {
   final String? p0Code;
   final String? p0SessionCode;
 
+  /// `PASILA_FINDING` / `INSPECTION_FINDING`.
+  final String? p0SourceType;
+
   /// JSON respons apa adanya, untuk cache offline.
   final Map<String, dynamic> raw;
 
@@ -121,6 +125,7 @@ class LiveWorkOrder {
       poskoName: _optional(posko['name']),
       p0Code: _optional(p0['code']),
       p0SessionCode: _optional(p0['pasila_session_code']),
+      p0SourceType: _optional(p0['source_type']),
       id: _label(value['id']),
       code: _label(value['code']),
       status: _label(value['status']),
