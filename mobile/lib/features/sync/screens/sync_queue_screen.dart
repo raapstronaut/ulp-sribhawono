@@ -143,6 +143,8 @@ const _kindLabels = {
   'WO_START': 'Mulai pekerjaan',
   'WO_REPORT': 'Laporan pekerjaan',
   'WO_RESCHEDULE': 'Pengajuan reschedule',
+  'WO_ESCALATION': 'Pengajuan limpahan',
+  'WO_ISSUE': 'Laporan kendala',
   'PASILA_FINDING': 'Temuan PASILA',
   'PASILA_NIL': 'Laporan nihil PASILA',
   'PASILA_CLOSE': 'Penutupan PASILA',

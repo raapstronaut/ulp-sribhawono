@@ -68,9 +68,9 @@ class FakeWoServer {
         'data': {
           ...wo,
           'reports': reports[id] ?? const [],
-          'reschedules': const [],
-          'escalations': const [],
-          'issues': const [],
+          'reschedules': reschedules[id] ?? const [],
+          'escalations': escalations[id] ?? const [],
+          'issues': issues[id] ?? const [],
         },
         'meta': {},
       });
@@ -84,6 +84,16 @@ class FakeWoServer {
       wo['status'] = 'DIKERJAKAN';
       wo['status_label'] = 'Dikerjakan';
       return _json({'data': wo, 'meta': {}});
+    }
+    if (tail.length == 3 &&
+        const {'reschedules', 'escalations', 'issues'}.contains(tail[2])) {
+      log.add('POST ${tail[2]} $id');
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      return switch (tail[2]) {
+        'reschedules' => _reschedule(id, wo, body),
+        'escalations' => _escalation(id, wo, body),
+        _ => _issue(id, wo, body),
+      };
     }
     if (tail.length == 3 && tail[2] == 'reports') {
       log.add('POST reports $id');
@@ -170,6 +180,197 @@ class FakeWoServer {
       'data': data,
       'meta': {'idempotent_replay': false},
     }, 201);
+  }
+
+  // ---------------------------------------------------------------- Pengajuan
+
+  /// Kode referensi aktif di server (Master Data Admin).
+  Set<String> rescheduleReasons = {'CUACA', 'MATERIAL'};
+  Set<String> escalationReasons = {'BUTUH_ALAT_BERAT'};
+  static const issueTypes = {
+    'TIDAK_DAPAT_DILAKSANAKAN',
+    'LOKASI_TIDAK_SESUAI',
+    'DATA_TIDAK_SESUAI',
+    'KENDALA_LAPANGAN',
+  };
+
+  final Map<String, List<Map<String, dynamic>>> reschedules = {};
+  final Map<String, List<Map<String, dynamic>>> escalations = {};
+  final Map<String, List<Map<String, dynamic>>> issues = {};
+
+  static const _workable = {'DITUGASKAN', 'DIJADWALKAN_ULANG', 'DIKERJAKAN'};
+  static const _terminal = {'SELESAI', 'SELESAI_DITERUSKAN', 'DIBATALKAN'};
+
+  /// Replay idempoten: kunci sama = respons yang sama tanpa record baru.
+  http.Response? _replay(Map<String, dynamic> body) {
+    final data = _byKey['${body['client_request_id']}'];
+    return data == null
+        ? null
+        : _json({
+            'data': data,
+            'meta': {'idempotent_replay': true},
+          }, 201);
+  }
+
+  http.Response _created(Map<String, dynamic> body, Map<String, dynamic> data) {
+    _byKey['${body['client_request_id']}'] = data;
+    return _json({
+      'data': data,
+      'meta': {'idempotent_replay': false},
+    }, 201);
+  }
+
+  String _text(Object? v) => '${v ?? ''}'.trim();
+
+  http.Response _reschedule(
+    String id,
+    Map<String, dynamic> wo,
+    Map<String, dynamic> body,
+  ) {
+    if (body['client_request_id'] == null) {
+      return _invalid({'client_request_id': 'client_request_id wajib.'});
+    }
+    final replay = _replay(body);
+    if (replay != null) return replay;
+    if (!_workable.contains(wo['status'])) return _conflict(wo);
+    if (!rescheduleReasons.contains(body['reason_code'])) {
+      return _invalid({
+        'reason_code': 'Pilih alasan reschedule dari daftar yang tersedia.',
+      });
+    }
+    if (_text(body['note']).length < 5) {
+      return _invalid({
+        'note': 'Catatan reschedule wajib diisi (minimal 5 karakter).',
+      });
+    }
+    if (wo['shift_code'] != null &&
+        !const {'A', 'B', 'C'}.contains(body['proposed_shift_code'])) {
+      return _invalid({'proposed_shift_code': 'Pilih shift tujuan.'});
+    }
+    final row = <String, dynamic>{
+      'id': 'rs-${(reschedules[id]?.length ?? 0) + 1}',
+      'status': 'MENUNGGU_ACC',
+      'reason_code': body['reason_code'],
+      'proposed_work_date': body['proposed_work_date'],
+      'proposed_shift_code': body['proposed_shift_code'],
+      'review_note': null,
+    };
+    reschedules.putIfAbsent(id, () => []).add(row);
+    wo['status'] = 'RESCHEDULE_DIAJUKAN';
+    wo['status_label'] = 'Reschedule Diajukan';
+    return _created(body, {
+      'reschedule_id': row['id'],
+      'status': row['status'],
+    });
+  }
+
+  http.Response _escalation(
+    String id,
+    Map<String, dynamic> wo,
+    Map<String, dynamic> body,
+  ) {
+    final replay = _replay(body);
+    if (replay != null) return replay;
+    if (!_workable.contains(wo['status'])) return _conflict(wo);
+    if (wo['work_type'] == 'P0') {
+      return _invalid({
+        'target_team_type':
+            'P0 adalah pekerjaan POSKO dan tidak dapat dilimpahkan ke tim lain. '
+            'Gunakan reschedule atau laporkan kendala.',
+      });
+    }
+    const byTeam = {
+      'HARSUS': ['PEKERJAAN_KHUSUS'],
+      'ROW': ['RABAS', 'PANGKAS', 'TEBANG'],
+    };
+    final team = body['target_team_type'];
+    if (!byTeam.containsKey(team) || team == wo['team_type']) {
+      return _invalid({
+        'target_team_type': 'Limpahan hanya ke tim lain (HARSUS atau ROW).',
+      });
+    }
+    if (!byTeam[team]!.contains(body['target_work_type'])) {
+      return _invalid({
+        'target_work_type': 'Jenis pekerjaan tidak sesuai dengan tim tujuan.',
+      });
+    }
+    if (!escalationReasons.contains(body['reason_code'])) {
+      return _invalid({
+        'reason_code': 'Pilih alasan limpahan dari daftar yang tersedia.',
+      });
+    }
+    if (_text(body['note']).length < 5) {
+      return _invalid({
+        'note': 'Catatan limpahan wajib diisi (minimal 5 karakter).',
+      });
+    }
+    if ((escalations[id] ?? const []).any(
+      (e) => e['status'] == 'MENUNGGU_ACC',
+    )) {
+      return _invalid({
+        'target_team_type':
+            'WO ini sudah memiliki permintaan limpahan yang menunggu ACC.',
+      });
+    }
+    final row = <String, dynamic>{
+      'id': 'esc-${(escalations[id]?.length ?? 0) + 1}',
+      'status': 'MENUNGGU_ACC',
+      'target_team_type': team,
+      'target_work_type': body['target_work_type'],
+      'review_note': null,
+    };
+    escalations.putIfAbsent(id, () => []).add(row);
+    // Status WO tidak berubah sampai Admin memutuskan.
+    return _created(body, {
+      'escalation_id': row['id'],
+      'status': row['status'],
+    });
+  }
+
+  http.Response _issue(
+    String id,
+    Map<String, dynamic> wo,
+    Map<String, dynamic> body,
+  ) {
+    final replay = _replay(body);
+    if (replay != null) return replay;
+    if (_terminal.contains(wo['status'])) {
+      return _invalid({
+        'issue_type':
+            'Kendala hanya dapat dilaporkan untuk WO yang masih aktif.',
+      });
+    }
+    if (!issueTypes.contains(body['issue_type'])) {
+      return _invalid({'issue_type': 'Jenis kendala tidak dikenal.'});
+    }
+    if (_text(body['description']).length < 10) {
+      return _invalid({
+        'description': 'Uraikan kendala (minimal 10 karakter).',
+      });
+    }
+    final row = <String, dynamic>{
+      'id': 'iss-${(issues[id]?.length ?? 0) + 1}',
+      'issue_type': body['issue_type'],
+      'status': 'TERBUKA',
+      'resolution_note': null,
+    };
+    issues.putIfAbsent(id, () => []).add(row);
+    return _created(body, {'issue_id': row['id'], 'status': row['status']});
+  }
+
+  /// Keputusan Admin atas reschedule terakhir WO [id] (meniru web Admin):
+  /// setuju → DIJADWALKAN_ULANG dengan jadwal baru; tolak → DITUGASKAN.
+  void decideReschedule(String id, {required bool approve, String? note}) {
+    final row = reschedules[id]!.last;
+    final wo = workOrders[id]!;
+    row['status'] = approve ? 'DISETUJUI' : 'DITOLAK';
+    row['review_note'] = note;
+    if (approve) {
+      wo['work_date'] = row['proposed_work_date'];
+      wo['shift_code'] = row['proposed_shift_code'] ?? wo['shift_code'];
+    }
+    wo['status'] = approve ? 'DIJADWALKAN_ULANG' : 'DITUGASKAN';
+    wo['status_label'] = approve ? 'Dijadwalkan Ulang' : 'Ditugaskan';
   }
 
   http.Response _conflict(Map<String, dynamic> wo) => _json({

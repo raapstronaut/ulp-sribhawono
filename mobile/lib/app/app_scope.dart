@@ -20,6 +20,7 @@ import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/reports/data/report_submitter.dart';
 import 'package:mobile/features/posko/data/dashboard_snapshot_store.dart';
 import 'package:mobile/features/posko/data/posko_ops_source.dart';
+import 'package:mobile/features/work_orders/data/wo_request_submitter.dart';
 import 'package:mobile/features/work_orders/data/work_order_actions.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 
@@ -123,6 +124,9 @@ class AppServices {
 
   /// Klien API lapangan untuk aksi langsung (mis. mulai pekerjaan).
   final ApiClient fieldApi;
+
+  /// Reschedule, limpahan, dan kendala ke outbox.
+  WoRequestSubmitter get woRequests => WoRequestSubmitter(local);
 
   /// Mulai pekerjaan: langsung ke server, atau antre di outbox.
   WorkOrderStarter get workOrderStarter =>

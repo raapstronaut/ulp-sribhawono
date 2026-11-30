@@ -12,8 +12,22 @@ const woStartKind = 'WO_START';
 /// Kiriman outbox untuk laporan WO (lihat `ReportSubmitter`).
 const woReportKind = 'WO_REPORT';
 
-/// Grup outbox per WO: mulai dikirim sebelum laporan.
+/// Pengajuan reschedule (`POST /work-orders/{id}/reschedules`).
+const woRescheduleKind = 'WO_RESCHEDULE';
+
+/// Pengajuan limpahan (`POST /work-orders/{id}/escalations`).
+const woEscalationKind = 'WO_ESCALATION';
+
+/// Laporan kendala (`POST /work-orders/{id}/issues`).
+const woIssueKind = 'WO_ISSUE';
+
+/// Grup outbox per WO: mulai, laporan, reschedule, dan limpahan dikirim
+/// berurutan.
 String woGroupKey(String workOrderId) => 'wo-$workOrderId';
+
+/// Grup terpisah untuk kendala: kendala tetap terkirim walau kiriman lain
+/// WO ini sedang gagal (mis. reschedule ditolak 409).
+String woIssueGroupKey(String workOrderId) => 'wo-$workOrderId-issues';
 
 /// Kiriman WO ini yang masih tersimpan di HP (belum diterima server).
 class WoPendingWork {
@@ -21,52 +35,96 @@ class WoPendingWork {
 
   final List<OutboxEntry> entries;
 
-  OutboxEntry? get start =>
-      entries.where((e) => e.kind == woStartKind).firstOrNull;
-  OutboxEntry? get report =>
-      entries.where((e) => e.kind == woReportKind).firstOrNull;
+  OutboxEntry? _of(String kind) =>
+      entries.where((e) => e.kind == kind).firstOrNull;
+
+  OutboxEntry? get start => _of(woStartKind);
+  OutboxEntry? get report => _of(woReportKind);
+  OutboxEntry? get reschedule => _of(woRescheduleKind);
+  OutboxEntry? get escalation => _of(woEscalationKind);
+
+  /// Pengajuan (reschedule, limpahan, kendala) yang belum diterima server.
+  List<OutboxEntry> get requests => [
+    for (final e in entries)
+      if (e.kind == woRescheduleKind ||
+          e.kind == woEscalationKind ||
+          e.kind == woIssueKind)
+        e,
+  ];
 }
 
 /// Aksi yang boleh ditampilkan, mengikuti aturan server
 /// (`WorkOrderExecutionService`):
 ///
-/// | Aksi | Status server |
-/// |---|---|
-/// | Mulai (`POST /start`) | `DITUGASKAN`, `DIJADWALKAN_ULANG` |
-/// | Laporan (`POST /reports`) | `DITUGASKAN`, `DIJADWALKAN_ULANG`, `DIKERJAKAN` |
+/// | Aksi | Status server | Aturan lain |
+/// |---|---|---|
+/// | Mulai | `DITUGASKAN`, `DIJADWALKAN_ULANG` | |
+/// | Laporan | `DITUGASKAN`, `DIJADWALKAN_ULANG`, `DIKERJAKAN` | setelah mulai (alur M15) |
+/// | Reschedule | sama dengan laporan | WO → `RESCHEDULE_DIAJUKAN` di server |
+/// | Limpahan | sama dengan laporan | bukan P0; satu `MENUNGGU_ACC` per WO |
+/// | Kendala | semua status non-terminal | |
 ///
-/// Alur aplikasi (M15): laporan dibuka setelah pekerjaan dimulai, baik
-/// sudah diterima server (`DIKERJAKAN`) maupun masih di antrean HP.
-/// Selama laporan WO ini belum diterima server, tidak ada aksi baru agar
-/// tidak terjadi laporan ganda. Status tidak pernah diubah di HP.
+/// Kiriman yang masih di HP ikut dihitung agar tidak ada pengajuan ganda
+/// atau tindakan yang pasti ditolak server. Status tidak pernah diubah di HP.
 class WoActions {
   const WoActions._({
     required this.canStart,
     required this.canReport,
     required this.reportTypes,
+    required this.canReschedule,
+    required this.canEscalate,
+    required this.canReportIssue,
+    this.escalationBlocked,
     this.notice,
   });
 
   factory WoActions.of(WorkOrderItem item, WoPendingWork pending) {
     final status = item.status;
-    if (pending.report != null) {
-      return const WoActions._(
+    final active = !status.isClosed;
+    final workable = _workable.contains(status);
+
+    // Laporan atau reschedule di antrean: setelah diterima server, mulai,
+    // laporan, reschedule, dan limpahan akan ditolak (status berubah).
+    final blockingLabel = pending.report != null
+        ? 'Laporan'
+        : pending.reschedule != null
+        ? 'Pengajuan reschedule'
+        : null;
+    if (blockingLabel != null) {
+      return WoActions._(
         canStart: false,
         canReport: false,
-        reportTypes: [],
+        reportTypes: const [],
+        canReschedule: false,
+        canEscalate: false,
+        canReportIssue: active,
         notice:
-            'Laporan WO ini tersimpan di HP dan menunggu diterima server. '
-            'Status WO berubah setelah server menerimanya.',
+            '$blockingLabel WO ini tersimpan di HP dan menunggu diterima '
+            'server. Status WO berubah setelah server menerimanya.',
       );
     }
+
     final startable = _startable.contains(status);
-    final reportable = _reportable.contains(status);
     final started =
         status == WoStatus.dikerjakan || (startable && pending.start != null);
+    final escalationBlocked = !workable
+        ? null
+        : item.workType == 'P0'
+        ? 'P0 adalah pekerjaan POSKO dan tidak dapat dilimpahkan. '
+              'Gunakan reschedule atau laporkan kendala.'
+        : item.hasPendingEscalation || pending.escalation != null
+        ? 'WO ini sudah memiliki permintaan limpahan yang menunggu ACC.'
+        : escalationTargets(item.teamType).isEmpty
+        ? 'Tidak ada tim tujuan limpahan untuk WO ini.'
+        : null;
     return WoActions._(
       canStart: startable && pending.start == null,
-      canReport: reportable && started && item.reportTypes.isNotEmpty,
-      reportTypes: reportable && started ? item.reportTypes : const [],
+      canReport: workable && started && item.reportTypes.isNotEmpty,
+      reportTypes: workable && started ? item.reportTypes : const [],
+      canReschedule: workable,
+      canEscalate: workable && escalationBlocked == null,
+      canReportIssue: active,
+      escalationBlocked: escalationBlocked,
       notice: pending.start != null && status != WoStatus.dikerjakan
           ? 'Mulai pekerjaan tersimpan di HP dan dikirim otomatis saat ada '
                 'sinyal. Laporan sudah boleh diisi.'
@@ -75,7 +133,7 @@ class WoActions {
   }
 
   static const _startable = {WoStatus.ditugaskan, WoStatus.dijadwalkanUlang};
-  static const _reportable = {
+  static const _workable = {
     WoStatus.ditugaskan,
     WoStatus.dijadwalkanUlang,
     WoStatus.dikerjakan,
@@ -86,12 +144,30 @@ class WoActions {
 
   /// `report_types` dari server yang boleh dibuka sekarang.
   final List<String> reportTypes;
+  final bool canReschedule;
+  final bool canEscalate;
+  final bool canReportIssue;
+
+  /// Alasan limpahan tidak tersedia (ditampilkan ke petugas), atau null.
+  final String? escalationBlocked;
 
   /// Keterangan antrean untuk petugas.
   final String? notice;
 
-  bool get any => canStart || canReport;
+  bool get any =>
+      canStart || canReport || canReschedule || canEscalate || canReportIssue;
 }
+
+/// Tim dan jenis pekerjaan tujuan limpahan, sama dengan backend
+/// (`WorkOrder::WORK_TYPES_BY_TEAM` dan aturan `createEscalation`: hanya ke
+/// HARSUS atau ROW, bukan tim sendiri). API belum mengirim daftar ini.
+Map<String, List<String>> escalationTargets(String teamType) => {
+  for (final entry in const {
+    'HARSUS': ['PEKERJAAN_KHUSUS'],
+    'ROW': ['RABAS', 'PANGKAS', 'TEBANG'],
+  }.entries)
+    if (entry.key != teamType) entry.key: entry.value,
+};
 
 /// Hasil tombol "Mulai pekerjaan".
 sealed class StartResult {
@@ -131,13 +207,15 @@ class WorkOrderStarter {
   final LocalDatabase local;
   final DateTime Function()? clock;
 
-  Future<WoPendingWork> pending(String ownerKey, String workOrderId) async =>
-      WoPendingWork(
-        entries: await OutboxRepository(
-          local,
-          ownerKey,
-        ).pendingInGroup(woGroupKey(workOrderId)),
-      );
+  Future<WoPendingWork> pending(String ownerKey, String workOrderId) async {
+    final outbox = OutboxRepository(local, ownerKey);
+    return WoPendingWork(
+      entries: [
+        ...await outbox.pendingInGroup(woGroupKey(workOrderId)),
+        ...await outbox.pendingInGroup(woIssueGroupKey(workOrderId)),
+      ],
+    );
+  }
 
   Future<StartResult> start({
     required FieldSession session,
@@ -145,7 +223,11 @@ class WorkOrderStarter {
   }) async {
     final owner = session.accountKey;
     // Masih ada kiriman WO ini di antrean: ikut antre agar urutan terjaga.
-    if ((await pending(owner, item.id)).entries.isNotEmpty) {
+    final ordered = await OutboxRepository(
+      local,
+      owner,
+    ).pendingInGroup(woGroupKey(item.id));
+    if (ordered.isNotEmpty) {
       return _queue(owner, item);
     }
     try {

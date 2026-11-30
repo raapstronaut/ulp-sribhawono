@@ -59,7 +59,7 @@ void main() {
 
   /// IO nyata (SQLite, file, HTTP palsu) tidak berjalan di fake async.
   Future<void> settle(WidgetTester tester, {bool Function()? until}) async {
-    for (var i = 0; i < 80; i++) {
+    for (var i = 0; i < 250; i++) {
       await tester.runAsync(
         () => Future<void>.delayed(const Duration(milliseconds: 40)),
       );

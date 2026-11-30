@@ -31,6 +31,8 @@ class WorkOrderItem {
     this.p0Code,
     this.p0SessionCode,
     this.cachedAt,
+    this.requestRows = const {},
+    this.teamType = '',
   });
 
   factory WorkOrderItem.fromLive(LiveWorkOrder wo, {int? routeOrder}) =>
@@ -52,6 +54,7 @@ class WorkOrderItem {
         notes: wo.notes,
         routeOrder: routeOrder,
         reportTypes: wo.reportTypes,
+        teamType: wo.teamType,
         scheduledStartAt: parseApiTime(wo.scheduledStartAt),
         poskoName: wo.poskoName,
         p0Code: wo.p0Code,
@@ -72,6 +75,11 @@ class WorkOrderItem {
     return base.copyWith(
       lastInstalled: installed,
       history: buildHistory(base, detail),
+      requestRows: {
+        'reschedules': detail.reschedules,
+        'escalations': detail.escalations,
+        'issues': detail.issues,
+      },
     );
   }
 
@@ -81,6 +89,9 @@ class WorkOrderItem {
   /// Status tersimpan di server.
   final WoStatus status;
   final String workType;
+
+  /// Tim pelaksana (`team_type`: POSKO, HARSUS, ROW).
+  final String teamType;
   final String targetLabel;
   final String feeder;
   final String section;
@@ -115,6 +126,17 @@ class WorkOrderItem {
 
   /// Terisi bila data ini dari cache HP (offline): waktu unduh terakhir.
   final DateTime? cachedAt;
+
+  /// Pengajuan dari detail server (`reschedules`, `escalations`,
+  /// `issues`), dibaca lewat `WoRequest.fromDetail`. Kosong sampai detail
+  /// dimuat.
+  final Map<String, List<Map<String, dynamic>>> requestRows;
+
+  /// Ada limpahan yang masih menunggu ACC di server (server menolak
+  /// limpahan kedua).
+  bool get hasPendingEscalation => (requestRows['escalations'] ?? const []).any(
+    (e) => e['status'] == 'MENUNGGU_ACC',
+  );
 
   bool get isApkuk => workType == 'PEMASANGAN_APKUK';
   bool get isClosed => status.isClosed;
@@ -171,6 +193,7 @@ class WorkOrderItem {
     int? lastInstalled,
     List<WoHistoryEntry>? history,
     DateTime? cachedAt,
+    Map<String, List<Map<String, dynamic>>>? requestRows,
   }) => WorkOrderItem(
     id: id,
     code: code,
@@ -196,6 +219,8 @@ class WorkOrderItem {
     p0Code: p0Code,
     p0SessionCode: p0SessionCode,
     cachedAt: cachedAt ?? this.cachedAt,
+    requestRows: requestRows ?? this.requestRows,
+    teamType: teamType,
   );
 }
 
@@ -223,46 +248,14 @@ const _verificationLabels = {
   'DITOLAK': 'Ditolak Admin',
 };
 
-const _rescheduleLabels = {
-  'MENUNGGU_ACC': 'Reschedule diajukan',
-  'DISETUJUI': 'Reschedule disetujui',
-  'DITOLAK': 'Reschedule ditolak',
-};
-
-/// Riwayat dari data detail API, terbaru di atas.
-/// API belum mengirim waktu reschedule/limpahan/kendala, jadi urutannya
-/// mengikuti jenis kejadian, bukan jam.
+/// Riwayat pelaksanaan dari detail API (laporan lalu penugasan), terbaru di
+/// atas. Reschedule, limpahan, dan kendala tampil di kartu Pengajuan
+/// (`WoRequest`) bersama keputusan Admin.
 List<WoHistoryEntry> buildHistory(
   WorkOrderItem item,
   LiveWorkOrderDetail detail,
 ) {
   final entries = <WoHistoryEntry>[];
-
-  for (final issue in detail.issues.reversed) {
-    entries.add(
-      WoHistoryEntry(
-        status: WoStatus.terlambat,
-        title: 'Kendala dilaporkan',
-        detail: issue['status'] == 'SELESAI'
-            ? 'Sudah ditindaklanjuti Admin'
-            : 'Menunggu tindak lanjut Admin',
-      ),
-    );
-  }
-
-  for (final esc in detail.escalations.reversed) {
-    entries.add(
-      WoHistoryEntry(
-        status: WoStatus.selesaiDiteruskan,
-        title: 'Limpahan ke ${esc['target_team_type'] ?? 'tim lain'}',
-        detail: switch (esc['status']) {
-          'DISETUJUI' => 'Disetujui Admin',
-          'DITOLAK' => 'Ditolak Admin',
-          _ => 'Menunggu ACC Admin',
-        },
-      ),
-    );
-  }
 
   final reports = [...detail.reports]
     ..sort((a, b) => '${b['occurred_at']}'.compareTo('${a['occurred_at']}'));
@@ -291,23 +284,6 @@ List<WoHistoryEntry> buildHistory(
           ?_verificationLabels[verification],
           if (note.isNotEmpty) 'Catatan Admin: $note',
         ].join(' · '),
-      ),
-    );
-  }
-
-  for (final reschedule in detail.reschedules.reversed) {
-    final date = reschedule['proposed_work_date']?.toString();
-    final shift = reschedule['proposed_shift_code'];
-    entries.add(
-      WoHistoryEntry(
-        status: WoStatus.rescheduleDiajukan,
-        title:
-            _rescheduleLabels[reschedule['status']] ?? 'Pengajuan reschedule',
-        detail: [
-          'Usulan',
-          if (date != null) formatDateLabel(date),
-          if (shift != null) 'Shift $shift',
-        ].join(' '),
       ),
     );
   }

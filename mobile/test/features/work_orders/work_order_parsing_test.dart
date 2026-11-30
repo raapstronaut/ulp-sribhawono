@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mobile/features/work_orders/data/work_order_read_api.dart';
+import 'package:mobile/features/work_orders/models/wo_request.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
 
@@ -139,12 +140,8 @@ void main() {
 
       expect(item.lastInstalled, 3);
       final titles = item.history.map((e) => e.title).toList();
-      expect(titles, [
-        'Laporan selesai',
-        'Laporan selesai',
-        'Reschedule ditolak',
-        'Ditugaskan',
-      ]);
+      // Riwayat = pelaksanaan; reschedule pindah ke kartu Pengajuan.
+      expect(titles, ['Laporan selesai', 'Laporan selesai', 'Ditugaskan']);
       // Laporan terbaru di atas.
       expect(item.history[0].status, WoStatus.menungguVerifikasi);
       expect(item.history[0].detail, contains('Terpasang 3 bh'));
@@ -154,7 +151,13 @@ void main() {
         item.history[1].detail,
         contains('Catatan Admin: Foto AFTER buram'),
       );
-      expect(item.history[2].detail, contains('Shift B'));
+      final requests = WoRequest.fromDetail(
+        item.requestRows,
+        labels: const WoLabels(rescheduleReasons: {'CUACA': 'Cuaca buruk'}),
+      );
+      expect(requests.single.title, 'Reschedule: Cuaca buruk');
+      expect(requests.single.decisionLabel, 'Ditolak');
+      expect(requests.single.detail, contains('Shift B'));
     });
 
     test('respons untuk WO lain ditolak', () async {

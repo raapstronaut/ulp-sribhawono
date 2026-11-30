@@ -58,14 +58,17 @@ void main() {
       expect(p0.reportTypes, ['PEKERJAAN_SELESAI']);
     });
 
-    test('status lain: tidak ada aksi', () {
-      for (final status in [
-        'MENUNGGU_VERIFIKASI',
-        'RESCHEDULE_DIAJUKAN',
-        'SELESAI',
-        'SELESAI_DITERUSKAN',
-        'DIBATALKAN',
-      ]) {
+    test('menunggu verifikasi / reschedule diajukan: hanya kendala', () {
+      for (final status in ['MENUNGGU_VERIFIKASI', 'RESCHEDULE_DIAJUKAN']) {
+        final a = WoActions.of(_item(status), const WoPendingWork());
+        expect(a.canStart || a.canReport, isFalse, reason: status);
+        expect(a.canReschedule || a.canEscalate, isFalse, reason: status);
+        expect(a.canReportIssue, isTrue, reason: status);
+      }
+    });
+
+    test('status terminal: tidak ada aksi sama sekali', () {
+      for (final status in ['SELESAI', 'SELESAI_DITERUSKAN', 'DIBATALKAN']) {
         final a = WoActions.of(_item(status), const WoPendingWork());
         expect(a.any, isFalse, reason: status);
       }
@@ -88,7 +91,10 @@ void main() {
         _item('DIKERJAKAN'),
         WoPendingWork(entries: [_entry(woReportKind)]),
       );
-      expect(a.any, isFalse);
+      expect(a.canStart || a.canReport, isFalse);
+      expect(a.canReschedule || a.canEscalate, isFalse);
+      // Kendala tetap boleh: WO masih aktif.
+      expect(a.canReportIssue, isTrue);
       expect(a.notice, contains('menunggu diterima server'));
     });
   });
