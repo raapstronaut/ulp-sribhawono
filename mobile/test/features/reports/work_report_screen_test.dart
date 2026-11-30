@@ -109,6 +109,26 @@ void main() {
       ),
     );
     await settle(tester);
+
+    if ((item ?? _apkuk).reportTypes.contains(reportType)) {
+      final requiredLabel = reportType == 'TEMUAN_SUDAH_LENGKAP'
+          ? 'Foto bukti *'
+          : 'Foto Before *';
+
+      for (var i = 0; i < 200; i++) {
+        if (find.text(requiredLabel).evaluate().isNotEmpty) {
+          break;
+        }
+
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 50)),
+        );
+
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+
+      expect(find.text(requiredLabel), findsOneWidget);
+    }
   }
 
   Finder field(String label) => find.ancestor(

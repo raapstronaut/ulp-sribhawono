@@ -15,8 +15,9 @@ Semua tab dibaca dari spreadsheet `MASTER_DATA` dengan scope read-only. Tidak ad
 | `ASSET_RAW` | `asset_source_rows` | **Staging** | `sources:import --only=ASSET_RAW` | Wajib `--replace` |
 | `VEGETASI_RAW` | `vegetasi_source_rows` | **Staging** | `sources:import --only=VEGETASI_RAW` | Wajib `--replace` |
 | `SECTION_PIC_RAW` | `section_pic_source_rows` | **Staging**, sumber kepemilikan Section | `sources:import --only=SECTION_PIC_RAW` | Wajib `--replace`; lihat `SECTION_REFERENCE_CONTRACT.md` |
+| `MASTER_POSKO` | `master_posko_source_rows` | **Staging identitas eksternal** | `sources:import --only=MASTER_POSKO` | Wajib `--replace`; tepat 6 baris; lihat `MASTER_POSKO_V2C1_CONTRACT.md` |
 
-Tab `MASTER_POSKO`, `ASSET_REVIEW_RAW`, dan `CEK_APKUK` tidak memiliki importer.
+Tab `ASSET_REVIEW_RAW` dan `CEK_APKUK` tidak memiliki importer.
 
 # 2. Struktur ASSET_RAW (10 kolom)
 
@@ -55,7 +56,7 @@ Per 2 November 2026 tab ini berisi 17.059 baris, dan kolom `Foto`, `Section`, se
 | Google gagal dibaca atau tab kosong | Ditolak; data lama tidak berubah |
 | Tab hanya berisi header | Tidak ada perubahan, juga bila memakai `--replace`; exit 0 dengan peringatan |
 | `--replace` dengan sumber valid | Hapus lalu isi dalam satu transaksi; bila gagal, data lama tetap |
-| Tanpa `--only` | Ketiga tab diproses satu per satu; tab yang ditolak tidak menghalangi tab lain, dan command berakhir exit 1 |
+| Tanpa `--only` | Empat tab staging diproses satu per satu; tab yang ditolak tidak menghalangi tab lain, dan command berakhir exit 1 |
 
 **Belum ada pengaman jumlah baris minimum untuk `--replace` pada ASSET_RAW dan VEGETASI_RAW.** Bila tab sedang terpotong (mis. `IMPORTRANGE` belum selesai) tetapi headernya benar, staging akan diganti dengan data yang lebih sedikit. Karena itu langkah 3 di bawah wajib.
 
@@ -75,6 +76,8 @@ Per 2 November 2026 tab ini berisi 17.059 baris, dan kolom `Foto`, `Section`, se
    Jangan memakai `--replace` tanpa `--only`, karena ketiga tab akan diganti sekaligus.
 5. **Periksa hasil:** `php artisan sources:audit-staging`, lalu bandingkan jumlah barisnya dengan langkah 3.
 6. **Untuk SECTION_PIC_RAW**, ikuti `SECTION_REFERENCE_CONTRACT.md`, lalu jalankan `topology:sync-core-masters` dan `pasila:section-references`.
+
+Untuk bootstrap topology V2C.1, import `MASTER_POSKO` secara terpisah, jalankan dry-run dan apply rekonsiliasi, import `SECTION_PIC_RAW`, baru jalankan core sync dan pemeriksaan post-sync. Urutan lengkap dan rollback ada di `MASTER_POSKO_V2C1_CONTRACT.md`.
 
 Untuk `keypoint:sync`, `apkuk:sync`, dan `gangguan:sync`, jalankan `--dry-run` lebih dulu.
 

@@ -3,20 +3,39 @@
 namespace App\Console\Commands;
 
 use App\Models\AssetSourceRow;
+use App\Models\JtmSourceRow;
+use App\Models\MasterPoskoSourceRow;
+use App\Models\PasilaSession;
+use App\Models\Penyulang;
+use App\Models\Posko;
 use App\Models\SectionPicSourceRow;
 use App\Models\VegetasiSourceRow;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\GoogleSheetValues;
+use App\Services\Topology\MasterPoskoSnapshot;
+use App\Services\Topology\SectionReferenceStatus;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class ImportSourceSheets extends Command
 {
     protected $signature = 'sources:import
                             {--replace : Hapus data staging lama sebelum import; wajib bila staging tujuan sudah berisi}
-                            {--only=* : Hanya sheet tertentu (ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW); default semua}';
+                            {--only=* : Hanya sheet tertentu (ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, MASTER_POSKO, JTM_RAW); default sumber lama}
+                            {--jtm-expected-rows= : Jumlah baris JTM_RAW yang diverifikasi}
+                            {--asset-expected-rows= : Jumlah baris ASSET_RAW V2 yang diverifikasi secara independen}';
 
-    protected $description = 'Import ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, KEYPOINT_RAW dari Google Sheets ke PostgreSQL';
+    protected $description = 'Import source snapshot yang disetujui dari Google Sheets ke staging PostgreSQL';
+
+    private const ASSET_V2_EXTRA_HEADERS = [
+        'ID_GI', 'NAMA_GI', 'ID_JTM', 'KODE_ULP', 'UP3',
+        'ULP', 'KONSTRUKSI', 'MATERIAL_TIANG', 'UKURAN_TIANG_M', 'JARAK_M',
+        'UB_PENYULANG', 'JENIS_PENGHANTAR', 'UKURAN_PENGHANTAR', 'NAMA_KEYPOINT_SUMBER', 'TIPE_GARDU',
+        'KAPASITAS_TRAFO', 'STATUS_PEMILIK', 'MERK', 'NOMOR_SERI', 'ID_ASET_LAMA_KANDIDAT',
+        'NAMA_KEYPOINT_LAMA_BELUM_VERIFIKASI', 'JUMLAH_POHON_COCOK', 'JUMLAH_BARIS_SUMBER', 'STATUS_REKONSILIASI', 'TANGGAL_SNAPSHOT',
+        'RELASI_SUMBER_JSON', 'SUMBER_INVENTARIS', 'PENYULANG_JAHIT_JTM', 'ID_JTM_JAHIT', 'CATATAN_VALIDASI_JTM',
+    ];
 
     /**
      * Jumlah baris per batch insert.
@@ -32,6 +51,28 @@ class ImportSourceSheets extends Command
             $this->error('Sheet tidak dikenal untuk --only: '.implode(', ', $unknown).'. Pilihan: '.implode(', ', $known).'.');
 
             return self::FAILURE;
+        }
+
+        if ($this->option('asset-expected-rows') !== null && $only !== ['ASSET_RAW']) {
+            $this->error('--asset-expected-rows wajib dipakai bersama --only=ASSET_RAW.');
+
+            return self::FAILURE;
+        }
+
+        if ($only === []) {
+            $known = array_values(array_diff($known, ['JTM_RAW']));
+        }
+
+        if (in_array('JTM_RAW', $only, true) || $this->option('jtm-expected-rows') !== null) {
+            if ($only !== ['JTM_RAW'] || filter_var(
+                $this->option('jtm-expected-rows'),
+                FILTER_VALIDATE_INT,
+                ['options' => ['min_range' => 1]]
+            ) === false) {
+                $this->error('JTM_RAW wajib memakai --only=JTM_RAW dan --jtm-expected-rows.');
+
+                return self::FAILURE;
+            }
         }
 
         $credentialsPath = config('services.google_sheets.credentials_path');
@@ -52,7 +93,8 @@ class ImportSourceSheets extends Command
         $hasError = false;
 
         foreach ($this->sourceDefinitions() as $definition) {
-            if ($only !== [] && ! in_array($definition['sheet'], $only, true)) {
+            if (($only === [] && $definition['sheet'] === 'JTM_RAW')
+                || ($only !== [] && ! in_array($definition['sheet'], $only, true))) {
                 continue;
             }
             if (! $this->importSource($sheets, $credentialsPath, $spreadsheetId, $definition)) {
@@ -82,6 +124,33 @@ class ImportSourceSheets extends Command
     private function sourceDefinitions(): array
     {
         return [
+            [
+                'sheet' => 'JTM_RAW',
+                'model' => JtmSourceRow::class,
+                'column_count' => 18,
+                'headers' => [
+                    'NO', 'ID JTM', 'PENYULANG',
+                    'ID AWAL', 'NAMA AWAL',
+                    'LATITUDE AWAL', 'LONGITUDE AWAL',
+                    'ID AKHIR', 'NAMA AKHIR',
+                    'LATITUDE AKHIR', 'LONGITUDE AKHIR',
+                    'JENIS JARINGAN', 'JENIS PENGHANTAR',
+                    'PANJANG JENIS PENGHANTAR', 'JARAK',
+                    'FILE PENYULANG', 'BARIS EXCEL',
+                    'TANGGAL SNAPSHOT',
+                ],
+                'db_columns' => [
+                    'no_raw', 'id_jtm_raw', 'penyulang_raw',
+                    'id_awal_raw', 'nama_awal_raw',
+                    'latitude_awal_raw', 'longitude_awal_raw',
+                    'id_akhir_raw', 'nama_akhir_raw',
+                    'latitude_akhir_raw', 'longitude_akhir_raw',
+                    'jenis_jaringan_raw', 'jenis_penghantar_raw',
+                    'panjang_jenis_penghantar_raw', 'jarak_raw',
+                    'file_penyulang_raw', 'baris_excel_raw',
+                    'tanggal_snapshot_raw',
+                ],
+            ],
             [
                 'sheet' => 'ASSET_RAW',
                 'model' => AssetSourceRow::class,
@@ -132,6 +201,13 @@ class ImportSourceSheets extends Command
                 ],
                 // Source file may have leading blank rows before the header row.
                 'skip_leading_blanks' => true,
+            ],
+            [
+                'sheet' => 'MASTER_POSKO',
+                'model' => MasterPoskoSourceRow::class,
+                'column_count' => 3,
+                'headers' => ['POSKO_ID', 'POSKO', 'STATUS'],
+                'db_columns' => ['posko_id_raw', 'posko_raw', 'status_raw'],
             ],
         ];
     }
@@ -189,6 +265,29 @@ class ImportSourceSheets extends Command
 
         // ─── Phase 2: Validasi header ───
 
+        $assetV2 = false;
+        $assetExpectedRows = null;
+        if ($modelClass === AssetSourceRow::class) {
+            $v2Headers = [...$expectedHeaders, ...self::ASSET_V2_EXTRA_HEADERS];
+            $actualHeader = array_map(fn ($value) => $this->cleanString($value), $allRows[0]);
+            $assetV2 = array_slice($actualHeader, 0, count($v2Headers)) === $v2Headers;
+            if ($assetV2) {
+                $columnCount = count($v2Headers);
+                $definition['column_count'] = $columnCount;
+                $definition['headers'] = $v2Headers;
+                $assetExpectedRows = filter_var($this->option('asset-expected-rows'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($assetExpectedRows === false) {
+                    $this->error('ASSET_RAW V2 wajib memiliki --only=ASSET_RAW dan --asset-expected-rows dengan jumlah baris terverifikasi.');
+
+                    return false;
+                }
+            } elseif ($this->option('asset-expected-rows') !== null) {
+                $this->error('ASSET_RAW V2 tidak terdeteksi; header harus persis 40 kolom sesuai kontrak.');
+
+                return false;
+            }
+        }
+
         $resolved = $this->resolveHeader($allRows, $definition);
 
         if ($resolved['error'] !== null) {
@@ -219,6 +318,7 @@ class ImportSourceSheets extends Command
         $now = now();
         $buffer = [];
         $skipped = 0;
+        $assetIds = [];
 
         foreach ($allRows as $index => $row) {
             // headerRowIndex accounts for skipped leading rows.
@@ -231,6 +331,19 @@ class ImportSourceSheets extends Command
                 continue;
             }
 
+            if ($assetV2 && ! $this->isEmptyRow(array_slice($row, $columnCount))) {
+                $this->error("ASSET_RAW V2 baris {$sourceRowNumber} memiliki data di luar 40 kolom.");
+
+                return false;
+            }
+
+            if ($modelClass === JtmSourceRow::class
+                && ! $this->isEmptyRow(array_slice($row, $columnCount))) {
+                $this->error("JTM_RAW baris {$sourceRowNumber} memiliki data di luar 18 kolom.");
+
+                return false;
+            }
+
             $row = array_pad($row, $columnCount, null);
             $row = array_slice($row, 0, $columnCount);
 
@@ -238,6 +351,21 @@ class ImportSourceSheets extends Command
 
             foreach ($dbColumns as $colIndex => $dbColumn) {
                 $record[$dbColumn] = $this->nullableString($row[$colIndex]);
+            }
+
+            if ($assetV2) {
+                $id = $record['id_aset_raw'];
+                if ($id === null || isset($assetIds[$id])) {
+                    $this->error("ASSET_RAW V2 baris {$sourceRowNumber}: ID_ASET kosong atau duplikat.");
+
+                    return false;
+                }
+                $assetIds[$id] = true;
+                $extra = [];
+                foreach (self::ASSET_V2_EXTRA_HEADERS as $offset => $header) {
+                    $extra[$header] = $this->nullableString($row[10 + $offset]);
+                }
+                $record['source_metadata_raw'] = json_encode($extra, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             }
 
             $record['source_row_number'] = $sourceRowNumber;
@@ -250,6 +378,41 @@ class ImportSourceSheets extends Command
 
         $totalSourceRows = count($allRows);
         $totalToImport = count($buffer);
+
+        if ($modelClass === MasterPoskoSourceRow::class) {
+            $validation = app(MasterPoskoSnapshot::class)->validate($buffer);
+            if (! $validation['valid']) {
+                $this->error('Snapshot MASTER_POSKO ditolak sebelum penulisan:');
+                foreach ($validation['errors'] as $error) {
+                    $this->line('  - '.$error);
+                }
+
+                return false;
+            }
+        }
+
+        if ($assetV2 && $totalToImport !== $assetExpectedRows) {
+            $this->error("ASSET_RAW V2 jumlah baris tidak sesuai: expected {$assetExpectedRows}, actual {$totalToImport}.");
+
+            return false;
+        }
+
+        if ($modelClass === AssetSourceRow::class && ! $assetV2 && $this->option('replace')
+            && $modelClass::query()->whereNotNull('source_metadata_raw')->exists()) {
+            $this->error('ASSET_RAW V2 tidak boleh diganti snapshot 10 kolom; metadata baru akan hilang.');
+
+            return false;
+        }
+
+        if ($modelClass === JtmSourceRow::class) {
+            $expected = (int) $this->option('jtm-expected-rows');
+
+            if ($totalToImport !== $expected) {
+                $this->error("JTM_RAW jumlah baris tidak sesuai: expected {$expected}, actual {$totalToImport}.");
+
+                return false;
+            }
+        }
 
         if ($totalToImport === 0) {
             $this->warn("Tidak ada data untuk diimport dari \"{$sheetName}\".");
@@ -328,8 +491,16 @@ class ImportSourceSheets extends Command
             ->whereNotNull('posko')
             ->mapWithKeys(fn (array $entry) => [$entry['section'].' ('.$entry['penyulang'].')' => $entry['posko']->nama_posko])
             ->all();
-        $before = $verified(SectionPoskoMap::load());
-        $after = $verified(SectionPoskoMap::fromRows(array_map(fn (array $row) => (object) $row, $buffer)));
+        $beforeMap = SectionPoskoMap::load();
+        $afterMap = SectionPoskoMap::fromRows(array_map(fn (array $row) => (object) $row, $buffer));
+        $before = $verified($beforeMap);
+        $after = $verified($afterMap);
+
+        if (! Posko::query()->where('is_active', true)->exists() || ! Penyulang::query()->where('is_active', true)->exists()) {
+            $this->warn('SECTION_REFERENCES status=DEFERRED_MASTER_MISSING; snapshot disimpan tetapi belum dapat diverifikasi sampai master Posko dan Penyulang tersedia.');
+
+            return true;
+        }
 
         if ($after === [] && $before !== []) {
             $this->error('Isi SECTION_PIC_RAW baru tidak menghasilkan satu pun Section terverifikasi; '.count($before).' referensi lama dipertahankan. Validasi dulu dengan: php artisan pasila:section-references --file=<berkas.csv>');
@@ -337,7 +508,8 @@ class ImportSourceSheets extends Command
             return false;
         }
 
-        $this->line('Section terverifikasi: sebelum '.count($before).', sesudah '.count($after).'.');
+        $status = SectionReferenceStatus::classify($afterMap);
+        $this->line("SECTION_REFERENCES status={$status}; Section terverifikasi: sebelum ".count($before).', sesudah '.count($after).'.');
         foreach (array_diff_key($before, $after) as $section => $posko) {
             $this->warn("  Tidak lagi terverifikasi: {$section}, sebelumnya Posko {$posko}");
         }
@@ -345,6 +517,24 @@ class ImportSourceSheets extends Command
             if ($before[$section] !== $posko) {
                 // Hanya ASCII: keluaran CLI di lingkungan ini membuang karakter non-ASCII seperti panah.
                 $this->warn("  Berganti Posko: {$section}, dari {$before[$section]} ke {$posko}");
+            }
+        }
+
+        if (Schema::hasTable('pasila_sessions')) {
+            $activeConflicts = PasilaSession::query()
+                ->where('status', PasilaSession::STATUS_DIBUKA)
+                ->whereNotNull('section_key')
+                ->get(['code', 'posko_id', 'section_key', 'section_name'])
+                ->filter(function (PasilaSession $session) use ($afterMap): bool {
+                    $entry = $afterMap->entry($session->section_key);
+
+                    return $entry === null || (string) $entry['posko']?->id !== (string) $session->posko_id;
+                });
+            if ($activeConflicts->isNotEmpty()) {
+                $this->warn('Konflik sesi PASILA aktif: '.$activeConflicts->count().' sesi tetap menyimpan histori lama dan wajib ditinjau; import tidak menulis ulang sesi/WO/P0.');
+                foreach ($activeConflicts->take(10) as $session) {
+                    $this->warn("  Sesi {$session->code}: Section {$session->section_name} tidak lagi terverifikasi untuk Posko sesi.");
+                }
             }
         }
 

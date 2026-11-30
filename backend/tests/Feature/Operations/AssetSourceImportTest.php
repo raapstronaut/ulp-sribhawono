@@ -86,6 +86,75 @@ class AssetSourceImportTest extends OperationsTestCase
         $this->assertSame([null, 'SEC TANPA POSKO', null, 5], [$rows[2]->foto_raw, $rows[2]->section_raw, $rows[2]->posko_raw, $rows[2]->source_row_number]);
     }
 
+    private const V2_EXTRA_HEADERS = [
+        'ID_GI', 'NAMA_GI', 'ID_JTM', 'KODE_ULP', 'UP3',
+        'ULP', 'KONSTRUKSI', 'MATERIAL_TIANG', 'UKURAN_TIANG_M', 'JARAK_M',
+        'UB_PENYULANG', 'JENIS_PENGHANTAR', 'UKURAN_PENGHANTAR', 'NAMA_KEYPOINT_SUMBER', 'TIPE_GARDU',
+        'KAPASITAS_TRAFO', 'STATUS_PEMILIK', 'MERK', 'NOMOR_SERI', 'ID_ASET_LAMA_KANDIDAT',
+        'NAMA_KEYPOINT_LAMA_BELUM_VERIFIKASI', 'JUMLAH_POHON_COCOK', 'JUMLAH_BARIS_SUMBER', 'STATUS_REKONSILIASI', 'TANGGAL_SNAPSHOT',
+        'RELASI_SUMBER_JSON', 'SUMBER_INVENTARIS', 'PENYULANG_JAHIT_JTM', 'ID_JTM_JAHIT', 'CATATAN_VALIDASI_JTM',
+    ];
+
+    public function test_v2_preserves_all_metadata_and_unresolved_mapping(): void
+    {
+        $header = [...self::HEADER, ...self::V2_EXTRA_HEADERS];
+        $metadata = array_fill_keys(self::V2_EXTRA_HEADERS, null);
+        $metadata['ID_GI'] = '00123';
+        $metadata['RELASI_SUMBER_JSON'] = '[{"ID_JTM":"001"}]';
+        $metadata['SUMBER_INVENTARIS'] = 'JAHIT_JTM';
+        $metadata['PENYULANG_JAHIT_JTM'] = 'REOG | KECAK';
+        $this->fakeSheets([self::ASSET => [$header,
+            ['A1', 'TIANG 1', 'TIANG_TM', '', '-5.2', '105.7', '', '', '', '', ...array_values($metadata)],
+            ['A2', 'GARDU 2', 'GARDU', 'REOG'],
+        ]]);
+        [$code, $output] = $this->import(['--only' => ['ASSET_RAW'], '--asset-expected-rows' => '2']);
+        $this->assertSame(0, $code, $output);
+        $rows = AssetSourceRow::query()->orderBy('source_row_number')->get();
+        $this->assertCount(2, $rows);
+        $this->assertSame($metadata, $rows[0]->source_metadata_raw);
+        $this->assertNull($rows[0]->penyulang_raw);
+        $this->assertNull($rows[0]->section_raw);
+        $this->assertNull($rows[0]->posko_raw);
+        $this->assertNull($rows[0]->status_raw);
+        $this->assertSame(array_fill_keys(self::V2_EXTRA_HEADERS, null), $rows[1]->source_metadata_raw);
+    }
+
+    public function test_v2_rejects_incomplete_or_invalid_snapshots_before_replacing(): void
+    {
+        AssetSourceRow::query()->insert(['id_aset_raw' => 'LAMA', 'source_row_number' => 2, 'created_at' => now(), 'updated_at' => now()]);
+        $header = [...self::HEADER, ...self::V2_EXTRA_HEADERS];
+        $row = ['A1', 'TIANG 1', 'TIANG_TM', 'REOG'];
+        $base = ['--only' => ['ASSET_RAW'], '--replace' => true];
+        $cases = [
+            [[$header, $row], $base],
+            [[$header, $row], $base + ['--asset-expected-rows' => '2']],
+            [[$header, $row, $row], $base + ['--asset-expected-rows' => '2']],
+            [[$header, ['', 'TIANG 1']], $base + ['--asset-expected-rows' => '1']],
+            [[$header, [...array_pad($row, 40, ''), 'EXTRA']], $base + ['--asset-expected-rows' => '1']],
+            [[array_slice($header, 0, 39), $row], $base + ['--asset-expected-rows' => '1']],
+            [[[...$header, 'EXTRA'], $row], $base + ['--asset-expected-rows' => '1']],
+            [[$header], $base + ['--asset-expected-rows' => '1']],
+        ];
+        foreach ($cases as [$rows, $options]) {
+            $this->fakeSheets([self::ASSET => $rows]);
+            [$code, $output] = $this->import($options);
+            $this->assertSame(1, $code, $output);
+            $this->assertSame(['LAMA'], AssetSourceRow::query()->pluck('id_aset_raw')->all());
+        }
+    }
+
+    public function test_legacy_snapshot_cannot_erase_v2_metadata(): void
+    {
+        $this->fakeSheets([self::ASSET => [[...self::HEADER, ...self::V2_EXTRA_HEADERS], ['A1', 'TIANG 1']]]);
+        [$code, $output] = $this->import(['--only' => ['ASSET_RAW'], '--asset-expected-rows' => '1']);
+        $this->assertSame(0, $code, $output);
+        $this->fakeSheets([self::ASSET => [self::HEADER, ['OLD', 'TIANG LAMA']]]);
+        [$code, $output] = $this->import(['--only' => ['ASSET_RAW'], '--replace' => true]);
+        $this->assertSame(1, $code, $output);
+        $this->assertSame('A1', AssetSourceRow::query()->sole()->id_aset_raw);
+        $this->assertNotNull(AssetSourceRow::query()->sole()->source_metadata_raw);
+    }
+
     public function test_raw_section_and_posko_do_not_become_official_references(): void
     {
         DB::table('section_pic_source_rows')->insert(['penyulang_raw' => 'REOG', 'pemutus_raw' => 'LBSM GUNUNG MAS', 'posko_pic_raw' => 'PUGUNG', 'source_row_number' => 2, 'created_at' => now(), 'updated_at' => now()]);

@@ -142,6 +142,7 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       _location = location;
     });
     await _restoreDraft();
+    if (!mounted) return;
     _quantity.addListener(_scheduleDraftSave);
     _notes.addListener(_scheduleDraftSave);
     await controller.load();

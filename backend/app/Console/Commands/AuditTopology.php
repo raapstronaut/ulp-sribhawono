@@ -4,7 +4,9 @@ namespace App\Console\Commands;
 
 use App\Models\AssetSourceRow;
 use App\Models\SectionPicSourceRow;
+use App\Services\Topology\PoskoIdentityResolver;
 use App\Support\PenyulangName;
+use App\Support\PoskoIdentity;
 use Illuminate\Console\Command;
 
 class AuditTopology extends Command
@@ -13,18 +15,6 @@ class AuditTopology extends Command
                             {--limit=20 : Batas contoh item per kategori yang ditampilkan}';
 
     protected $description = 'Audit read-only topologi jaringan: SECTION PIC (derived fill-down), KEYPOINT, feeder coverage, name & type matching, conflict, review, dan proximity ke aset';
-
-    /**
-     * Posko PIC yang diketahui/diharapkan.
-     */
-    public const KNOWN_POSKO = [
-        'SRIBHAWONO',
-        'PUGUNG',
-        'JABUNG',
-        'PASIR SAKTI',
-        'WAY JEPARA',
-        'TRIDATU',
-    ];
 
     public function handle(): int
     {
@@ -141,6 +131,7 @@ class AuditTopology extends Command
         $feederCounts = [];
         $poskoCounts = [];
         $feederPoskoPairs = [];
+        $poskoIndex = app(PoskoIdentityResolver::class)->index();
 
         foreach ($rawRows as $row) {
             $rawFeeder = $this->cleanString($row->penyulang_raw);
@@ -155,7 +146,7 @@ class AuditTopology extends Command
             $canonicalName = $this->normalizeEquipmentName($pemutus);
             $derivedType = $this->deriveEquipmentType($pemutus);
             $isPoskoBlank = ($posko === '');
-            $isPoskoKnown = ! $isPoskoBlank && in_array(mb_strtoupper($posko), self::KNOWN_POSKO, true);
+            $isPoskoKnown = ! $isPoskoBlank && isset($poskoIndex[PoskoIdentity::canonicalToken($posko)]);
 
             if ($derivedFeeder === null || $derivedFeeder === '') {
                 $unresolvedRows[] = [
@@ -223,7 +214,7 @@ class AuditTopology extends Command
             $this->line('Breakdown Baris per Posko PIC:');
             $poskoTable = [];
             foreach ($poskoCounts as $psk => $cnt) {
-                $status = in_array(mb_strtoupper($psk), self::KNOWN_POSKO, true) ? 'Known Posko (OK)' : 'UNKNOWN POSKO';
+                $status = isset($poskoIndex[PoskoIdentity::canonicalToken($psk)]) ? 'Known Posko (OK)' : 'UNKNOWN POSKO';
                 $poskoTable[] = [$psk, number_format($cnt), $status];
             }
             if ($blankPoskoRows !== []) {

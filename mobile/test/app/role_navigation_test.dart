@@ -10,6 +10,7 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
 import 'package:mobile/features/pasila/screens/pasila_screens.dart';
 import 'package:mobile/features/posko/home/beranda_screen.dart';
+import 'package:mobile/features/posko/home/p0_screen.dart';
 import 'package:mobile/features/role_home/team_home_screen.dart';
 import 'package:mobile/features/work_orders/screens/daftar_wo_screen.dart';
 import 'package:mobile/shared/widgets/app_bottom_nav.dart';
@@ -189,7 +190,7 @@ void main() {
       expect(find.byType(PasilaScreen), findsOneWidget);
 
       await _tapTab(tester, 'P0');
-      expect(find.text('P0 belum tersedia'), findsOneWidget);
+      expect(find.byType(P0Screen), findsOneWidget);
 
       await _tapTab(tester, 'Profil');
       expect(find.byType(PoskoSessionScreen), findsOneWidget);

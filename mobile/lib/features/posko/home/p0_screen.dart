@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import 'package:mobile/app/app_scope.dart';
-import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/theme/app_colors.dart';
 import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
@@ -71,9 +70,11 @@ class _P0ScreenState extends State<P0Screen> {
       ));
       if (mounted) _load();
     } on Object catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(readErrorFrom(e).message)),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(readErrorFrom(e).message)),
+        );
+      }
     }
   }
 

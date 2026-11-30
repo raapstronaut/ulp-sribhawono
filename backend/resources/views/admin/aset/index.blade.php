@@ -10,7 +10,7 @@
             <h1 class="text-xl font-bold text-slate-900">Katalog Aset Jaringan</h1>
             <p class="mt-1 text-sm text-slate-600">Penelusuran data sumber ASSET_RAW. Bukan master aset yang sudah divalidasi.</p>
             <p class="mt-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
-                <strong>Data parsial / staging.</strong> ID baris bisa berubah saat impor ulang. Informasi tanggal pemasangan, penampang, spesifikasi trafo, dan histori permanen belum tersedia. Status VALID berasal dari sumber dan bukan pengesahan master aset.
+                <strong>Data parsial / staging.</strong> ID baris bisa berubah saat impor ulang. Spesifikasi teknis ditampilkan sesuai data sumber yang tersedia. Tanggal pemasangan dan histori permanen memerlukan verifikasi aset. Status VALID berasal dari sumber dan bukan pengesahan master aset.
             </p>
         </div>
     </div>

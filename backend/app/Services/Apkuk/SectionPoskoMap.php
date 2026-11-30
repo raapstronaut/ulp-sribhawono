@@ -3,8 +3,9 @@
 namespace App\Services\Apkuk;
 
 use App\Models\Penyulang;
-use App\Models\Posko;
+use App\Services\Topology\PoskoIdentityResolver;
 use App\Support\PenyulangName;
+use App\Support\PoskoIdentity;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -52,9 +53,6 @@ final class SectionPoskoMap
         self::REASON_POSKO_AMBIGU => 'Section memiliki lebih dari satu POSKO PIC (ambigu)',
     ];
 
-    /** Ejaan Posko yang dikonfirmasi pengguna (28 Okt 2026): nama resmi SRIBHAWONO. */
-    private const POSKO_ALIASES = ['SRIBAWONO' => 'SRIBHAWONO'];
-
     /**
      * @param  array<string, array{value: string, feeders: array<string, array<string, true>>}>  $sections  section ternormalisasi
      * @param  array<string, Posko>  $poskos  nama Posko ternormalisasi
@@ -90,11 +88,7 @@ final class SectionPoskoMap
             $sections[$key]['feeders'][$feeder][self::poskoKey($row->posko_pic_raw)] = true;
         }
 
-        $poskos = [];
-        foreach (Posko::query()->where('is_active', true)->get() as $posko) {
-            $poskos[self::poskoKey($posko->nama_posko)] ??= $posko;
-            $poskos[self::poskoKey($posko->kode_posko)] ??= $posko;
-        }
+        $poskos = app(PoskoIdentityResolver::class)->index();
 
         $penyulangs = [];
         foreach (Penyulang::query()->where('is_active', true)->get() as $penyulang) {
@@ -235,8 +229,6 @@ final class SectionPoskoMap
 
     private static function poskoKey(?string $value): string
     {
-        $key = mb_strtoupper(trim((string) preg_replace('/\s+/u', ' ', (string) $value)));
-
-        return self::POSKO_ALIASES[$key] ?? $key;
+        return PoskoIdentity::canonicalToken($value);
     }
 }
