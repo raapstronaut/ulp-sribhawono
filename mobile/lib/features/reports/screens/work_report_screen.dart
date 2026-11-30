@@ -74,6 +74,9 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
   final _after = TextEditingController();
   String? _beforeError;
   String? _afterError;
+
+  /// ROW: galat panjang gabungan kondisi + catatan draf lama.
+  String? _legacyNoteError;
   final _quantity = TextEditingController();
   String? _quantityError;
   final _notes = TextEditingController();
@@ -323,6 +326,14 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     final afterError = _needsRowCondition
         ? RowCondition.validate(_after.text, RowCondition.afterLabel)
         : null;
+    final legacyNoteError =
+        _needsRowCondition && beforeError == null && afterError == null
+        ? RowCondition.validateTotal(
+            before: _before.text,
+            after: _after.text,
+            note: _notes.text,
+          )
+        : null;
     final quantity = int.tryParse(_quantity.text.trim());
     final quantityError =
         _needsQuantity && (quantity == null || quantity < 1 || quantity > 1000)
@@ -336,6 +347,7 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       _personnelError = personnelError;
       _beforeError = beforeError;
       _afterError = afterError;
+      _legacyNoteError = legacyNoteError;
       _quantityError = quantityError;
       _occurredError = occurredError;
     });
@@ -344,6 +356,7 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
         personnelError != null ||
         beforeError != null ||
         afterError != null ||
+        legacyNoteError != null ||
         quantityError != null ||
         occurredError != null) {
       return;
@@ -366,7 +379,11 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
           occurredAt: occurredAt,
           installedQuantity: _needsQuantity ? quantity : null,
           notes: _needsRowCondition
-              ? RowCondition.compose(before: _before.text, after: _after.text)
+              ? RowCondition.compose(
+                  before: _before.text,
+                  after: _after.text,
+                  note: _notes.text,
+                )
               : _notes.text,
         ),
       );
@@ -527,6 +544,33 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
             ),
             const SizedBox(height: 12),
             if (_needsRowCondition) ...[
+              // Draf versi lama hanya punya satu catatan: ditampilkan dan
+              // ikut dikirim, tidak dipecah otomatis menjadi kondisi.
+              if (_notes.text.trim().isNotEmpty) ...[
+                _Section(
+                  title: 'Catatan dari draf sebelumnya',
+                  errorText: _legacyNoteError,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Draf ini dibuat sebelum ada isian kondisi sebelum/'
+                        'sesudah. Catatan tetap disimpan dan ikut dikirim. '
+                        'Lengkapi kondisi di bawah sesuai keadaan lapangan.',
+                        style: AppText.caption,
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: const ValueKey('row_legacy_note'),
+                        controller: _notes,
+                        maxLines: 3,
+                        maxLength: RowCondition.notesMaxLength,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
               _Section(
                 title: '${RowCondition.beforeLabel} *',
                 errorText: _beforeError,

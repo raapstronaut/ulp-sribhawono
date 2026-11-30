@@ -27,6 +27,34 @@ class RowCondition {
     return null;
   }
 
-  static String compose({required String before, required String after}) =>
-      '$beforeLabel: ${before.trim()}\n$afterLabel: ${after.trim()}';
+  static const noteLabel = 'Catatan';
+
+  /// Batas kolom `notes` server.
+  static const notesMaxLength = 2000;
+
+  /// [note]: catatan bebas dari draf versi lama (sebelum ada isian
+  /// sebelum/sesudah). Tidak dibuang dan tidak dipecah otomatis menjadi
+  /// kondisi, karena isinya tidak bisa dipisahkan dengan pasti.
+  static String compose({
+    required String before,
+    required String after,
+    String note = '',
+  }) => [
+    '$beforeLabel: ${before.trim()}',
+    '$afterLabel: ${after.trim()}',
+    if (note.trim().isNotEmpty) '$noteLabel: ${note.trim()}',
+  ].join('\n');
+
+  /// Galat bila gabungan melebihi batas `notes` server.
+  static String? validateTotal({
+    required String before,
+    required String after,
+    String note = '',
+  }) {
+    final length = compose(before: before, after: after, note: note).length;
+    return length > notesMaxLength
+        ? 'Kondisi dan catatan terlalu panjang ($length dari maks. '
+              '$notesMaxLength karakter). Ringkas catatan lama.'
+        : null;
+  }
 }
