@@ -33,7 +33,7 @@ Lokasi: tab **`SECTION_PIC_RAW`** pada spreadsheet `MASTER_DATA` (ID di `GOOGLE_
 |---|---|
 | `PENYULANG` | Salah satu dari 16 Penyulang master aktif. Kapital, spasi tepi, dan titik di akhir tidak berpengaruh. Alias terkonfirmasi: `TANGGAMUS` → `TANGGAMUS 2`. Bila kosong, baris memakai Penyulang terakhir di atasnya (*fill-down*). Baris sebelum Penyulang pertama diabaikan. |
 | `PEMUTUS` | Nama Section unik di ULP. Section yang sama tidak boleh dicatat pada dua Penyulang. Kapital dan spasi ganda tidak berpengaruh. Nilai kosong, `-`, dan `DUMMY` diabaikan. |
-| `POSKO PIC` | Tepat satu Posko master aktif (nama atau kode). Alias terkonfirmasi: `SRIBAWONO` → `SRIBHAWONO`. Section yang sama boleh muncul di beberapa baris asalkan POSKO PIC-nya sama. |
+| `POSKO PIC` | Tepat satu Posko master aktif: nama/kode legacy, nama SPS eksplisit, atau external code PSK setelah mapping V2C.1 terverifikasi. Alias terkonfirmasi: `SRIBAWONO` → `SRIBHAWONO`. Section yang sama boleh muncul di beberapa baris asalkan POSKO PIC-nya sama. |
 
 Contoh:
 
@@ -67,7 +67,7 @@ Posko aktif tanpa satu pun Section terverifikasi tetap mendapat sesi PASILA seti
    ```
    php artisan pasila:section-references --file=/path/calon-section.csv
    ```
-   Perintah ini mencetak Section terverifikasi per Posko, referensi yang ditahan beserta alasannya, dan Posko yang belum memiliki Section, lalu baris ringkasan `SECTION_REFERENCES ...`. Tidak ada data yang diimport.
+   Perintah ini mencetak Section terverifikasi per Posko, referensi yang ditahan beserta alasannya, dan Posko yang belum memiliki Section, lalu baris ringkasan `SECTION_REFERENCES status=...`. Statusnya `DEFERRED_MASTER_MISSING`, `VERIFIED`, `HELD`, atau `CONFLICT`. Tidak ada data yang diimport.
 2. **Perbaiki** baris yang ditahan sampai daftar ditahan kosong atau memang disengaja.
 3. **Isi tab `SECTION_PIC_RAW`** di spreadsheet dengan isi yang sudah lolos validasi. Ini dikerjakan pemilik data; pengembang tidak mengubah Google Sheets.
 4. **Import hanya tab Section** (perlu persetujuan bila targetnya production):
@@ -80,6 +80,8 @@ Posko aktif tanpa satu pun Section terverifikasi tetap mendapat sesi PASILA seti
    ```
    php artisan pasila:section-references
    ```
+
+Bila `MASTER_POSKO` V2C.1 telah diimport, mapping wajib direkonsiliasi sebelum core sync. Lihat `MASTER_POSKO_V2C1_CONTRACT.md`; core sync menolak staging MASTER_POSKO dengan mapping yang belum lengkap.
 
 ### Pengaman importer untuk `SECTION_PIC_RAW`
 

@@ -2,30 +2,24 @@
 
 namespace App\Console\Commands;
 
+use App\Models\MasterPoskoSourceRow;
 use App\Models\Penyulang;
 use App\Models\Posko;
+use App\Models\PoskoExternalIdentifier;
 use App\Models\SectionPicSourceRow;
+use App\Services\Topology\PoskoIdentityReconciler;
+use App\Services\Topology\PoskoIdentityResolver;
 use App\Support\PenyulangName;
+use App\Support\PoskoIdentity;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class SyncCoreTopologyMasters extends Command
 {
     protected $signature = 'topology:sync-core-masters';
 
     protected $description = 'Sinkronisasi core master data (Posko, Penyulang, dan relasi Many-to-Many Posko ↔ Penyulang) dari staging SECTION_PIC_RAW';
-
-    /**
-     * 6 Posko Resmi ULP Sribhawono.
-     */
-    public const OFFICIAL_POSKOS = [
-        'SRIBHAWONO' => 'SRIBHAWONO',
-        'PUGUNG' => 'PUGUNG',
-        'JABUNG' => 'JABUNG',
-        'PASIR SAKTI' => 'PASIR SAKTI',
-        'WAY JEPARA' => 'WAY JEPARA',
-        'TRIDATU' => 'TRIDATU',
-    ];
 
     /**
      * 16 Canonical Feeder Resmi ULP Sribhawono.
@@ -105,24 +99,43 @@ class SyncCoreTopologyMasters extends Command
             ];
         }
 
+        if (Schema::hasTable('master_posko_source_rows') && MasterPoskoSourceRow::query()->exists()) {
+            $mappingCount = PoskoExternalIdentifier::query()
+                ->where('source_system', PoskoIdentity::SOURCE_SYSTEM)
+                ->count();
+            $identityCheck = app(PoskoIdentityReconciler::class)->dryRun();
+            if ($mappingCount !== count(PoskoIdentity::DEFINITIONS) || ! $identityCheck['success']) {
+                return [
+                    'success' => false,
+                    'message' => 'MASTER_POSKO sudah diimport tetapi mapping belum lengkap atau konflik. Jalankan topology:reconcile-posko-identities (dry-run), lalu --apply sebelum core sync.',
+                    'poskos_synced' => [],
+                    'penyulangs_synced' => [],
+                    'mappings_synced' => [],
+                    'blank_posko_rows' => [],
+                    'unknown_posko_rows' => [],
+                    'unknown_feeder_rows' => [],
+                    'unresolved_feeder_rows' => [],
+                ];
+            }
+        }
+
         return DB::transaction(function () use ($rawRows) {
             // ─── 2. Upsert 6 Master Posko Resmi (Update-Safe, UUID Tetap) ───
-            $poskoMap = [];
             $poskosSynced = [];
 
-            foreach (self::OFFICIAL_POSKOS as $code => $name) {
-                $posko = Posko::query()->updateOrCreate(
+            foreach (PoskoIdentity::officialPoskos() as $code => $name) {
+                $posko = Posko::query()->firstOrCreate(
                     ['kode_posko' => $code],
                     ['nama_posko' => $name, 'is_active' => true]
                 );
 
-                $poskoMap[$code] = $posko;
                 $poskosSynced[] = [
                     'id' => (string) $posko->id,
                     'kode' => $posko->kode_posko,
                     'nama' => $posko->nama_posko,
                 ];
             }
+            $poskoIndex = app(PoskoIdentityResolver::class)->index();
 
             // ─── 3. Parse Staging Rows: Fill-Down + Whitelist Validation ───
             $currentFeeder = null;
@@ -181,8 +194,8 @@ class SyncCoreTopologyMasters extends Command
                     continue;
                 }
 
-                $normalizedPosko = mb_strtoupper($rawPosko);
-                if (! isset(self::OFFICIAL_POSKOS[$normalizedPosko])) {
+                $resolvedPosko = $poskoIndex[PoskoIdentity::canonicalToken($rawPosko)] ?? null;
+                if ($resolvedPosko === null) {
                     $unknownPoskoRows[] = [
                         'row_number' => $row->source_row_number,
                         'feeder' => $canonicalFeeder,
@@ -196,7 +209,8 @@ class SyncCoreTopologyMasters extends Command
 
                 $validPairs[] = [
                     'feeder' => $canonicalFeeder,
-                    'posko' => self::OFFICIAL_POSKOS[$normalizedPosko],
+                    'posko' => $resolvedPosko->nama_posko,
+                    'posko_id' => (string) $resolvedPosko->id,
                 ];
             }
 
@@ -234,8 +248,8 @@ class SyncCoreTopologyMasters extends Command
                 $fdr = $pair['feeder'];
                 $psk = $pair['posko'];
 
-                if (isset($penyulangMap[$fdr], $poskoMap[$psk])) {
-                    $poskoId = (string) $poskoMap[$psk]->id;
+                if (isset($penyulangMap[$fdr])) {
+                    $poskoId = $pair['posko_id'];
                     $feederToPoskoIds[$fdr][$poskoId] = true;
 
                     $pairKey = "{$fdr}|{$psk}";

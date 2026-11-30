@@ -200,7 +200,7 @@ class CoreTopologyMasterSyncTest extends TestCase
 
     // ─── 8. Existing Masters Updated Without Changing UUIDs ──────────────
 
-    public function test_existing_posko_and_penyulang_updated_without_changing_uuid(): void
+    public function test_existing_posko_identity_is_preserved_and_penyulang_remains_update_safe(): void
     {
         // Pre-create Posko and Penyulang with specific UUID and old name/status
         $existingPosko = Posko::create([
@@ -233,9 +233,10 @@ class CoreTopologyMasterSyncTest extends TestCase
         $this->assertSame($poskoIdBefore, (string) $existingPosko->id);
         $this->assertSame($penyulangIdBefore, (string) $existingPenyulang->id);
 
-        // Fields must be update-safely synced
-        $this->assertSame('SRIBHAWONO', $existingPosko->nama_posko);
-        $this->assertTrue($existingPosko->is_active);
+        // V2C.1: core sync must not overwrite Posko identity or operational status.
+        $this->assertSame('Nama Lama', $existingPosko->nama_posko);
+        $this->assertFalse($existingPosko->is_active);
+        // Penyulang behavior is unchanged by V2C.1.
         $this->assertSame('JAIPONG', $existingPenyulang->nama_penyulang);
         $this->assertTrue($existingPenyulang->is_active);
 

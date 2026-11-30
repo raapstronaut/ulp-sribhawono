@@ -9,6 +9,8 @@
 
 # 1. Baca ini pertama
 
+**Addendum lokal 30 November 2026 — MASTER_DATA V2C.1:** staging `MASTER_POSKO`, external identifier Posko, resolver terpusat, rekonsiliasi dry-run/apply, dan status verifikasi Section telah diimplementasikan pada branch checkpoint. Kode mempertahankan UUID/kode/nama/status Posko existing dan tidak mengubah authority `SECTION_PIC_RAW`. Implementasi ini belum dijalankan pada PostgreSQL atau database operasional dan belum boleh diklaim production-ready. Kontrak: `docs/MASTER_POSKO_V2C1_CONTRACT.md`.
+
 Dokumen v2 di histori Git sudah superseded; keputusan terbaru v3 mengungguli narasi lama. Rujuk spesifikasi aktif v3: PRD, DESIGN_BRIEF, TECHNICAL_SPEC, DATA_MODEL, API_CONTRACT, OFFLINE_SYNC_SPEC, IMPLEMENTATION_PLAN. Jangan ubah FINAL_AUDIT_REPORT.md karena laporan masa lalu.
 
 **Larangan revived:** HARSUS executor P0, POSKO tanpa P0, P0 tidak terkait PASILA, hard threshold >3 trip per bulan, manual-only offline submit, Google Maps sebagai web map utama, POSKO sebagai satu-satunya pemegang WO, data FCO terpisah masih wajib diminta tanpa audit KEYPOINT.

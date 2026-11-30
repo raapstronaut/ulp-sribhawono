@@ -417,7 +417,7 @@ class PasilaSessionTest extends OperationsTestCase
     {
         $this->assertSame(0, Artisan::call('pasila:section-references'));
         $output = Artisan::output();
-        $this->assertStringContainsString('SECTION_REFERENCES section=8 terverifikasi=3 ditahan=5 posko_tanpa_section=2', $output);
+        $this->assertStringContainsString('SECTION_REFERENCES status=CONFLICT section=8 terverifikasi=3 ditahan=5 posko_tanpa_section=2', $output);
         $this->assertStringContainsString('Posko aktif tanpa Section terverifikasi: JABUNG, SRIBHAWONO', $output);
         $this->assertStringContainsString(SectionPoskoMap::REASON_POSKO_AMBIGU, $output);
 
@@ -427,7 +427,7 @@ class PasilaSessionTest extends OperationsTestCase
         $this->assertSame(0, Artisan::call('pasila:section-references', ['--file' => $file]));
         $output = Artisan::output();
         $this->assertStringContainsString('3 baris data; tidak diimport', $output);
-        $this->assertStringContainsString('SECTION_REFERENCES section=3 terverifikasi=3 ditahan=0 posko_tanpa_section=2', $output);
+        $this->assertStringContainsString('SECTION_REFERENCES status=VERIFIED section=3 terverifikasi=3 ditahan=0 posko_tanpa_section=2', $output);
         $this->assertStringContainsString('Posko aktif tanpa Section terverifikasi: SRIBHAWONO, WAY JEPARA', $output);
 
         foreach (["PEMUTUS,PENYULANG,POSKO PIC\nLBSM X,REOG,PUGUNG\n", "Penyulang,Pemutus,Posko PIC\nREOG,LBSM X,PUGUNG\n", "PENYULANG,PEMUTUS,POSKO PIC,CATATAN\nREOG,LBSM X,PUGUNG,-\n"] as $invalid) {
@@ -443,7 +443,7 @@ class PasilaSessionTest extends OperationsTestCase
     public function test_source_import_rejects_an_unknown_only_sheet_before_reading_google(): void
     {
         $this->assertSame(1, Artisan::call('sources:import', ['--only' => ['SECTION_PIC']]));
-        $this->assertStringContainsString('Sheet tidak dikenal untuk --only: SECTION_PIC. Pilihan: ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW.', Artisan::output());
+        $this->assertStringContainsString('Sheet tidak dikenal untuk --only: SECTION_PIC. Pilihan: ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, MASTER_POSKO.', Artisan::output());
     }
 
     /**

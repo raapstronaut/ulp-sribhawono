@@ -3,21 +3,28 @@
 namespace App\Console\Commands;
 
 use App\Models\AssetSourceRow;
+use App\Models\MasterPoskoSourceRow;
+use App\Models\PasilaSession;
+use App\Models\Penyulang;
+use App\Models\Posko;
 use App\Models\SectionPicSourceRow;
 use App\Models\VegetasiSourceRow;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\GoogleSheetValues;
+use App\Services\Topology\MasterPoskoSnapshot;
+use App\Services\Topology\SectionReferenceStatus;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class ImportSourceSheets extends Command
 {
     protected $signature = 'sources:import
                             {--replace : Hapus data staging lama sebelum import; wajib bila staging tujuan sudah berisi}
-                            {--only=* : Hanya sheet tertentu (ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW); default semua}
+                            {--only=* : Hanya sheet tertentu (ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW, MASTER_POSKO); default semua}
                             {--asset-expected-rows= : Jumlah baris ASSET_RAW V2 yang diverifikasi secara independen}';
 
-    protected $description = 'Import ASSET_RAW, VEGETASI_RAW, SECTION_PIC_RAW dari Google Sheets ke PostgreSQL';
+    protected $description = 'Import source snapshot yang disetujui dari Google Sheets ke staging PostgreSQL';
 
     private const ASSET_V2_EXTRA_HEADERS = [
         'ID_GI', 'NAMA_GI', 'ID_JTM', 'KODE_ULP', 'UP3',
@@ -148,6 +155,13 @@ class ImportSourceSheets extends Command
                 ],
                 // Source file may have leading blank rows before the header row.
                 'skip_leading_blanks' => true,
+            ],
+            [
+                'sheet' => 'MASTER_POSKO',
+                'model' => MasterPoskoSourceRow::class,
+                'column_count' => 3,
+                'headers' => ['POSKO_ID', 'POSKO', 'STATUS'],
+                'db_columns' => ['posko_id_raw', 'posko_raw', 'status_raw'],
             ],
         ];
     }
@@ -312,6 +326,18 @@ class ImportSourceSheets extends Command
         $totalSourceRows = count($allRows);
         $totalToImport = count($buffer);
 
+        if ($modelClass === MasterPoskoSourceRow::class) {
+            $validation = app(MasterPoskoSnapshot::class)->validate($buffer);
+            if (! $validation['valid']) {
+                $this->error('Snapshot MASTER_POSKO ditolak sebelum penulisan:');
+                foreach ($validation['errors'] as $error) {
+                    $this->line('  - '.$error);
+                }
+
+                return false;
+            }
+        }
+
         if ($assetV2 && $totalToImport !== $assetExpectedRows) {
             $this->error("ASSET_RAW V2 jumlah baris tidak sesuai: expected {$assetExpectedRows}, actual {$totalToImport}.");
 
@@ -402,8 +428,16 @@ class ImportSourceSheets extends Command
             ->whereNotNull('posko')
             ->mapWithKeys(fn (array $entry) => [$entry['section'].' ('.$entry['penyulang'].')' => $entry['posko']->nama_posko])
             ->all();
-        $before = $verified(SectionPoskoMap::load());
-        $after = $verified(SectionPoskoMap::fromRows(array_map(fn (array $row) => (object) $row, $buffer)));
+        $beforeMap = SectionPoskoMap::load();
+        $afterMap = SectionPoskoMap::fromRows(array_map(fn (array $row) => (object) $row, $buffer));
+        $before = $verified($beforeMap);
+        $after = $verified($afterMap);
+
+        if (! Posko::query()->where('is_active', true)->exists() || ! Penyulang::query()->where('is_active', true)->exists()) {
+            $this->warn('SECTION_REFERENCES status=DEFERRED_MASTER_MISSING; snapshot disimpan tetapi belum dapat diverifikasi sampai master Posko dan Penyulang tersedia.');
+
+            return true;
+        }
 
         if ($after === [] && $before !== []) {
             $this->error('Isi SECTION_PIC_RAW baru tidak menghasilkan satu pun Section terverifikasi; '.count($before).' referensi lama dipertahankan. Validasi dulu dengan: php artisan pasila:section-references --file=<berkas.csv>');
@@ -411,7 +445,8 @@ class ImportSourceSheets extends Command
             return false;
         }
 
-        $this->line('Section terverifikasi: sebelum '.count($before).', sesudah '.count($after).'.');
+        $status = SectionReferenceStatus::classify($afterMap);
+        $this->line("SECTION_REFERENCES status={$status}; Section terverifikasi: sebelum ".count($before).', sesudah '.count($after).'.');
         foreach (array_diff_key($before, $after) as $section => $posko) {
             $this->warn("  Tidak lagi terverifikasi: {$section}, sebelumnya Posko {$posko}");
         }
@@ -419,6 +454,24 @@ class ImportSourceSheets extends Command
             if ($before[$section] !== $posko) {
                 // Hanya ASCII: keluaran CLI di lingkungan ini membuang karakter non-ASCII seperti panah.
                 $this->warn("  Berganti Posko: {$section}, dari {$before[$section]} ke {$posko}");
+            }
+        }
+
+        if (Schema::hasTable('pasila_sessions')) {
+            $activeConflicts = PasilaSession::query()
+                ->where('status', PasilaSession::STATUS_DIBUKA)
+                ->whereNotNull('section_key')
+                ->get(['code', 'posko_id', 'section_key', 'section_name'])
+                ->filter(function (PasilaSession $session) use ($afterMap): bool {
+                    $entry = $afterMap->entry($session->section_key);
+
+                    return $entry === null || (string) $entry['posko']?->id !== (string) $session->posko_id;
+                });
+            if ($activeConflicts->isNotEmpty()) {
+                $this->warn('Konflik sesi PASILA aktif: '.$activeConflicts->count().' sesi tetap menyimpan histori lama dan wajib ditinjau; import tidak menulis ulang sesi/WO/P0.');
+                foreach ($activeConflicts->take(10) as $session) {
+                    $this->warn("  Sesi {$session->code}: Section {$session->section_name} tidak lagi terverifikasi untuk Posko sesi.");
+                }
             }
         }
 

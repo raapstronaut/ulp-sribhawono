@@ -24,8 +24,10 @@
 | Staging | vegetasi_source_rows | Migration & importer (lihat SOURCE_IMPORT_RUNBOOK.md) |
 | Staging | gangguan_source_rows | Migration & importer |
 | Staging | section_pic_source_rows | Migration & importer |
+| Staging | master_posko_source_rows | Migration & importer V2C.1; snapshot tepat enam identitas SPS |
 | Staging | keypoint_source_rows | Migration & importer |
 | Master | poskos | Migration + sync |
+| Mapping identitas | posko_external_identifiers | V2C.1; external code per source ke UUID Posko, FK restrict dan unique dua arah |
 | Master | penyulangs | Migration + sync |
 | Pivot | posko_penyulang | Migration + sync |
 | Auth | users, password_reset_tokens, sessions | Default Laravel skeleton, belum RBAC final |
