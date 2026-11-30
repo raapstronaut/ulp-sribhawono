@@ -120,6 +120,89 @@
         </div>
     </section>
     {{-- AKSES-CEPAT-DASHBOARD: END --}}
+    {{-- NETWORK-INVENTORY-P3: BEGIN --}}
+    @php
+        $inventoryCards = [
+            ['label' => 'Record Tiang TM', 'value' => $inventory['poles'], 'note' => 'ASSET_RAW', 'url' => route('admin.aset.index', ['jenis' => 'TIANG_TM'])],
+            ['label' => 'Record Gardu', 'value' => $inventory['transformers'], 'note' => 'ASSET_RAW', 'url' => route('admin.aset.index', ['jenis' => 'GARDU'])],
+            ['label' => 'Penyulang Aktif', 'value' => $context['active_penyulangs'], 'note' => 'Master penyulang', 'url' => route('admin.maps.index')],
+            ['label' => 'Posko Aktif', 'value' => $context['active_poskos'], 'note' => 'Master Posko', 'url' => route('admin.pasila.index')],
+            ['label' => 'Record Vegetasi', 'value' => $inventory['vegetation'], 'note' => 'VEGETASI_RAW', 'url' => null],
+            ['label' => 'Laporan APKUK Aktif', 'value' => $apkuk['active_reports'], 'note' => 'Tidak termasuk histori dan pending', 'url' => route('admin.apkuk.index')],
+            ['label' => 'Riwayat Gangguan', 'value' => $inventory['faults'], 'note' => 'Seluruh histori tersimpan', 'url' => null],
+            ['label' => 'Record Keypoint', 'value' => $inventory['keypoints'], 'note' => 'KEYPOINT_RAW', 'url' => route('admin.maps.index')],
+        ];
+    @endphp
+
+    <section aria-labelledby="inventory-heading" class="space-y-3">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+            <div>
+                <h2 id="inventory-heading" class="text-lg font-bold text-slate-900">
+                    Inventaris Jaringan
+                </h2>
+                <p class="text-xs text-slate-500">
+                    Ringkasan seluruh data sumber yang tersimpan, tidak mengikuti filter periode pekerjaan.
+                </p>
+            </div>
+
+            <a href="{{ route('admin.aset.index') }}"
+               class="text-xs font-semibold text-blue-700 hover:underline">
+                Buka Katalog Aset
+            </a>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            @foreach ($inventoryCards as $item)
+                <article class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h3 class="text-xs font-bold text-slate-500">
+                        {{ $item['label'] }}
+                    </h3>
+
+                    <strong class="mt-2 block text-2xl font-black text-slate-900">
+                        {{ $item['value'] === null ? 'N/A' : number_format($item['value'], 0, ',', '.') }}
+                    </strong>
+
+                    <p class="mt-2 text-xs text-slate-500">
+                        {{ $item['note'] }}
+                    </p>
+
+                    @if ($item['url'])
+                        <a href="{{ $item['url'] }}"
+                           class="mt-3 inline-block text-xs font-semibold text-blue-700 hover:underline">
+                            Lihat data
+                        </a>
+                    @endif
+                </article>
+            @endforeach
+        </div>
+
+        <div class="rounded-xl border border-blue-100 bg-blue-50/60 p-4">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <p class="text-xs font-semibold text-slate-500">
+                        Total record ASSET_RAW
+                    </p>
+                    <strong class="text-2xl font-black text-blue-700">
+                        {{ $inventory['assets'] === null ? 'N/A' : number_format($inventory['assets'], 0, ',', '.') }}
+                    </strong>
+                </div>
+
+                <a href="{{ route('admin.maps.index') }}"
+                   class="rounded-lg bg-blue-700 px-4 py-2 text-xs font-bold text-white hover:bg-blue-800">
+                    Buka Peta Jaringan
+                </a>
+            </div>
+
+            <p class="mt-3 text-xs leading-5 text-slate-600">
+                Jumlah aset merupakan record sumber, bukan jumlah aset fisik
+                yang telah diverifikasi. Record TIANG_TM masih dapat mencakup
+                kandidat node jaringan. JTM belum dihitung sebelum integrasi
+                sumber segmen selesai.
+            </p>
+        </div>
+    </section>
+    {{-- NETWORK-INVENTORY-P3: END --}}
+
     {{-- 1. Monitoring harian --}}
     <section aria-labelledby="monitor-heading" class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">

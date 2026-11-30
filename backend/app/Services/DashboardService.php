@@ -81,6 +81,7 @@ class DashboardService
             'poskoStatuses' => $this->poskoStatuses($poskos, $shift, $now),
             'byPenyulang' => $this->byPenyulang(),
             'trend' => $this->trend($now),
+            'inventory' => $this->inventory(),
             'apkuk' => $this->apkuk($from),
             'gangguan' => $this->gangguan($now),
             'inspection' => $this->inspection($now),
@@ -88,6 +89,41 @@ class DashboardService
             'recentActivities' => $this->recentActivities(),
         ];
     }
+
+    /**
+     * Read-only inventory from imported source records.
+     * Staging counts are not verified physical asset counts.
+     *
+     * @return array<string, int|null>
+     */
+    private function inventory(): array
+    {
+        $schema = \Illuminate\Support\Facades\Schema::class;
+
+        $count = static fn (string $table): ?int =>
+            $schema::hasTable($table)
+                ? DB::table($table)->count()
+                : null;
+
+        $assetsReady = $schema::hasTable('asset_source_rows');
+
+        $types = $assetsReady
+            ? DB::table('asset_source_rows')
+                ->selectRaw('UPPER(TRIM(jenis_aset_raw)) AS jenis, COUNT(*) AS total')
+                ->groupByRaw('UPPER(TRIM(jenis_aset_raw))')
+                ->pluck('total', 'jenis')
+            : collect();
+
+        return [
+            'assets' => $count('asset_source_rows'),
+            'poles' => $assetsReady ? (int) ($types['TIANG_TM'] ?? 0) : null,
+            'transformers' => $assetsReady ? (int) ($types['GARDU'] ?? 0) : null,
+            'vegetation' => $count('vegetasi_source_rows'),
+            'keypoints' => $count('keypoint_source_rows'),
+            'faults' => $count('gangguans'),
+        ];
+    }
+
 
     /**
      * @return array<string, int>
