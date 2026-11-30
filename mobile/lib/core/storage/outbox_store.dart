@@ -12,6 +12,20 @@
 abstract class OutboxStore {
   /// Jumlah laporan milik [accountKey] yang belum diterima server.
   Future<int> pendingCount(String accountKey);
+
+  /// Rincian kiriman yang belum diterima server, untuk status Beranda.
+  Future<OutboxCounts> counts(String accountKey);
+}
+
+/// Kiriman belum diterima server: [waiting] akan dikirim otomatis
+/// (QUEUED/SENDING), [failed] perlu tindakan petugas (FAILED).
+class OutboxCounts {
+  const OutboxCounts({this.waiting = 0, this.failed = 0});
+
+  final int waiting;
+  final int failed;
+
+  int get total => waiting + failed;
 }
 
 /// Belum ada antrean offline (sebelum Tahap 3).
@@ -20,6 +34,9 @@ class EmptyOutboxStore implements OutboxStore {
 
   @override
   Future<int> pendingCount(String accountKey) async => 0;
+
+  @override
+  Future<OutboxCounts> counts(String accountKey) async => const OutboxCounts();
 }
 
 /// Outbox di memori, untuk tes: `{accountKey: jumlah}`.
@@ -30,4 +47,16 @@ class MemoryOutboxStore implements OutboxStore {
 
   @override
   Future<int> pendingCount(String accountKey) async => pending[accountKey] ?? 0;
+
+  /// `{accountKey: jumlah gagal}`; dihitung di dalam [pending].
+  final Map<String, int> failed = {};
+
+  @override
+  Future<OutboxCounts> counts(String accountKey) async {
+    final failedCount = failed[accountKey] ?? 0;
+    return OutboxCounts(
+      waiting: (pending[accountKey] ?? 0) - failedCount,
+      failed: failedCount,
+    );
+  }
 }

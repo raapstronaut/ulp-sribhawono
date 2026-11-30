@@ -96,6 +96,7 @@ class RoleShellState extends State<RoleShell> {
       source: _workOrders,
       onOpenWorkOrders: () => select(RoleTab.workOrder),
       onOpenPasila: () => select(RoleTab.pasila),
+      onOpenP0: () => select(RoleTab.p0),
     ),
     RoleTab.beranda => TeamHomeScreen(
       session: widget.session,

@@ -4,8 +4,16 @@ import 'package:mobile/core/api/api_client.dart';
 
 /// Read-only Work Order API for the POSKO pilot. No POST/PUT/DELETE methods.
 class WorkOrderReadError implements Exception {
-  const WorkOrderReadError(this.message, {this.sessionInvalid = false});
+  const WorkOrderReadError(
+    this.message, {
+    this.sessionInvalid = false,
+    this.offline = false,
+  });
   final String message;
+
+  /// Server tidak terjangkau (timeout / koneksi putus). Layar boleh
+  /// menampilkan data terakhir yang tersimpan di HP.
+  final bool offline;
 
   /// Token tidak berlaku (401) atau akun dinonaktifkan (403 `errors.auth`):
   /// sesi harus diakhiri dan pengguna kembali ke Login.
@@ -149,35 +157,8 @@ class WorkOrderReadApi {
   ]) async {
     try {
       return await _api.get(path, token: token, query: query, parse: parse);
-    } on ApiHttpException catch (e) {
-      throw WorkOrderReadError(
-        switch (e.kind) {
-          ApiErrorKind.unauthorized => 'Sesi berakhir. Silakan login ulang.',
-          ApiErrorKind.accountDisabled => e.message,
-          ApiErrorKind.forbidden ||
-          ApiErrorKind.notFound => 'Data tidak tersedia untuk akun POSKO ini.',
-          ApiErrorKind.server => 'Server Laravel sedang mengalami masalah.',
-          ApiErrorKind.tooManyRequests => e.message,
-          _ => 'Permintaan gagal (HTTP ${e.statusCode}).',
-        },
-        sessionInvalid:
-            e.kind == ApiErrorKind.unauthorized ||
-            e.kind == ApiErrorKind.accountDisabled,
-      );
-    } on ApiConfigException catch (e) {
-      throw WorkOrderReadError(e.message);
-    } on ApiTimeoutException {
-      throw const WorkOrderReadError('Koneksi timeout. Coba muat ulang.');
-    } on ApiConnectionException {
-      throw const WorkOrderReadError(
-        'Tidak bisa menghubungi Laravel. Periksa server, alamat API, dan CORS jika memakai Edge.',
-      );
-    } on ApiFormatException {
-      throw const WorkOrderReadError('Format respons Work Order tidak sesuai.');
-    } on WorkOrderReadError {
-      rethrow;
-    } on Exception {
-      throw const WorkOrderReadError('Gagal membaca Work Order dari Laravel.');
+    } on Object catch (e) {
+      throw readErrorFrom(e);
     }
   }
 
@@ -249,3 +230,36 @@ double? _asDouble(Object? value) =>
 int _asInt(Object? value, int fallback) => value is num
     ? value.toInt()
     : int.tryParse(value?.toString() ?? '') ?? fallback;
+
+/// Menerjemahkan galat [ApiClient] menjadi pesan untuk petugas. Dipakai
+/// semua pembaca data lapangan (WO, PASILA, P0).
+WorkOrderReadError readErrorFrom(Object e) => switch (e) {
+  WorkOrderReadError() => e,
+  ApiHttpException() => WorkOrderReadError(
+    switch (e.kind) {
+      ApiErrorKind.unauthorized => 'Sesi berakhir. Silakan login ulang.',
+      ApiErrorKind.accountDisabled => e.message,
+      ApiErrorKind.forbidden ||
+      ApiErrorKind.notFound => 'Data tidak tersedia untuk akun POSKO ini.',
+      ApiErrorKind.server => 'Server Laravel sedang mengalami masalah.',
+      ApiErrorKind.tooManyRequests => e.message,
+      _ => 'Permintaan gagal (HTTP ${e.statusCode}).',
+    },
+    sessionInvalid:
+        e.kind == ApiErrorKind.unauthorized ||
+        e.kind == ApiErrorKind.accountDisabled,
+  ),
+  ApiConfigException() => WorkOrderReadError(e.message),
+  ApiTimeoutException() => const WorkOrderReadError(
+    'Koneksi timeout. Coba muat ulang.',
+    offline: true,
+  ),
+  ApiConnectionException() => const WorkOrderReadError(
+    'Tidak bisa menghubungi Laravel. Periksa server, alamat API, dan CORS jika memakai Edge.',
+    offline: true,
+  ),
+  ApiFormatException() => const WorkOrderReadError(
+    'Format respons dari server tidak sesuai.',
+  ),
+  _ => const WorkOrderReadError('Gagal membaca data dari Laravel.'),
+};

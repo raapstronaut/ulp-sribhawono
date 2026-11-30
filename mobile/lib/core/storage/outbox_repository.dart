@@ -558,4 +558,29 @@ class SqliteOutboxStore implements OutboxStore {
   @override
   Future<int> pendingCount(String accountKey) =>
       OutboxRepository(_local, accountKey).pendingCount();
+
+  @override
+  Future<OutboxCounts> counts(String accountKey) async {
+    final db = await _local.database;
+    final rows = await db.rawQuery(
+      'SELECT state, COUNT(*) AS n FROM outbox WHERE owner_key = ? '
+      "AND state NOT IN ('ACKNOWLEDGED', 'SUPERSEDED') GROUP BY state",
+      [accountKey],
+    );
+    var waiting = 0;
+    var failed = 0;
+    for (final row in rows) {
+      final n = row['n']! as int;
+      final state = OutboxState.values.firstWhere(
+        (s) => s.code == row['state'],
+        orElse: () => OutboxState.actionRequired,
+      );
+      if (state.submissionStatus == SubmissionStatus.failed) {
+        failed += n;
+      } else {
+        waiting += n;
+      }
+    }
+    return OutboxCounts(waiting: waiting, failed: failed);
+  }
 }

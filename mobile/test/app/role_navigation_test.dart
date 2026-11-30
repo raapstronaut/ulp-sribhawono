@@ -201,8 +201,7 @@ void main() {
       (tester) async {
         await _pumpShell(tester, 'POSKO');
 
-        await tester.ensureVisible(find.text('WO APKUK'));
-        await tester.tap(find.text('WO APKUK'));
+        await tester.tap(find.text('Aktif'));
         await tester.pumpAndSettle();
         expect(
           tester.state<RoleShellState>(find.byType(RoleShell)).currentTab,
@@ -211,11 +210,21 @@ void main() {
         expect(find.byTooltip('Kembali ke beranda'), findsNothing);
 
         await _tapTab(tester, 'Beranda');
-        await tester.ensureVisible(find.text('PASILA & P0'));
-        await tester.tap(find.text('PASILA & P0'));
+        // Kartu PASILA (ikon lokasi; ikon tab PASILA berbeda).
+        await tester.ensureVisible(find.byIcon(Icons.location_on_outlined));
+        await tester.tap(find.byIcon(Icons.location_on_outlined));
         await tester.pumpAndSettle();
         expect(find.byType(FeaturePendingTab), findsOneWidget);
         expect(find.text('PASILA belum tersedia'), findsOneWidget);
+
+        await _tapTab(tester, 'Beranda');
+        await tester.ensureVisible(find.text('P0 selesai'));
+        await tester.tap(find.text('P0 selesai'));
+        await tester.pumpAndSettle();
+        expect(
+          tester.state<RoleShellState>(find.byType(RoleShell)).currentTab,
+          RoleTab.p0,
+        );
       },
     );
 

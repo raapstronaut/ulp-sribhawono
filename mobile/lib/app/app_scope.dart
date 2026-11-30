@@ -17,6 +17,8 @@ import 'package:mobile/core/sync/sync_controller.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/reports/data/report_submitter.dart';
+import 'package:mobile/features/posko/data/dashboard_snapshot_store.dart';
+import 'package:mobile/features/posko/data/posko_ops_source.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 
 /// Semua dependensi aplikasi di satu tempat: API, repository, penyimpanan.
@@ -36,7 +38,12 @@ class AppServices {
     LocalDatabase? local,
     OutboxMediaStore? outboxMedia,
     SyncController? sync,
-  }) : local = local ?? LocalDatabase(),
+    PoskoOpsSource Function(String token)? poskoOpsFor,
+    DashboardSnapshotStore? dashboardSnapshots,
+  }) : poskoOpsFor = poskoOpsFor ?? ApiPoskoOpsSource.new,
+       dashboardSnapshots =
+           dashboardSnapshots ?? MemoryDashboardSnapshotStore(),
+       local = local ?? LocalDatabase(),
        outboxMedia = outboxMedia ?? OutboxMediaStore(),
        sync = sync ?? SyncController.disabled(),
        photos = photos ?? PhotoStore(),
@@ -56,6 +63,7 @@ class AppServices {
       local: local,
       outbox: SqliteOutboxStore(local),
       outboxMedia: media,
+      dashboardSnapshots: SqliteDashboardSnapshotStore(local),
       sync: SyncController(
         engine: OutboxSyncEngine(
           local: local,
@@ -104,6 +112,12 @@ class AppServices {
   /// Repository WO untuk token sesi yang sedang login. Dibuat ulang per
   /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.
   final WorkOrderSource Function(String token) workOrdersFor;
+
+  /// PASILA dan P0 Posko tim (`GET /pasila`, `GET /p0`).
+  final PoskoOpsSource Function(String token) poskoOpsFor;
+
+  /// Angka Beranda terakhir dari server, untuk tampilan offline.
+  final DashboardSnapshotStore dashboardSnapshots;
 
   /// Pengelola sesi. [authOverride] dipakai layar yang menerima auth lewat
   /// parameter (tes).
