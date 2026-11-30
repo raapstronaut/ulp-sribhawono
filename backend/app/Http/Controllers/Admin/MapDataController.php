@@ -8,6 +8,7 @@ use App\Support\OperationalArea;
 use App\Support\PenyulangName;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Data read-only untuk Peta Jaringan Admin. Tidak melakukan geocoding/tebakan lokasi.
@@ -20,6 +21,14 @@ use Illuminate\Support\Facades\DB;
  */
 class MapDataController extends Controller
 {
+    public function showKeypoint(string $keypoint): \Illuminate\View\View
+    {
+        $point = DB::table('keypoints')->where('id', $keypoint)->first();
+        abort_if($point === null, 404);
+
+        return view('admin.maps.keypoint-detail', ['point' => $point]);
+    }
+
     public function index(): JsonResponse
     {
         $feeder = fn (?string $raw): array => ['penyulang' => PenyulangName::canonical($raw) ?: null, 'penyulang_sumber' => $raw];
@@ -53,6 +62,7 @@ class MapDataController extends Controller
                 'latitude' => (float) $point->latitude,
                 'longitude' => (float) $point->longitude,
                 'note' => $point->note,
+                'detail_url' => route('admin.maps.keypoint.show', $point->id, false),
             ])
             ->values();
 
@@ -86,6 +96,7 @@ class MapDataController extends Controller
                 'status' => $point->status,
                 'kurang_bh' => $point->kurang_bh,
                 'terpasang_bh' => $point->terpasang_bh,
+                'detail_url' => route('admin.apkuk.show', $point->id, false),
                 'latitude' => (float) $point->latitude,
                 'longitude' => (float) $point->longitude,
             ])
@@ -133,12 +144,48 @@ class MapDataController extends Controller
             ->values();
         $apkukInvalid = $apkukIssues->reject(fn ($point) => isset($pending[(int) $point->id]))->count();
 
+        // Inventory snapshot only; no inferred feeder or permanent asset identity.
+        $assets = [];
+        $assetTotal = 0;
+        $assetUnmapped = 0;
+        if (Schema::hasTable('asset_source_rows')) {
+            foreach (DB::table('asset_source_rows')->select(['id', 'id_aset_raw', 'nama_aset_raw', 'jenis_aset_raw', 'penyulang_raw', 'latitude_raw', 'longitude_raw', 'status_raw', 'section_raw', 'posko_raw'])->orderBy('id')->cursor() as $asset) {
+                $type = strtoupper(trim((string) $asset->jenis_aset_raw));
+                if (!in_array($type, ['TIANG_TM', 'GARDU'], true)) {
+                    continue;
+                }
+                $assetTotal++;
+                if (!is_numeric($asset->latitude_raw) || !is_numeric($asset->longitude_raw)
+                    || OperationalArea::issue((float) $asset->latitude_raw, (float) $asset->longitude_raw) !== null) {
+                    $assetUnmapped++;
+                    continue;
+                }
+                $assets[] = [
+                    'id' => (string) $asset->id,
+                    'source_id' => $asset->id_aset_raw,
+                    'nama' => $asset->nama_aset_raw,
+                    'jenis' => $type,
+                    ...$feeder($asset->penyulang_raw),
+                    'latitude' => (float) $asset->latitude_raw,
+                    'longitude' => (float) $asset->longitude_raw,
+                    'status' => $asset->status_raw,
+                    'section_raw' => $asset->section_raw,
+                    'posko_raw' => $asset->posko_raw,
+                    'detail_url' => route('admin.aset.show', $asset->id, false),
+                ];
+            }
+        }
+
         return response()->json([
+            'assets' => $assets,
             'keypoints' => $keypoints,
             'apkuks' => $apkuks,
             'gangguans' => $gangguans,
             'coordinate_issues' => $coordinateIssues,
             'meta' => [
+                'asset_total' => $assetTotal,
+                'asset_mapped' => count($assets),
+                'asset_unmapped' => $assetUnmapped,
                 'keypoint_mapped' => $keypoints->count(),
                 'keypoint_invalid_coordinates' => $keypointIssues->count(),
                 'apkuk_active_total' => $apkukTotal,

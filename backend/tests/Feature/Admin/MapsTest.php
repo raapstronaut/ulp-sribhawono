@@ -95,12 +95,41 @@ class MapsTest extends TestCase
             ->assertJsonPath('apkuks.0.no_tiang', 'F.REOG.000001');
     }
 
+    public function test_asset_markers_use_source_feeder_and_valid_coordinates(): void
+    {
+        foreach ([
+            ['TIANG_TM', 'F.JATILAN.TEST', '-5.22406', '105.53967'],
+            ['GARDU', 'PG TEST', '-5.24', '105.49'],
+            ['TIANG_TM', 'INVALID', '-5.2', '0'],
+            ['TIANG_TM', 'NOGPS', null, null],
+        ] as $i => [$type, $name, $lat, $lon]) {
+            \App\Models\AssetSourceRow::query()->create([
+                'id_aset_raw' => 'ASSET-'.$i, 'nama_aset_raw' => $name,
+                'jenis_aset_raw' => $type, 'penyulang_raw' => 'BAUNG 2',
+                'latitude_raw' => $lat, 'longitude_raw' => $lon,
+                'source_row_number' => $i + 2, 'imported_at' => now(),
+            ]);
+        }
+        $this->actingAs(User::factory()->admin()->create())->getJson('/admin/maps/data')
+            ->assertOk()->assertJsonCount(2, 'assets')
+            ->assertJsonPath('meta.asset_total', 4)
+            ->assertJsonPath('meta.asset_mapped', 2)
+            ->assertJsonPath('meta.asset_unmapped', 2)
+            ->assertJsonPath('assets.0.penyulang', 'BAUNG 2')
+            ->assertJsonPath('assets.0.source_id', 'ASSET-0')
+            ->assertJsonPath('assets.0.jenis', 'TIANG_TM')
+            ->assertJsonPath('assets.1.jenis', 'GARDU');
+        $this->assertDatabaseCount('asset_source_rows', 4);
+    }
+
     public function test_admin_can_open_map_page(): void
     {
         $admin = User::factory()->admin()->create();
         $this->actingAs($admin)
             ->get('/admin/maps')
             ->assertOk()
+            ->assertSee('maps-layer-pole')
+            ->assertSee('maps-layer-transformer')
             ->assertSee('maps-layer-keypoint')
             ->assertSee('maps-layer-apkuk')
             ->assertSee('maps-tab-issues')

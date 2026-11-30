@@ -8,8 +8,11 @@ const COLORS = {
     APKUK: '#7c3aed',
     APKUK_PENDING: '#db2777',
     OTHER: '#64748b',
+    TIANG_TM: '#dc2626',
+    GARDU: '#15803d',
 };
 const PAGE_SIZE = 40;
+const ASSET_MARKER_LIMIT = 4000;
 const formatCount = (number) => Number(number || 0).toLocaleString('id-ID');
 const normalize = (value) => String(value ?? '').trim().replace(/\s+/g, ' ').toLocaleLowerCase('id-ID');
 const text = (value) => value === null || value === undefined || value === '' ? '—' : String(value);
@@ -17,6 +20,13 @@ const text = (value) => value === null || value === undefined || value === '' ? 
 function markerColor(item) {
     if (item.layer === 'apkuk') return item.reconciliation_pending ? COLORS.APKUK_PENDING : COLORS.APKUK;
     return COLORS[String(item.jenis || '').trim().toUpperCase()] || COLORS.OTHER;
+}
+
+function assetIcon(item) {
+    const pole = item.jenis === 'TIANG_TM';
+    const shape = pole ? `<path d="M12 3v18M5 9h14M8 5v4M16 5v4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"/>` : `<rect x="5" y="3" width="14" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 7h8M8 11h8M8 19v3M16 19v3" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="15" r="2" fill="currentColor"/>`;
+    const size = pole ? 16 : 21;
+    return L.divIcon({ className: 'pln-map-asset-icon', iconSize: [size, size], iconAnchor: [size / 2, size / 2], html: `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="color:${markerColor(item)};filter:drop-shadow(0 0 1px white)">${shape}</svg>` });
 }
 
 function textElement(tag, value, className = '') {
@@ -46,7 +56,21 @@ function popupFor(item) {
     if (item.kurang_bh !== null && item.kurang_bh !== undefined) content.appendChild(detailRow('Kurang bh', item.kurang_bh));
     if (item.note) content.appendChild(detailRow('Catatan', item.note));
     if (item.reconciliation_pending) content.appendChild(detailRow('Sumber', 'Tidak ada di APKUK_RAW terbaru — menunggu rekonsiliasi'));
+    if (item.layer === 'asset') {
+        content.appendChild(detailRow('ID aset sumber', item.source_id));
+        content.appendChild(detailRow('Section (sumber)', item.section_raw));
+        content.appendChild(detailRow('Posko (sumber)', item.posko_raw));
+        content.appendChild(textElement('p', 'Identitas aset belum terverifikasi', 'mt-2 text-xs text-slate-500'));
+
+    }
     content.appendChild(detailRow('Koordinat', `${item.latitude}, ${item.longitude}`));
+    const url = String(item.detail_url || '');
+    if (/^\/admin\/(?:aset|apkuk|maps\/keypoint)\/\d+$/.test(url)) {
+        const link = textElement('a', 'Lihat Detail', 'block mt-3 rounded-md bg-blue-700 px-3 py-2 text-center font-semibold');
+        link.style.color = '#fff';
+        link.href = url;
+        content.appendChild(link);
+    }
     return content;
 }
 
@@ -60,6 +84,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const jenis = $('maps-jenis-filter');
     const keypointToggle = $('maps-layer-keypoint');
     const apkukToggle = $('maps-layer-apkuk');
+    const poleToggle = $('maps-layer-pole');
+    const transformerToggle = $('maps-layer-transformer');
     const status = $('maps-filter-status');
     const resultsElement = $('maps-results');
     const moreButton = $('maps-load-more');
@@ -76,12 +102,18 @@ document.addEventListener('DOMContentLoaded', () => {
         attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map);
     const canvas = L.canvas({ padding: 0.4 });
+    map.createPane('sourceAssets').style.zIndex = '450';
+    const legendDialog = $('maps-legend-dialog');
+    $('maps-legend-open').addEventListener('click', () => legendDialog.showModal());
+    $('maps-legend-close').addEventListener('click', () => legendDialog.close());
+    legendDialog.addEventListener('click', (event) => { if (event.target === legendDialog) legendDialog.close(); });
     const markerLayer = L.layerGroup().addTo(map);
 
     let allLocations = [];
     let allGangguan = [];
     let allIssues = [];
     let currentLocations = [];
+    let assetOmitted = 0;
     let currentGangguan = [];
     let currentIssues = [];
     let markerById = new Map();
@@ -112,6 +144,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 label: text(point.no_tiang || point.source_id || `APKUK ${point.id}`),
             });
         }
+        for (const point of payload.assets || []) {
+            data.push({ ...point, layer: 'asset', uid: `asset-${point.id}`, label: text(point.nama || point.source_id) });
+        }
         return data.filter((point) => {
             const lat = Number(point.latitude);
             const lon = Number(point.longitude);
@@ -137,7 +172,7 @@ document.addEventListener('DOMContentLoaded', () => {
             .map((item) => item.jenis).filter(Boolean))]
             .sort((a, b) => a.localeCompare(b, 'id'));
 
-        feeder.replaceChildren(new Option('Semua Penyulang', ''));
+        feeder.replaceChildren(new Option('Pilih Penyulang', ''));
         jenis.replaceChildren(new Option('Semua Jenis', ''));
         for (const value of feeders) feeder.add(new Option(value, value));
         for (const value of types) jenis.add(new Option(value, value));
@@ -147,7 +182,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function currentMatches(item) {
         const q = normalize(search.value);
-        if (feeder.value && item.penyulang !== feeder.value) return false;
+        if (!feeder.value || item.penyulang !== feeder.value) return false;
         if (q && !normalize([
             item.label, item.no_tiang, item.source_id, item.peralatan, item.id,
         ].filter(Boolean).join(' ')).includes(q)) return false;
@@ -158,8 +193,20 @@ document.addEventListener('DOMContentLoaded', () => {
         currentLocations = allLocations.filter((item) => {
             if (item.layer === 'keypoint' && !keypointToggle.checked) return false;
             if (item.layer === 'apkuk' && !apkukToggle.checked) return false;
+            if (item.layer === 'asset') {
+                if (item.jenis === 'TIANG_TM' && !poleToggle.checked) return false;
+                if (item.jenis === 'GARDU' && !transformerToggle.checked) return false;
+            }
             if (jenis.value && item.layer === 'keypoint' && item.jenis !== jenis.value) return false;
             return currentMatches(item);
+        });
+        let assetCount = 0;
+        assetOmitted = 0;
+        currentLocations = currentLocations.filter((item) => {
+            if (item.layer !== 'asset') return true;
+            if (++assetCount <= ASSET_MARKER_LIMIT) return true;
+            assetOmitted++;
+            return false;
         });
         currentGangguan = allGangguan.filter(currentMatches);
         currentIssues = allIssues.filter(currentMatches);
@@ -171,13 +218,43 @@ document.addEventListener('DOMContentLoaded', () => {
         if (bounds.isValid()) map.fitBounds(bounds.pad(0.06), { maxZoom: 14, animate: false });
     }
 
+    const stateKey = 'pln.maps.filters.v4';
+    let restored = null;
+    try { restored = JSON.parse(sessionStorage.getItem(stateKey) || 'null'); } catch (_) {}
+    let restoring = Boolean(restored && typeof restored === 'object' && restored.feeder);
+    function saveState() {
+        if (restoring || !loaded) return;
+        try {
+            if (!feeder.value) { sessionStorage.removeItem(stateKey); return; }
+            const center = map.getCenter();
+            sessionStorage.setItem(stateKey, JSON.stringify({
+                feeder: feeder.value, search: search.value, jenis: jenis.value,
+                pole: poleToggle.checked, gardu: transformerToggle.checked,
+                keypoint: keypointToggle.checked, apkuk: apkukToggle.checked,
+                tab: activeTab, center: [center.lat, center.lng], zoom: map.getZoom(),
+            }));
+        } catch (_) {}
+    }
+    map.on('moveend zoomend', saveState);
+    window.addEventListener('pagehide', saveState);
+
     function renderMap({ fit = true } = {}) {
         markerLayer.clearLayers();
         markerById = new Map();
-        for (const item of currentLocations) {
-            const marker = L.circleMarker([Number(item.latitude), Number(item.longitude)], {
+        map.closePopup();
+        if (!feeder.value) {
+            map.setView([-5.2, 105.8], 11, { animate: false });
+            stats('maps-stat-visible', 0);
+            statusText('Pilih penyulang terlebih dahulu');
+            return;
+        }
+        for (const item of [...currentLocations].sort((a, b) => Number(b.layer === 'asset') - Number(a.layer === 'asset'))) {
+            const coordinates = [Number(item.latitude), Number(item.longitude)];
+            const marker = item.layer === 'asset'
+                ? L.marker(coordinates, { icon: assetIcon(item), pane: 'sourceAssets', keyboard: true, interactive: true, bubblingMouseEvents: false, title: item.label })
+                : L.circleMarker(coordinates, {
                 renderer: canvas,
-                radius: item.layer === 'apkuk' ? 5 : 8,
+                radius: item.layer === 'asset' ? (item.jenis === 'TIANG_TM' ? 3 : 6) : (item.layer === 'apkuk' ? 5 : 8),
                 color: '#ffffff',
                 weight: 1.5,
                 fillColor: markerColor(item),
@@ -190,14 +267,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         stats('maps-stat-visible', currentLocations.length);
         statusText(`${formatCount(currentLocations.length)} marker di peta · ${formatCount(currentGangguan.length)} Gangguan dalam daftar`
-            + (currentIssues.length ? ` · ${formatCount(currentIssues.length)} titik tidak dipetakan (koordinat invalid)` : ''));
+            + (currentIssues.length ? ` · ${formatCount(currentIssues.length)} titik tidak dipetakan (koordinat invalid)` : '')
+            + (assetOmitted ? ` · ${formatCount(assetOmitted)} aset belum ditampilkan; persempit pencarian` : ''));
         if (fit) {
             fitToPoints();
-            // Pertahankan perilaku lama: bila pencarian menemukan satu titik,
-            // buka popup-nya otomatis.
-            if (normalize(search.value) && currentLocations.length === 1) {
-                markerById.get(currentLocations[0].uid)?.openPopup();
-            }
+            // Pencarian hanya memusatkan peta; navigasi memerlukan klik pengguna.
         }
     }
 
@@ -220,6 +294,7 @@ document.addEventListener('DOMContentLoaded', () => {
         button.append(top);
         button.addEventListener('click', () => {
             const marker = markerById.get(item.uid);
+
             if (!marker) return;
             map.setView(marker.getLatLng(), Math.max(15, map.getZoom()));
             marker.openPopup();
@@ -251,7 +326,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function renderList() {
         const tabs = {
-            locations: { button: tabLocations, source: currentLocations, row: listItemForLocation, caption: (n) => `${n} lokasi cocok. Klik nama untuk menuju marker. Hasil pertama ditampilkan lebih dahulu.` },
+            locations: { button: tabLocations, source: currentLocations, row: listItemForLocation, caption: (n) => `${n} lokasi cocok. Klik nama untuk melihat popup dan membuka detail. Gunakan daftar jika marker bertumpuk.` },
             gangguan: { button: tabGangguan, source: currentGangguan, row: listItemForGangguan, caption: (n) => `${n} laporan cocok. Gangguan belum memiliki koordinat untuk dipetakan.` },
             issues: { button: tabIssues, source: currentIssues, row: listItemForIssue, caption: (n) => `${n} titik tidak dipetakan karena koordinatnya invalid dan tidak memengaruhi batas tampilan peta. Nilai asli tidak diubah; perbaikan dilakukan di sumber.` },
         };
@@ -265,10 +340,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 : 'flex-1 border-b-2 border-transparent px-2 py-3 text-sm font-semibold text-slate-600 hover:bg-slate-50';
         }
         tabIssues.textContent = `Koordinat Invalid (${formatCount(currentIssues.length)})`;
-        caption.textContent = active.caption(formatCount(source.length));
+        caption.textContent = feeder.value ? active.caption(formatCount(source.length)) : 'Pilih penyulang untuk melihat daftar data.';
         resultsElement.replaceChildren();
         if (!source.length) {
-            resultsElement.append(textElement('p', loaded ? 'Tidak ada hasil yang cocok.' : 'Memuat data...', 'p-4 text-sm text-slate-500'));
+            resultsElement.append(textElement('p', !feeder.value ? 'Pilih penyulang terlebih dahulu.' : (loaded ? 'Tidak ada hasil yang cocok.' : 'Memuat data...'), 'p-4 text-sm text-slate-500'));
         } else {
             const slice = source.slice(0, visibleRows);
             for (const item of slice) {
@@ -283,9 +358,13 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function applyFilters({ fit = true } = {}) {
         visibleRows = PAGE_SIZE;
+        const selected = Boolean(feeder.value);
+        $('maps-select-prompt').hidden = selected;
+        for (const control of [search, jenis, poleToggle, transformerToggle, keypointToggle, apkukToggle, $('maps-fit')]) control.disabled = !selected;
         filterData();
         renderMap({ fit });
         renderList();
+        saveState();
     }
 
     async function loadData() {
@@ -293,7 +372,7 @@ document.addEventListener('DOMContentLoaded', () => {
         fetchInProgress = true;
         refreshButton.disabled = true;
         refreshButton.textContent = 'Memuat...';
-        statusText('Mengambil data terbaru dari Neon...');
+        statusText('Mengambil data terbaru dari database...');
         try {
             const response = await fetch(element.dataset.endpoint, {
                 credentials: 'same-origin',
@@ -309,6 +388,8 @@ document.addEventListener('DOMContentLoaded', () => {
             allGangguan = payload.gangguans;
             allIssues = payload.coordinate_issues || [];
             const meta = payload.meta || {};
+            stats('maps-stat-asset', meta.asset_mapped ?? 0);
+            $('maps-asset-summary').textContent = `${formatCount(meta.asset_total)} record sumber; ${formatCount(meta.asset_unmapped)} tanpa GPS valid`;
             stats('maps-stat-keypoint', meta.keypoint_mapped ?? payload.keypoints.length);
             stats('maps-stat-apkuk', meta.apkuk_mapped ?? payload.apkuks.length);
             stats('maps-stat-gangguan', meta.gangguan_total ?? payload.gangguans.length);
@@ -317,12 +398,33 @@ document.addEventListener('DOMContentLoaded', () => {
                 + (meta.apkuk_pending_reconciliation ? ` · APKUK menunggu rekonsiliasi (tidak dihitung aktif): ${formatCount(meta.apkuk_pending_reconciliation)}` : '');
             loaded = true;
             updateFilterOptions();
-            applyFilters();
+            if (restoring) {
+                const s = restored;
+                if ([...feeder.options].some(o => o.value === s.feeder)) {
+                    feeder.value = s.feeder;
+                    search.value = typeof s.search === 'string' ? s.search : '';
+                    jenis.value = [...jenis.options].some(o => o.value === s.jenis) ? s.jenis : '';
+                    poleToggle.checked = s.pole !== false;
+                    transformerToggle.checked = s.gardu !== false;
+                    keypointToggle.checked = s.keypoint !== false;
+                    apkukToggle.checked = s.apkuk === true;
+                    activeTab = ['locations', 'gangguan', 'issues'].includes(s.tab) ? s.tab : 'locations';
+                }
+                const validView = feeder.value && Array.isArray(s.center) && s.center.length === 2
+                    && s.center.every(Number.isFinite) && Math.abs(s.center[0]) <= 90
+                    && Math.abs(s.center[1]) <= 180 && Number.isFinite(s.zoom) && s.zoom >= 0 && s.zoom <= 19;
+                applyFilters({ fit: !validView });
+                if (validView) map.setView(s.center, s.zoom, { animate: false });
+                restoring = false;
+                saveState();
+            } else {
+                applyFilters();
+            }
         } catch (error) {
             console.error('Gagal membaca data Peta Jaringan:', error);
             statusText(`Gagal memuat data: ${error.message}. Coba Segarkan Data.`);
             if (!loaded) {
-                resultsElement.replaceChildren(textElement('p', 'Data belum tersedia. Pastikan Laravel dan Neon aktif.', 'p-4 text-sm text-rose-700'));
+                resultsElement.replaceChildren(textElement('p', 'Data belum tersedia. Pastikan Laravel dan database aktif.', 'p-4 text-sm text-rose-700'));
             }
         } finally {
             fetchInProgress = false;
@@ -336,13 +438,20 @@ document.addEventListener('DOMContentLoaded', () => {
     jenis.addEventListener('change', () => applyFilters());
     keypointToggle.addEventListener('change', () => applyFilters());
     apkukToggle.addEventListener('change', () => applyFilters());
+    poleToggle.addEventListener('change', () => applyFilters());
+    transformerToggle.addEventListener('change', () => applyFilters());
 
     $('maps-reset-filter').addEventListener('click', () => {
+        restoring = false;
+        restored = null;
+        try { sessionStorage.removeItem(stateKey); } catch (_) {}
         search.value = '';
         feeder.value = '';
         jenis.value = '';
         keypointToggle.checked = true;
         apkukToggle.checked = false;
+        poleToggle.checked = true;
+        transformerToggle.checked = true;
         activeTab = 'locations';
         applyFilters();
     });
@@ -354,12 +463,14 @@ document.addEventListener('DOMContentLoaded', () => {
     tabIssues.addEventListener('click', () => { activeTab = 'issues'; visibleRows = PAGE_SIZE; renderList(); });
 
     map.on('click', (event) => {
+        if (!feeder.value) return;
         const { lat, lng } = event.latlng;
         L.popup().setLatLng(event.latlng)
             .setContent(`Latitude: ${lat.toFixed(6)}<br>Longitude: ${lng.toFixed(6)}`)
             .openOn(map);
     });
 
+    applyFilters();
     loadData();
     // Data sinkronisasi bisa berubah melalui cron Railway; pembaruan peta saat halaman terbuka.
     window.setInterval(loadData, 15 * 60 * 1000);

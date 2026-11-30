@@ -5,18 +5,20 @@
     <div class="flex flex-wrap items-start justify-between gap-3">
         <div>
             <h1 class="text-2xl font-bold text-slate-900">Peta Jaringan</h1>
-            <p class="mt-1 text-sm text-slate-500">Monitoring Keypoint, APKUK dan rekap Gangguan — ULP Sribawono</p>
+            <p class="mt-1 text-sm text-slate-500">Monitoring Aset, Keypoint, APKUK dan rekap Gangguan — ULP Sribawono</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-            <button id="maps-fit" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Lihat Semua Titik</button>
+            <button id="maps-legend-open" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Legenda</button>
+            <button id="maps-fit" type="button" class="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50">Lihat Titik Penyulang</button>
             <button id="maps-refresh" type="button" class="rounded-lg bg-blue-700 px-3 py-2 text-sm font-semibold text-white hover:bg-blue-800">Segarkan Data</button>
         </div>
     </div>
 
-    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4" aria-label="Ringkasan lokasi">
-        <div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p class="text-xs text-slate-500">Keypoint terpetakan</p><p id="maps-stat-keypoint" class="mt-1 text-xl font-bold text-blue-700">—</p></div>
-        <div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p class="text-xs text-slate-500">APKUK terpetakan</p><p id="maps-stat-apkuk" class="mt-1 text-xl font-bold text-violet-700">—</p></div>
-        <div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p class="text-xs text-slate-500">Gangguan (tanpa GPS)</p><p id="maps-stat-gangguan" class="mt-1 text-xl font-bold text-rose-700">—</p></div>
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-5" aria-label="Ringkasan lokasi seluruh ULP">
+        <div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p class="text-xs text-slate-500">Aset dengan GPS valid (ULP)</p><p id="maps-stat-asset" class="mt-1 text-xl font-bold text-slate-800">—</p><p id="maps-asset-summary" class="text-xs text-slate-500"></p></div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p class="text-xs text-slate-500">Keypoint terpetakan (ULP)</p><p id="maps-stat-keypoint" class="mt-1 text-xl font-bold text-blue-700">—</p></div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p class="text-xs text-slate-500">APKUK terpetakan (ULP)</p><p id="maps-stat-apkuk" class="mt-1 text-xl font-bold text-violet-700">—</p></div>
+        <div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p class="text-xs text-slate-500">Gangguan (seluruh ULP)</p><p id="maps-stat-gangguan" class="mt-1 text-xl font-bold text-rose-700">—</p></div>
         <div class="rounded-xl border border-slate-200 bg-white p-3 shadow-sm"><p class="text-xs text-slate-500">Marker ditampilkan</p><p id="maps-stat-visible" class="mt-1 text-xl font-bold text-slate-800">—</p></div>
     </div>
 
@@ -28,7 +30,7 @@
             </div>
             <div>
                 <label for="maps-penyulang-filter" class="mb-1 block text-xs font-bold text-slate-600">Penyulang</label>
-                <select id="maps-penyulang-filter" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"><option value="">Semua Penyulang</option></select>
+                <select id="maps-penyulang-filter" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm"><option value="">Pilih Penyulang</option></select>
             </div>
             <div>
                 <label for="maps-jenis-filter" class="mb-1 block text-xs font-bold text-slate-600">Jenis Keypoint</label>
@@ -41,15 +43,19 @@
 
         <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 p-3">
             <div class="flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-700">
+                <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-pole" type="checkbox" checked class="accent-slate-700"> <span>Tiang TM</span></label>
+                <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-transformer" type="checkbox" checked class="accent-cyan-700"> <span>Gardu</span></label>
                 <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-keypoint" type="checkbox" checked class="accent-blue-700"> <span>Keypoint</span></label>
                 <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-apkuk" type="checkbox" class="accent-violet-700"> <span>APKUK</span></label>
             </div>
             <p id="maps-filter-status" class="text-xs font-medium text-slate-500" role="status" aria-live="polite">Memuat data...</p>
         </div>
 
+        <p class="border-b border-slate-200 px-4 py-2 text-xs text-slate-600">Pilih penyulang terlebih dahulu untuk menampilkan titik dan daftar data. Titik aset belum merupakan master terverifikasi.</p>
         <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px]">
             <div class="relative min-w-0">
                 <div id="admin-network-map" data-endpoint="{{ route('admin.maps.data') }}" class="h-[560px] w-full" aria-label="Peta lokasi jaringan distribusi"></div>
+                <div id="maps-select-prompt" class="pointer-events-none absolute inset-x-4 top-4 z-[450] mx-auto max-w-md rounded-lg border border-blue-200 bg-white p-4 text-center text-sm font-semibold text-blue-800 shadow">Pilih penyulang terlebih dahulu untuk menampilkan data peta.</div>
                 <p id="maps-updated" class="absolute bottom-3 left-3 z-[400] max-w-[60%] rounded-md bg-white/95 px-2 py-1 text-[11px] text-slate-600 shadow">Memuat...</p>
             </div>
 
@@ -65,14 +71,23 @@
             </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-slate-200 px-4 py-3 text-xs text-slate-600">
-            <span><span class="mr-1 inline-block h-3 w-3 rounded-full bg-blue-600 align-middle"></span>Recloser</span>
-            <span><span class="mr-1 inline-block h-3 w-3 rounded-full bg-amber-500 align-middle"></span>LBSM</span>
-            <span><span class="mr-1 inline-block h-3 w-3 rounded-full bg-green-600 align-middle"></span>FCO</span>
-            <span><span class="mr-1 inline-block h-3 w-3 rounded-full bg-violet-600 align-middle"></span>APKUK</span>
-            <span><span class="mr-1 inline-block h-3 w-3 rounded-full bg-pink-600 align-middle"></span>APKUK menunggu rekonsiliasi</span>
-            <span><span class="mr-1 inline-block h-3 w-3 rounded-full bg-slate-500 align-middle"></span>Keypoint lain</span>
-        </div>
+        <dialog id="maps-legend-dialog" aria-labelledby="maps-legend-title" class="m-auto w-[min(92vw,560px)] max-h-[85vh] overflow-auto rounded-lg border border-slate-300 bg-white p-0 shadow-xl" style="margin:auto;max-width:92vw;width:560px;">
+            <div class="flex items-center justify-between bg-blue-700 px-4 py-3 text-white">
+                <h2 id="maps-legend-title" class="text-base font-semibold">Legenda Peta Jaringan</h2>
+                <button id="maps-legend-close" type="button" aria-label="Tutup legenda" class="rounded px-3 py-1 text-xl text-white">&times;</button>
+            </div>
+            <div class="grid grid-cols-2 gap-3 p-4 sm:grid-cols-3">
+                <div class="overflow-hidden rounded-md border border-slate-200 text-center"><div class="flex h-16 items-center justify-center"><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" style="color:#dc2626"><path d="M12 3v18M5 9h14M8 5v4M16 5v4" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" fill="none"/></svg></div><div class="border-t border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-700">Tiang TM</div></div>
+                <div class="overflow-hidden rounded-md border border-slate-200 text-center"><div class="flex h-16 items-center justify-center"><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" style="color:#15803d"><rect x="5" y="3" width="14" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 7h8M8 11h8M8 19v3M16 19v3" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="15" r="2" fill="currentColor"/></svg></div><div class="border-t border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-700">Gardu</div></div>
+                <div class="overflow-hidden rounded-md border border-slate-200 text-center"><div class="flex h-16 items-center justify-center"><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" style="color:#2563eb"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="white" stroke-width="1.5"/></svg></div><div class="border-t border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-700">Recloser</div></div>
+                <div class="overflow-hidden rounded-md border border-slate-200 text-center"><div class="flex h-16 items-center justify-center"><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" style="color:#f59e0b"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="white" stroke-width="1.5"/></svg></div><div class="border-t border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-700">LBSM</div></div>
+                <div class="overflow-hidden rounded-md border border-slate-200 text-center"><div class="flex h-16 items-center justify-center"><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" style="color:#16a34a"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="white" stroke-width="1.5"/></svg></div><div class="border-t border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-700">FCO</div></div>
+                <div class="overflow-hidden rounded-md border border-slate-200 text-center"><div class="flex h-16 items-center justify-center"><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" style="color:#7c3aed"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="white" stroke-width="1.5"/></svg></div><div class="border-t border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-700">APKUK</div></div>
+                <div class="overflow-hidden rounded-md border border-slate-200 text-center"><div class="flex h-16 items-center justify-center"><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" style="color:#db2777"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="white" stroke-width="1.5"/></svg></div><div class="border-t border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-700">APKUK menunggu rekonsiliasi</div></div>
+                <div class="overflow-hidden rounded-md border border-slate-200 text-center"><div class="flex h-16 items-center justify-center"><svg aria-hidden="true" viewBox="0 0 24 24" width="28" height="28" style="color:#64748b"><circle cx="12" cy="12" r="6" fill="currentColor" stroke="white" stroke-width="1.5"/></svg></div><div class="border-t border-slate-200 bg-slate-50 p-2 text-xs font-semibold text-slate-700">Keypoint lain</div></div>
+            </div>
+            <p class="px-4 pb-4 text-xs text-slate-500">Simbol aset menunjukkan jenis inventaris sumber, bukan status aktif atau verifikasi teknis.</p>
+        </dialog>
         <div class="border-t border-slate-100 px-4 py-3 text-xs text-amber-800">
             <strong>Catatan data:</strong> Gangguan belum menyimpan koordinat, jadi hanya tampil sebagai daftar, bukan marker. APKUK yang tidak mempunyai koordinat atau sudah menjadi histori juga tidak ditampilkan sebagai marker. Titik dengan koordinat bernilai 0 atau di luar wilayah operasional ULP tidak dipetakan dan tidak memengaruhi batas tampilan peta; daftarnya ada di tab Koordinat Invalid, dan nilai aslinya di database dan sumber tidak diubah. APKUK yang tidak lagi ada di sumber terbaru tampil merah muda dengan tanda "menunggu rekonsiliasi" dan tidak dihitung sebagai APKUK aktif, sampai muncul kembali atau diarsipkan di <a href="{{ route('admin.apkuk-reconciliation.index') }}" class="font-semibold underline">Antrean Rekonsiliasi APKUK</a>.
         </div>
