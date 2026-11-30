@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Penyulang;
 use App\Models\ReferenceCode;
 use App\Models\WorkOrderIssue;
+use App\Services\Inspection\InspectionFullGeneratorPilot;
 use App\Services\ShiftService;
 use App\Services\PoskoCrewRotationService;
 use Illuminate\Http\JsonResponse;
@@ -43,7 +44,12 @@ class BootstrapController extends Controller
                 'reference_codes' => $codes,
                 'issue_types' => collect(WorkOrderIssue::TYPE_LABELS)->map(fn ($label, $code) => ['code' => $code, 'label' => $label])->values()->all(),
                 'shifts' => array_map(fn (string $code) => $shifts->describe($code), $shifts->codes()),
-                'current_shift' => $shifts->current() + ['operational_date' => $shifts->operationalDate()],
+                'current_shift' => $shifts->current() + [
+                    'operational_date' => $shifts->operationalDate(),
+                    // Target produksi SYSTEM shift asal, bukan jumlah WO terjadwal/selesai.
+                    'apkuk_target_per_shift' => $role === 'POSKO' && $team->posko !== null
+                        ? InspectionFullGeneratorPilot::TARGET : null,
+                ],
                 // Field POSKO memakai satu akun induk; empat pasangan dibaca dari roster tim.
                 // Rotasi belum dianggap aktif jika tanggal acuan atau pasangan belum lengkap.
                 'posko_crews' => $role === 'POSKO' ? $crews->roster($team) : null,
