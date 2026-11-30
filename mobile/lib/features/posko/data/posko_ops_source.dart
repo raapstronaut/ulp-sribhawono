@@ -97,9 +97,16 @@ class PasilaSessionSummary {
 /// Satu P0 dari `GET /p0` (§7): hanya yang sudah menjadi WO P0.
 class P0Summary {
   const P0Summary({
+    required this.id,
     required this.code,
     required this.stage,
     required this.workOrderStatus,
+    required this.workOrderId,
+    required this.sessionId,
+    required this.sessionCode,
+    required this.section,
+    required this.feeder,
+    required this.description,
     this.workDate,
     this.shiftCode,
   });
@@ -107,15 +114,25 @@ class P0Summary {
   factory P0Summary.fromJson(Map<String, dynamic> json) {
     final wo = json['work_order'];
     final woMap = wo is Map ? wo : const {};
+    final session = json['pasila_session'];
+    final sessionMap = session is Map ? session : const {};
     return P0Summary(
+      id: '${json['id'] ?? ''}',
       code: '${json['code'] ?? ''}',
       stage: '${json['stage'] ?? ''}',
       workOrderStatus: '${woMap['status'] ?? ''}',
+      workOrderId: '${woMap['id'] ?? ''}',
+      sessionId: '${sessionMap['id'] ?? ''}',
+      sessionCode: '${sessionMap['code'] ?? ''}',
+      section: '${json['section'] ?? ''}',
+      feeder: '${json['penyulang'] ?? ''}',
+      description: '${json['description'] ?? ''}',
       workDate: woMap['work_date']?.toString(),
       shiftCode: woMap['shift_code']?.toString(),
     );
   }
 
+  final String id;
   final String code;
 
   /// `AKTIF`, `MENUNGGU_VERIFIKASI`, `SELESAI`, `TIDAK_DILANJUTKAN`.
@@ -123,6 +140,12 @@ class P0Summary {
 
   /// Status WO P0. Selesai hanya bila `SELESAI` (setelah ACC Admin).
   final String workOrderStatus;
+  final String workOrderId;
+  final String sessionId;
+  final String sessionCode;
+  final String section;
+  final String feeder;
+  final String description;
   final String? workDate;
   final String? shiftCode;
 }

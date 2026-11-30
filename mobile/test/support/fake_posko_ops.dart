@@ -42,9 +42,16 @@ P0Summary sampleP0({
 }) => P0Summary.fromJson({
   'id': 'p0-$n',
   'code': 'P0-20261024-$shift-JABUNG-0$n',
+  'pasila_session': {
+    'id': '01a1960e-5050-4000-8000-000000000001',
+    'code': 'PSL-20261024-$shift-JABUNG',
+  },
+  'section': 'REC JABO',
+  'penyulang': 'JAIPONG',
+  'description': 'Perbaikan jaringan',
   'stage': stage,
   'work_order': {
-    'id': 'wo-p0-$n',
+    'id': '01a1960e-5397-4000-8000-00000000000$n',
     'code': 'WO-P0-20261024-000$n',
     'status': woStatus,
     'work_date': date,
