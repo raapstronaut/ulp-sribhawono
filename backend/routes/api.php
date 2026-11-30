@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\V1\Mobile\AuthController;
 use App\Http\Controllers\Api\V1\Mobile\BootstrapController;
+use App\Http\Controllers\Api\V1\Mobile\DashboardController;
 use App\Http\Controllers\Api\V1\Mobile\InspectionController;
 use App\Http\Controllers\Api\V1\Mobile\P0Controller;
 use App\Http\Controllers\Api\V1\Mobile\PasilaController;
@@ -23,6 +24,7 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
         Route::post('/auth/logout', [AuthController::class, 'logout'])->name('auth.logout');
         Route::get('/me', [AuthController::class, 'me'])->name('me');
         Route::get('/bootstrap', [BootstrapController::class, 'show'])->name('bootstrap');
+        Route::get('/dashboard', [DashboardController::class, 'show'])->name('dashboard');
 
         Route::get('/work-feed', [WorkOrderController::class, 'index'])->name('work-feed');
         Route::get('/work-orders/{workOrder}', [WorkOrderController::class, 'show'])->name('work-orders.show');
