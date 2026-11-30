@@ -66,6 +66,7 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
   FieldSession? _session;
   final Set<String> _personnel = {};
   String? _personnelError;
+  String? _conditionError;
   final _quantity = TextEditingController();
   String? _quantityError;
   final _notes = TextEditingController();
@@ -84,6 +85,9 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       WorkReportScreen.draftKeyFor(widget.item, widget.reportType);
 
   bool get _needsQuantity => widget.reportType == 'PEMASANGAN_SELESAI';
+
+  bool get _needsRowCondition => widget.item.isRow &&
+      widget.reportType == 'PEKERJAAN_SELESAI';
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -178,7 +182,13 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
 
   void _scheduleDraftSave() {
     if (_restoring) return;
-    if (mounted) setState(() {}); // peringatan jumlah ikut diperbarui
+    if (mounted) {
+      setState(() {
+        if (_conditionError != null && _notes.text.trim().length >= 5) {
+          _conditionError = null;
+        }
+      }); // peringatan jumlah dan galat kondisi ikut diperbarui
+    }
     if (_drafts == null) return;
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 400), _saveDraft);
@@ -283,6 +293,9 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     final personnelError = _personnel.isEmpty
         ? 'Pilih minimal satu petugas pelaksana.'
         : null;
+    final conditionError = _needsRowCondition && _notes.text.trim().length < 5
+        ? 'Catat kondisi pekerjaan (minimal 5 karakter).'
+        : null;
     final quantity = int.tryParse(_quantity.text.trim());
     final quantityError =
         _needsQuantity && (quantity == null || quantity < 1 || quantity > 1000)
@@ -294,12 +307,14 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       _errors = errors;
       _locationError = locationError;
       _personnelError = personnelError;
+      _conditionError = conditionError;
       _quantityError = quantityError;
       _occurredError = occurredError;
     });
     if (errors.isNotEmpty ||
         location == null ||
         personnelError != null ||
+        conditionError != null ||
         quantityError != null ||
         occurredError != null) {
       return;
@@ -479,13 +494,16 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
             ),
             const SizedBox(height: 12),
             _Section(
-              title: 'Catatan (opsional)',
+              title: _needsRowCondition
+                  ? 'Kondisi pekerjaan *'
+                  : 'Catatan (opsional)',
+              errorText: _conditionError,
               child: TextField(
                 controller: _notes,
                 maxLines: 3,
                 maxLength: 2000,
                 decoration: const InputDecoration(
-                  hintText: 'Kondisi lapangan, kendala kecil, dsb.',
+                  hintText: 'Uraikan kondisi vegetasi dan hasil tindakan.',
                 ),
               ),
             ),

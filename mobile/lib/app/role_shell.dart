@@ -115,14 +115,16 @@ class RoleShellState extends State<RoleShell> {
     ),
     RoleTab.pekerjaan => DaftarWoScreen(
       source: _workOrders,
-      title: 'Pekerjaan',
-      subtitle: widget.session.teamName,
+      title: _role == FieldRole.row ? 'Pekerjaan ROW' : 'Pekerjaan',
+      subtitle: _role == FieldRole.row
+          ? '${widget.session.teamName} · Vegetasi'
+          : widget.session.teamName,
       scope: WoListScope.active,
       showBack: false,
     ),
     RoleTab.histori => DaftarWoScreen(
       source: _workOrders,
-      title: 'Histori',
+      title: _role == FieldRole.row ? 'Histori ROW' : 'Histori',
       subtitle: widget.session.teamName,
       scope: WoListScope.history,
       showBack: false,
