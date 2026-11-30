@@ -52,13 +52,28 @@ class FakeWoServer {
       return _p0List(int.tryParse(request.url.queryParameters['page'] ?? ''));
     }
     if (request.method == 'GET' && tail.first == 'work-feed') {
-      log.add('GET work-feed');
-      final history = request.url.queryParameters['scope'] == 'history';
+      final query = request.url.queryParameters;
+      log.add(
+        query['work_date'] == null
+            ? 'GET work-feed'
+            : 'GET work-feed ${query['scope']} ${query['work_date']}',
+      );
+      final scope = query['scope'] ?? 'active';
       const closed = {'SELESAI', 'SELESAI_DITERUSKAN', 'DIBATALKAN'};
+      // Filter sebelum pagination, seperti WorkOrderController::index.
       final items = workOrders.values
-          .where((wo) => closed.contains(wo['status']) == history)
+          .where(
+            (wo) =>
+                scope == 'all' ||
+                closed.contains(wo['status']) == (scope == 'history'),
+          )
+          .where(
+            (wo) =>
+                query['work_date'] == null ||
+                wo['work_date'] == query['work_date'],
+          )
           .toList();
-      return _json(feedJson(items, scope: history ? 'history' : 'active'));
+      return _json(feedJson(items, scope: scope));
     }
     if (tail.first != 'work-orders' || tail.length < 2) {
       return _json({'message': 'Not found'}, 404);
@@ -167,6 +182,7 @@ class FakeWoServer {
       'verification_status': verification,
       'verification_note': null,
       'installed_quantity': installed,
+      'notes': one('notes'),
       'occurred_at': one('occurred_at'),
       'personnel': ['Petugas'],
     });

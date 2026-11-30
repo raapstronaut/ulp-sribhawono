@@ -6,7 +6,10 @@ import 'package:mobile/core/theme/app_colors.dart';
 import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
+import 'package:mobile/core/time/wib_format.dart';
 import 'package:mobile/features/posko/home/beranda_data.dart';
+import 'package:mobile/features/role_home/team_day_summary.dart';
+import 'package:mobile/features/work_orders/screens/detail_wo_screen.dart';
 import 'package:mobile/features/work_orders/data/work_order_read_api.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
@@ -15,7 +18,10 @@ import 'package:mobile/shared/widgets/wo_status_chip.dart';
 
 /// Beranda HARSUS, ROW, dan INSPEKSI. Gaya header sama dengan Beranda POSKO.
 ///
-/// - HARSUS/ROW: ringkasan pekerjaan aktif tim dari `work-feed`.
+/// - HARSUS/ROW: dashboard tim. Pekerjaan aktif (`work-feed?scope=active`)
+///   dan pekerjaan hari ini per jenis tindakan dan status
+///   (`work-feed?scope=all&work_date=` tanggal operasional shift dari
+///   `bootstrap`). Semua angka dari WO server; HP tidak menerbitkan WO.
 /// - INSPEKSI: tidak menerima WO (kontrak `FieldWorkScope`), jadi [source]
 ///   wajib null dan layar ini tidak pernah memanggil API WO.
 class TeamHomeScreen extends StatefulWidget {
@@ -48,6 +54,15 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
   bool _loading = false;
   String? _error;
 
+  /// Pekerjaan pada tanggal operasional shift berjalan.
+  TeamDaySummary? _day;
+  String? _dayError;
+  DateTime? _dayCachedAt;
+
+  late final CurrentShift? _shift = CurrentShift.fromBootstrap(
+    widget.session.bootstrap,
+  );
+
   @override
   void initState() {
     super.initState();
@@ -61,9 +76,15 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
       _loading = true;
       _error = null;
     });
+    final date = _shift?.operationalDate;
+    final dayLoad = date == null || date.isEmpty
+        ? null
+        : _loadDay(source, date);
     try {
-      final items = await source.active();
-      if (mounted) setState(() => _active = items);
+      // Halaman 1 aktif; offline jatuh ke cache HP.
+      final page = await source.feed(WoFeedScope.active);
+      if (mounted) setState(() => _active = page.items);
+      await dayLoad;
     } on WorkOrderReadError catch (e) {
       if (e.sessionInvalid && mounted) {
         await endSessionAndShowLogin(context, e.message);
@@ -77,9 +98,52 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
     }
   }
 
+  Future<void> _loadDay(WorkOrderSource source, String date) async {
+    try {
+      final page = await source.day(date);
+      if (!mounted) return;
+      setState(() {
+        _day = TeamDaySummary.of(_ordered(page.items));
+        _dayCachedAt = page.cachedAt;
+        _dayError = null;
+      });
+    } on WorkOrderReadError catch (e) {
+      // Sesi tidak berlaku ditangani pemuatan WO aktif.
+      if (mounted) setState(() => _dayError = e.message);
+    } on Exception {
+      if (mounted) {
+        setState(() => _dayError = 'Gagal memuat pekerjaan hari ini.');
+      }
+    }
+  }
+
+  /// Yang masih bisa dikerjakan dulu (urut batas waktu), lalu sisanya.
+  static List<WorkOrderItem> _ordered(List<WorkOrderItem> items) {
+    int rank(WorkOrderItem wo) => wo.canAct ? 0 : (wo.isClosed ? 2 : 1);
+    final list = [...items];
+    list.sort((a, b) {
+      final r = rank(a).compareTo(rank(b));
+      if (r != 0) return r;
+      final ad = a.dueAt;
+      final bd = b.dueAt;
+      if (ad != null && bd != null && ad != bd) return ad.compareTo(bd);
+      return a.code.compareTo(b.code);
+    });
+    return list;
+  }
+
+  Future<void> _openDetail(WorkOrderItem item) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DetailWoScreen(item: item, source: widget.source),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final shift = CurrentShift.fromBootstrap(widget.session.bootstrap);
+    final shift = _shift;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
@@ -114,11 +178,37 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
                         const LoadingCard('Memuat pekerjaan dari server...')
                       else if (_error != null)
                         ErrorCard(message: _error!, onRetry: _load)
-                      else
+                      else ...[
                         _WorkSummaryCard(
                           active: _active,
                           onOpen: widget.onOpenWork,
                         ),
+                        if (shift != null) ...[
+                          const SizedBox(height: 20),
+                          Text(
+                            'PEKERJAAN HARI INI · ${shift.dateLabel}'
+                                .toUpperCase(),
+                            style: AppText.overline,
+                          ),
+                          const SizedBox(height: 8),
+                          if (_dayError != null)
+                            ErrorCard(message: _dayError!, onRetry: _load)
+                          else if (_day != null) ...[
+                            if (_dayCachedAt != null) ...[
+                              _OfflineNote(cachedAt: _dayCachedAt!),
+                              const SizedBox(height: 8),
+                            ],
+                            _DaySummaryCard(day: _day!),
+                            for (final wo in _day!.items) ...[
+                              const SizedBox(height: 8),
+                              _DayItemCard(
+                                item: wo,
+                                onTap: () => _openDetail(wo),
+                              ),
+                            ],
+                          ],
+                        ],
+                      ],
                     ],
                   ),
                 ),
@@ -337,6 +427,157 @@ class _InspectionCard extends StatelessWidget {
             child: const Text('Buka Inspeksi'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _OfflineNote extends StatelessWidget {
+  const _OfflineNote({required this.cachedAt});
+
+  final DateTime cachedAt;
+
+  @override
+  Widget build(BuildContext context) => Text(
+    'Offline · dari data tersimpan di HP, diunduh '
+    '${formatWibDateTime(cachedAt.toUtc().add(const Duration(hours: 7)))} '
+    'WIB. Status terbaru bisa berbeda.',
+    style: AppText.caption.copyWith(color: AppColors.textSecondary),
+  );
+}
+
+/// Jumlah pekerjaan hari ini per jenis tindakan (ditetapkan Admin) dan per
+/// status server.
+class _DaySummaryCard extends StatelessWidget {
+  const _DaySummaryCard({required this.day});
+
+  final TeamDaySummary day;
+
+  @override
+  Widget build(BuildContext context) {
+    if (day.total == 0) {
+      return _Card(
+        child: Text(
+          'Belum ada pekerjaan yang dijadwalkan untuk hari ini.',
+          style: AppText.body.copyWith(color: AppColors.textSecondary),
+        ),
+      );
+    }
+    Widget stat(String label, int value) => Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$value',
+            style: AppText.title.copyWith(fontWeight: FontWeight.w800),
+          ),
+          Text(label, style: AppText.caption),
+        ],
+      ),
+    );
+    return _Card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final e in day.workTypes)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 5,
+                  ),
+                  decoration: BoxDecoration(
+                    color: AppColors.primarySoft,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    '${workTypeLabelOf(e.key)} ${e.value}',
+                    style: AppText.label.copyWith(color: AppColors.primary),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              stat('Belum dikerjakan', day.notStarted),
+              stat('Dikerjakan', day.inProgress),
+              stat('Menunggu verifikasi', day.awaitingVerification),
+              stat('Selesai', day.done),
+            ],
+          ),
+          if (day.other > 0) ...[
+            const SizedBox(height: 8),
+            Text(
+              '${day.other} lainnya (reschedule diajukan/dibatalkan).',
+              style: AppText.caption,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _DayItemCard extends StatelessWidget {
+  const _DayItemCard({required this.item, required this.onTap});
+
+  final WorkOrderItem item;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: AppColors.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppSizes.radiusCard),
+        side: const BorderSide(color: AppColors.border),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppSizes.radiusCard),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.title,
+                      style: AppText.label.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      [
+                        item.workTypeLabel,
+                        item.feeder,
+                        ?item.shiftName,
+                      ].join(' · '),
+                      style: AppText.caption,
+                    ),
+                    Text(
+                      item.code,
+                      style: AppText.caption.copyWith(
+                        fontSize: 11,
+                        color: AppColors.textMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              WoStatusChip(item.displayStatus),
+            ],
+          ),
+        ),
       ),
     );
   }

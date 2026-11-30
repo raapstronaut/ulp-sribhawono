@@ -35,6 +35,7 @@ class WorkOrderItem {
     this.cachedAt,
     this.requestRows = const {},
     this.teamType = '',
+    this.source,
   });
 
   factory WorkOrderItem.fromLive(LiveWorkOrder wo, {int? routeOrder}) =>
@@ -57,6 +58,7 @@ class WorkOrderItem {
         routeOrder: routeOrder,
         reportTypes: wo.reportTypes,
         teamType: wo.teamType,
+        source: wo.source,
         scheduledStartAt: parseApiTime(wo.scheduledStartAt),
         poskoName: wo.poskoName,
         p0Code: wo.p0Code,
@@ -96,6 +98,9 @@ class WorkOrderItem {
 
   /// Tim pelaksana (`team_type`: POSKO, HARSUS, ROW).
   final String teamType;
+
+  /// `ADMIN_MANUAL` / `SYSTEM` / `ESCALATION`.
+  final String? source;
   final String targetLabel;
   final String feeder;
   final String section;
@@ -177,14 +182,15 @@ class WorkOrderItem {
 
   String get title => isApkuk ? 'Tiang $targetLabel' : targetLabel;
 
-  String get workTypeLabel => switch (workType) {
-    'PEMASANGAN_APKUK' => 'Pemasangan APKUK',
-    'P0' => 'Pekerjaan P0',
-    'PEKERJAAN_KHUSUS' => 'Pekerjaan khusus',
-    'RABAS' => 'Rabas',
-    'PANGKAS' => 'Pangkas',
-    'TEBANG' => 'Tebang',
-    _ => workType,
+  String get workTypeLabel => workTypeLabelOf(workType);
+
+  /// Asal WO (`source`): Admin, generator backend, atau limpahan.
+  String? get sourceLabel => switch (source) {
+    'ADMIN_MANUAL' => 'Ditetapkan Admin',
+    'SYSTEM' => 'Diterbitkan sistem (generator backend)',
+    'ESCALATION' => 'Limpahan dari tim lain (di-ACC Admin)',
+    null || '' => null,
+    _ => source,
   };
 
   /// Label target ROW dari snapshot server, biasanya ID POHON dan nama pohon.
@@ -248,6 +254,7 @@ class WorkOrderItem {
     cachedAt: cachedAt ?? this.cachedAt,
     requestRows: requestRows ?? this.requestRows,
     teamType: teamType,
+    source: source,
   );
 }
 
@@ -296,6 +303,17 @@ class WoVerification {
 
   String get label => _verificationLabels[status] ?? status;
 }
+
+/// Label jenis pekerjaan (sama dengan `WorkOrder::WORK_TYPE_LABELS`).
+String workTypeLabelOf(String workType) => switch (workType) {
+  'PEMASANGAN_APKUK' => 'Pemasangan APKUK',
+  'P0' => 'Pekerjaan P0',
+  'PEKERJAAN_KHUSUS' => 'Pekerjaan khusus',
+  'RABAS' => 'Rabas',
+  'PANGKAS' => 'Pangkas',
+  'TEBANG' => 'Tebang',
+  _ => workType,
+};
 
 /// Label sumber masalah P0 (sama dengan `P0Item::SOURCE_LABELS`).
 String p0SourceLabel(String? sourceType) => switch (sourceType) {

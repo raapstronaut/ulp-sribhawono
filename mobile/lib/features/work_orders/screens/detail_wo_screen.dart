@@ -445,19 +445,22 @@ class _SummaryCard extends StatelessWidget {
           ),
           if (item.isRow) ...[
             const SizedBox(height: 6),
-            _InfoField(
-              label: 'Identitas pohon / titik vegetasi',
-              value: item.vegetationIdentity.isEmpty
-                  ? 'Identitas tidak tersedia dari server'
-                  : item.vegetationIdentity,
+            Text(
+              'Identitas pohon / titik vegetasi',
+              style: AppText.caption.copyWith(color: AppColors.textMuted),
             ),
-            const SizedBox(height: 8),
           ],
           const SizedBox(height: 2),
           Text(
-            item.title,
+            item.isRow && item.vegetationIdentity.isEmpty
+                ? 'Identitas tidak tersedia dari server'
+                : item.title,
             style: AppText.display.copyWith(fontSize: 24, height: 30 / 24),
           ),
+          if (item.isRow) ...[
+            const SizedBox(height: 12),
+            _RowActionBox(item: item),
+          ],
           const SizedBox(height: 14),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -573,6 +576,61 @@ class _SummaryCard extends StatelessWidget {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// ROW: jenis tindakan yang ditetapkan Admin (RABAS/PANGKAS/TEBANG) dan
+/// asal WO. Hanya dibaca; HP tidak mengubah jenis tindakan.
+class _RowActionBox extends StatelessWidget {
+  const _RowActionBox({required this.item});
+
+  final WorkOrderItem item;
+
+  static String? _hint(String workType) => switch (workType) {
+    'RABAS' => 'Bersihkan semak dan tanaman rendah di jalur jaringan.',
+    'PANGKAS' => 'Potong dahan/ranting yang mendekati jaringan.',
+    'TEBANG' => 'Tebang pohon yang membahayakan jaringan.',
+    _ => null,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final hint = _hint(item.workType);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.primarySoft,
+        borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.park_outlined, size: 22, color: AppColors.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Tindakan: ${item.workTypeLabel.toUpperCase()}',
+                  style: AppText.label.copyWith(
+                    color: AppColors.primary,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                if (hint != null) Text(hint, style: AppText.caption),
+                const SizedBox(height: 4),
+                Text(
+                  'Jenis tindakan ditetapkan Admin'
+                  '${item.sourceLabel == null ? '' : ' · ${item.sourceLabel}'}.',
+                  style: AppText.caption.copyWith(color: AppColors.textMuted),
+                ),
+              ],
+            ),
+          ),
         ],
       ),
     );

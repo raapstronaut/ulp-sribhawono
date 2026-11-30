@@ -68,6 +68,7 @@ Urutan pengiriman diatur `nextReady`:
   - **Cache WO** (`ApiWorkOrderSource`): halaman 1 `work-feed` mengganti isi cakupannya, halaman berikutnya ditambahkan, dan detail disimpan saat dibuka. Saat server tidak terjangkau, Daftar WO halaman 1 dan Detail WO tampil dari cache dengan waktu unduhnya. Pemuatan halaman berikutnya tetap butuh sinyal. Beranda tidak memakai cache ini; Beranda punya snapshot angka sendiri (`sync_meta` `dashboard.posko`).
   - Cakupan tim diperiksa ulang di HP (`WorkOrderTeamScope`): `team_type` harus sama dengan role akun, dan untuk POSKO `posko.id` harus Posko akun. WO di luar cakupan tidak ditampilkan dan tidak disimpan.
   - **PASILA** (grup outbox `pasila-<sesi>`): temuan (multipart `photos[]`, foto dibekukan), laporan nihil, dan penutupan dikirim berurutan, sehingga penutupan tidak pernah mendahului laporan patroli. Daftar dan detail sesi terakhir disimpan di `sync_meta` (`pasila.list`, `pasila.<id>`) untuk tampilan offline.
+  - **Pekerjaan harian HARSUS/ROW** (`ApiWorkOrderSource.day`, `work-feed?scope=all&work_date=`): tidak punya tabel cache sendiri. Saat offline, daftar diambil dari cache `active`/`history` yang bertanggal sama, dengan waktu unduh terlama sebagai penanda.
   - **P0** (`ApiP0Source`): halaman 1 `GET /p0` terakhir disimpan di `sync_meta` (`p0.list`) per akun untuk tampilan offline. Pelaksanaan WO P0 memakai cache detail WO dan outbox WO (grup `wo-<id>`) yang sama dengan WO lain.
 - Belum dipakai:
   - Cache referensi `bootstrap` untuk mode offline.

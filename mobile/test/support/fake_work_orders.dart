@@ -140,6 +140,26 @@ class FakeWorkOrderSource implements WorkOrderSource {
     }
   }
 
+  /// Tanggal yang diminta lewat [day].
+  final List<String> daysRequested = [];
+
+  @override
+  Future<WorkOrderPage> day(String workDate, {int page = 1}) async {
+    daysRequested.add(workDate);
+    _maybeFail();
+    final items = [
+      ...activeItems,
+      ...historyItems,
+    ].where((wo) => wo.workDate == workDate).toList();
+    return WorkOrderPage(
+      items: items,
+      page: 1,
+      lastPage: 1,
+      total: items.length,
+      cachedAt: cachedAt,
+    );
+  }
+
   @override
   Future<WorkOrderPage> feed(WoFeedScope scope, {int page = 1}) async {
     pagesRequested.add('${scope.api}:$page');

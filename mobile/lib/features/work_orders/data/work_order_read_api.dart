@@ -228,16 +228,26 @@ class WorkOrderReadApi {
     }
   }
 
+  /// `GET /work-feed` (MOBILE_WORK_FEED_FILTERS): [scope] `active`,
+  /// `history`, atau `all`; [workDate] (`YYYY-MM-DD`) dan [statuses]
+  /// disaring server sebelum pagination 50 WO. Parameter kosong tidak
+  /// dikirim (server menolak nilai kosong).
   Future<LiveWorkOrderPage> feed(
     String token, {
     required String scope,
     int page = 1,
+    String? workDate,
+    List<String> statuses = const [],
   }) async {
-    if (scope != 'active' && scope != 'history') {
+    if (!const {'active', 'history', 'all'}.contains(scope)) {
       throw const WorkOrderReadError('Filter pekerjaan tidak valid.');
     }
     if (page < 1) {
       throw const WorkOrderReadError('Halaman tidak valid.');
+    }
+    if (workDate != null &&
+        !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(workDate)) {
+      throw const WorkOrderReadError('Tanggal kerja tidak valid.');
     }
     final result = await _read(
       'work-feed',
@@ -245,7 +255,12 @@ class WorkOrderReadApi {
       (data) => data is List
           ? data
           : throw const WorkOrderReadError('Daftar pekerjaan tidak tersedia.'),
-      {'scope': scope, 'page': '$page'},
+      {
+        'scope': scope,
+        'page': '$page',
+        'work_date': ?workDate,
+        if (statuses.isNotEmpty) 'status': statuses.join(','),
+      },
     );
     final raw = result.data;
     final meta = result.meta;
