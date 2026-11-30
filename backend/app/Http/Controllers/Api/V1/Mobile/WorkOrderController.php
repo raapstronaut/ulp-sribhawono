@@ -13,7 +13,9 @@ use App\Services\Work\PoskoWorkOrderCrewReview;
 use App\Services\Work\WorkOrderExecutionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Work feed dan tindakan pelaksanaan WO untuk tim lapangan. WO di luar cakupan tim
@@ -25,11 +27,56 @@ class WorkOrderController extends Controller
 
     public function index(Request $request): JsonResponse
     {
-        $scope = $request->query('scope') === 'history' ? 'history' : 'active';
+        // Filter the authorized query before pagination, never the returned page.
+        $dateRules = ['sometimes', 'required', 'string', 'date_format:Y-m-d', 'regex:/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/D'];
+        $filters = Validator::make($request->query(), [
+            'scope' => ['sometimes', 'required', 'string', Rule::in(['active', 'history', 'all'])],
+            'status' => ['sometimes', 'required', 'string', 'max:256'],
+            'work_date' => $dateRules,
+            'date_from' => $dateRules,
+            'date_to' => $dateRules,
+        ])->validate();
+
+        $statuses = [];
+        if (isset($filters['status'])) {
+            $statuses = array_values(array_unique(array_map('trim', explode(',', $filters['status']))));
+            $allowed = array_column(WorkOrderStatus::cases(), 'value');
+            if (array_diff($statuses, $allowed) !== []) {
+                throw ValidationException::withMessages(['status' => 'Gunakan kode status WO yang sah, dipisahkan koma.']);
+            }
+        }
+
+        $from = $filters['date_from'] ?? null;
+        $to = $filters['date_to'] ?? null;
+        $date = $filters['work_date'] ?? null;
+        if ($date !== null && ($from !== null || $to !== null)) {
+            throw ValidationException::withMessages(['work_date' => 'Pilih work_date atau rentang date_from dan date_to, bukan keduanya.']);
+        }
+        if (($from === null) !== ($to === null)) {
+            throw ValidationException::withMessages([$from === null ? 'date_from' : 'date_to' => 'Kedua batas tanggal wajib diisi.']);
+        }
+        if ($from !== null && $to < $from) {
+            throw ValidationException::withMessages(['date_to' => 'Tanggal akhir tidak boleh sebelum tanggal awal.']);
+        }
+
+        $scope = $filters['scope'] ?? 'active';
         $query = FieldWorkScope::query($request->user())->with(['apkukTarget', 'locationTarget', 'penyulang', 'posko']);
-        $scope === 'active'
-            ? $query->active()->orderBy('due_at')->orderBy('code')
-            : $query->whereNotIn('status', array_map(fn ($s) => $s->value, WorkOrderStatus::active()))->orderByDesc('updated_at');
+        if ($scope === 'active') {
+            $query->active()->orderBy('due_at')->orderBy('code');
+        } else {
+            if ($scope === 'history') {
+                $query->whereNotIn('status', array_map(fn ($s) => $s->value, WorkOrderStatus::active()));
+            }
+            $query->orderByDesc('updated_at')->orderBy('code');
+        }
+        if ($statuses !== []) {
+            $query->whereIn('status', $statuses);
+        }
+        if ($date !== null) {
+            $query->whereDate('work_date', $date);
+        } elseif ($from !== null) {
+            $query->whereDate('work_date', '>=', $from)->whereDate('work_date', '<=', $to);
+        }
 
         $page = $query->paginate(50);
 
