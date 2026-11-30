@@ -74,7 +74,7 @@ class TeamWorkOrderFlowTest extends OperationsTestCase
         $this->assertSame(WorkOrder::TEAM_ROW, $wo->team_type);
         $this->assertSame('-5.2222000', (string) $wo->locationTarget->latitude, 'Koma desimal sumber diurai tanpa menebak.');
 
-        // Tim ROW (API) melapor selesai → menunggu verifikasi Admin → ACC → Selesai.
+        // Tim ROW melapor selesai → langsung SELESAI tanpa ACC Admin.
         $account = $this->fieldAccount($this->rowTeam, 'row_team');
         $this->actingAs($account, 'sanctum');
         $this->getJson('/api/v1/mobile/work-feed')->assertOk()->assertJsonPath('data.0.code', $wo->code);
@@ -85,14 +85,17 @@ class TeamWorkOrderFlowTest extends OperationsTestCase
             'latitude' => -5.2222, 'longitude' => 105.7777,
             'personnel_ids' => [$person->id],
             'photos_before' => [$this->photo()], 'photos_after' => [$this->photo()],
-        ], ['Accept' => 'application/json'])->assertCreated()->assertJsonPath('data.work_order.status', 'MENUNGGU_VERIFIKASI');
+        ], ['Accept' => 'application/json'])->assertCreated()
+            ->assertJsonPath('data.work_order.status', 'SELESAI')
+            ->assertJsonPath('data.verification_status', WorkOrderReport::VERIFICATION_TIDAK_PERLU);
         auth()->forgetGuards();
 
         $report = $wo->reports()->sole();
-        $this->actingAs($this->admin)->get(route('admin.reviews.index', ['category' => 'reports']))->assertOk()->assertSee($wo->code)->assertSee('Pekerjaan selesai');
-        $this->actingAs($this->admin)->post(route('admin.reviews.reports.approve', $report))->assertSessionHasNoErrors();
+        $this->assertSame(WorkOrderReport::VERIFICATION_TIDAK_PERLU, $report->verification_status);
         $this->assertSame(WorkOrderStatus::Selesai, $wo->refresh()->status);
-        $this->assertNull($wo->locationTarget->active_target_key);
+        $this->assertNull($wo->locationTarget()->firstOrFail()->active_target_key);
+        $this->actingAs($this->admin)->post(route('admin.reviews.reports.approve', $report))
+            ->assertSessionHasErrors('workflow');
     }
 
     public function test_escalation_approval_creates_child_work_order_atomically_and_rejection_creates_none(): void
@@ -209,17 +212,19 @@ class TeamWorkOrderFlowTest extends OperationsTestCase
             'latitude' => -5.21, 'longitude' => 105.71,
             'personnel_ids' => [$person->id],
             'photos_before' => [$this->photo()], 'photos_after' => [$this->photo()],
-        ], ['Accept' => 'application/json'])->assertCreated()->assertJsonPath('data.work_order.status', 'MENUNGGU_VERIFIKASI');
-        $this->assertSame($key, $wo->locationTarget()->firstOrFail()->active_target_key);
+        ], ['Accept' => 'application/json'])->assertCreated()
+            ->assertJsonPath('data.work_order.status', 'SELESAI')
+            ->assertJsonPath('data.verification_status', WorkOrderReport::VERIFICATION_TIDAK_PERLU);
         auth()->forgetGuards();
 
         $report = $wo->reports()->sole();
-        $this->actingAs($this->admin)->post(route('admin.team-work-orders.store', 'harsus'), $payload)->assertSessionHasErrors('target');
-        $this->assertSame(1, WorkOrder::query()->count());
-        $this->actingAs($this->admin)->post(route('admin.reviews.reports.approve', $report))->assertSessionHasNoErrors();
+        $this->assertSame(WorkOrderReport::VERIFICATION_TIDAK_PERLU, $report->verification_status);
         $this->assertSame(WorkOrderStatus::Selesai, $wo->refresh()->status);
         $this->assertNull($wo->locationTarget()->firstOrFail()->active_target_key);
-        $this->actingAs($this->admin)->post(route('admin.team-work-orders.store', 'harsus'), $payload)->assertSessionHasNoErrors();
+        $this->actingAs($this->admin)->post(route('admin.reviews.reports.approve', $report))
+            ->assertSessionHasErrors('workflow');
+        $this->actingAs($this->admin)->post(route('admin.team-work-orders.store', 'harsus'), $payload)
+            ->assertSessionHasNoErrors();
         $this->assertSame(2, WorkOrder::query()->count());
     }
 

@@ -22,7 +22,7 @@ final class RowSystemLifecycleV17Test extends OperationsTestCase
         config(['row.pilot_generation_enabled' => true]);
     }
 
-    public function test_system_row_work_order_reaches_mobile_team_and_finishes_after_admin_review(): void
+    public function test_system_row_work_order_reaches_mobile_team_and_finishes_without_admin_review(): void
     {
         $inspection = Inspection::create([
             'code' => 'INS-ROW-V17-LIFECYCLE',
@@ -72,17 +72,22 @@ final class RowSystemLifecycleV17Test extends OperationsTestCase
             'photos_after' => [$this->photo()],
         ], ['Accept' => 'application/json'])
             ->assertCreated()
-            ->assertJsonPath('data.work_order.status', WorkOrderStatus::MenungguVerifikasi->value);
+            ->assertJsonPath('data.work_order.status', WorkOrderStatus::Selesai->value)
+            ->assertJsonPath('data.verification_status', WorkOrderReport::VERIFICATION_TIDAK_PERLU);
         auth()->forgetGuards();
 
         $report = $wo->reports()->sole();
+        $this->assertSame(WorkOrderReport::VERIFICATION_TIDAK_PERLU, $report->verification_status);
+        $this->assertCount(2, $report->media);
+        $this->assertSame(WorkOrderStatus::Selesai, $wo->refresh()->status);
+        $this->assertNull($wo->locationTarget->fresh()->active_target_key);
+
         $this->actingAs($this->admin)
             ->post(route('admin.reviews.reports.approve', $report))
-            ->assertSessionHasNoErrors();
-        $wo->refresh();
-        $this->assertSame(WorkOrderStatus::Selesai, $wo->status);
-        $this->assertNull($wo->locationTarget->fresh()->active_target_key);
-        $this->assertGreaterThanOrEqual(4, $wo->statusLogs()->count());
+            ->assertSessionHasErrors('workflow');
+
+        $this->assertSame(WorkOrderStatus::Selesai, $wo->refresh()->status);
+        $this->assertGreaterThanOrEqual(3, $wo->statusLogs()->count());
         $this->assertSame(1, DB::table('work_orders')->count(), 'Status selesai tidak membuat WO tambahan.');
     }
 }

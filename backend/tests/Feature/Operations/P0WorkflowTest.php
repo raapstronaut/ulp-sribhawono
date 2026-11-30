@@ -14,6 +14,7 @@ use App\Models\Penyulang;
 use App\Models\Posko;
 use App\Models\ReferenceCode;
 use App\Models\User;
+use App\Models\WorkEscalation;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderReport;
@@ -214,7 +215,8 @@ class P0WorkflowTest extends OperationsTestCase
         };
         $api()->postJson("/api/v1/mobile/work-orders/{$wo->id}/start")->assertOk()->assertJsonPath('data.status', 'DIKERJAKAN');
         $api()->postJson("/api/v1/mobile/work-orders/{$wo->id}/escalations", ['client_request_id' => 'esc-p0', 'target_team_type' => 'HARSUS', 'target_work_type' => 'PEKERJAAN_KHUSUS', 'reason_code' => 'BUTUH_PADAM', 'note' => 'Butuh pemadaman'])
-            ->assertUnprocessable()->assertJsonValidationErrors('target_team_type');
+            ->assertCreated()->assertJsonPath('data.status', 'MENUNGGU_ACC');
+        $this->assertSame(WorkOrderStatus::Dikerjakan, $wo->refresh()->status, 'Pengajuan limpahan belum memindahkan WO tanpa ACC Admin.');
         $this->assertSame(0, $this->obligation()['completed'], 'P0 sedang dikerjakan belum selesai.');
 
         $api()->post("/api/v1/mobile/work-orders/{$wo->id}/reports", [
@@ -340,6 +342,142 @@ class P0WorkflowTest extends OperationsTestCase
         $this->assertSame(P0Item::APPROVAL_MENUNGGU, $pending->refresh()->approval_status);
     }
 
+    /**
+     * A P0 stays under POSKO until Admin approves the escalation.
+     * The child is a new HARSUS/ROW WO, not a converted P0.
+     */
+    public function test_p0_escalation_to_harsus_or_row_keeps_origin_and_history(): void
+    {
+        foreach ([
+            ['HARSUS', 'PEKERJAAN_KHUSUS'],
+            ['ROW', 'PANGKAS'],
+        ] as $index => [$teamType, $workType]) {
+            $section = $index === 0 ? 'LBSM BEDANA' : 'LBSM GUNUNG MAS';
+
+            $this->manual($this->session, $this->finding($this->session, $section))
+                ->assertSessionHasNoErrors();
+
+            $item = P0Item::query()
+                ->where('section_name', $section)
+                ->sole();
+
+            $source = $item->workOrder;
+            $account = $this->pugungAccount;
+
+            $this->api($account)->postJson(
+                "/api/v1/mobile/work-orders/{$source->id}/escalations",
+                [
+                    'client_request_id' => 'p0-escalation-'.$index,
+                    'target_team_type' => $teamType,
+                    'target_work_type' => $workType,
+                    'reason_code' => 'BUTUH_PADAM',
+                    'note' => 'Pekerjaan memerlukan tim khusus',
+                ]
+            )->assertCreated()
+                ->assertJsonPath('data.status', 'MENUNGGU_ACC');
+
+            $escalation = WorkEscalation::query()
+                ->where('source_work_order_id', $source->id)
+                ->sole();
+
+            $this->assertSame(WorkOrderStatus::Ditugaskan, $source->refresh()->status);
+            $this->assertSame(P0Item::STAGE_AKTIF, $item->refresh()->stage());
+
+            $this->flushHeaders();
+            $targetTeam = $teamType === 'HARSUS'
+                ? $this->harsusTeam
+                : $this->rowTeam;
+
+            $this->actingAs($this->admin)->post(
+                route('admin.reviews.escalations.approve', $escalation),
+                [
+                    'field_team_id' => $targetTeam->id,
+                    'work_date' => '2026-10-29',
+                    'due_date' => '2026-10-30',
+                    'review_note' => 'Disetujui oleh Admin ULP',
+                ]
+            )->assertSessionHasNoErrors();
+
+            $escalation->refresh();
+            $source->refresh();
+            $item->refresh();
+
+            $child = WorkOrder::query()
+                ->where('parent_work_order_id', $source->id)
+                ->sole();
+
+            $this->assertSame(WorkOrderStatus::SelesaiDiteruskan, $source->status);
+            $this->assertSame($teamType, $child->team_type);
+            $this->assertSame($workType, $child->work_type);
+            $this->assertSame(WorkOrder::SOURCE_ESCALATION, $child->source);
+            $this->assertSame($targetTeam->id, $child->field_team_id);
+            $this->assertSame($child->id, $escalation->child_work_order_id);
+            $this->assertSame(WorkEscalation::STATUS_DISETUJUI, $escalation->status);
+            $this->assertSame(P0Item::STAGE_TIDAK_DILANJUTKAN, $item->stage());
+            $this->assertSame(0, $this->obligation()['completed']);
+
+            $this->assertSame(
+                1,
+                WorkOrderStatusLog::query()
+                    ->where('work_order_id', $source->id)
+                    ->where('action', WorkOrderStatusLog::ACTION_ESCALATION_APPROVED)
+                    ->count()
+            );
+
+            $this->api($account)->getJson(
+                "/api/v1/mobile/work-orders/{$child->id}"
+            )->assertNotFound();
+
+            $receiver = $this->fieldAccount(
+                $targetTeam,
+                'p0_receiver_'.$index
+            );
+
+            $this->api($receiver)->getJson(
+                "/api/v1/mobile/work-orders/{$child->id}"
+            )->assertOk();
+
+            $this->api($receiver)->getJson(
+                "/api/v1/mobile/work-orders/{$source->id}"
+            )->assertNotFound();
+        }
+    }
+
+    public function test_rejected_p0_escalation_does_not_create_child(): void
+    {
+        $this->manual(
+            $this->session,
+            $this->finding($this->session, 'LBSM BEDANA')
+        )->assertSessionHasNoErrors();
+
+        $item = P0Item::query()->sole();
+        $source = $item->workOrder;
+
+        $this->api($this->pugungAccount)->postJson(
+            "/api/v1/mobile/work-orders/{$source->id}/escalations",
+            [
+                'client_request_id' => 'p0-rejected-escalation',
+                'target_team_type' => 'ROW',
+                'target_work_type' => 'PANGKAS',
+                'reason_code' => 'BUTUH_PADAM',
+                'note' => 'Perlu penanganan vegetasi khusus',
+            ]
+        )->assertCreated();
+
+        $escalation = WorkEscalation::query()->sole();
+
+        $this->flushHeaders();
+        $this->actingAs($this->admin)->post(
+            route('admin.reviews.escalations.reject', $escalation),
+            ['review_note' => 'Masih dapat ditangani tim POSKO']
+        )->assertSessionHasNoErrors();
+
+        $this->assertSame(WorkEscalation::STATUS_DITOLAK, $escalation->refresh()->status);
+        $this->assertNull($escalation->child_work_order_id);
+        $this->assertSame(WorkOrderStatus::Ditugaskan, $source->refresh()->status);
+        $this->assertSame(P0Item::STAGE_AKTIF, $item->refresh()->stage());
+        $this->assertSame(1, WorkOrder::query()->count());
+    }
     private function propose(PasilaFinding $finding): P0Item
     {
         return app(P0Service::class)->proposeSystem($this->session, P0Item::SOURCE_PASILA_FINDING, $finding->id, 'Pangkas ranting bambu yang menyentuh JTM', [

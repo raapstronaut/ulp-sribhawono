@@ -20,7 +20,7 @@ class WorkOrderReport extends Model
     // APKUK di tiang ternyata sudah lengkap: wajib verifikasi Admin.
     public const TYPE_TEMUAN_SUDAH_LENGKAP = 'TEMUAN_SUDAH_LENGKAP';
 
-    // Penyelesaian WO HARSUS/ROW: menunggu verifikasi Admin (aturan sementara, lihat PROJECT_STATUS).
+    // Penyelesaian HARSUS/ROW langsung SELESAI; P0 tetap memerlukan verifikasi Admin.
     public const TYPE_PEKERJAAN_SELESAI = 'PEKERJAAN_SELESAI';
 
     public const TYPE_LABELS = [

@@ -50,5 +50,12 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
 
         // P0 POSKO yang sudah menjadi pekerjaan; pelaksanaan lewat endpoint work-orders.
         Route::get('/p0', [P0Controller::class, 'index'])->name('p0.index');
+        Route::get('/p0/{p0}', [P0Controller::class, 'show'])
+            ->whereUuid('p0')
+            ->name('p0.show');
+        Route::get('/p0/{p0}/media/{media}', [P0Controller::class, 'media'])
+            ->whereUuid('p0')
+            ->whereUuid('media')
+            ->name('p0.media');
     });
 });

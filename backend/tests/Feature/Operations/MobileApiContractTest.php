@@ -172,7 +172,70 @@ class MobileApiContractTest extends OperationsTestCase
                 'work_order' => ['id', 'code', 'status', 'work_date', 'shift_code'],
             ]], 'meta' => ['page', 'last_page', 'server_time']])
             ->assertJsonPath('data.0.stage', 'AKTIF');
+        $p0Id = $p0->json('data.0.id');
+        $base = '/api/v1/mobile/p0';
+
+        $detail = $this->api()->getJson("$base/$p0Id")
+            ->assertOk()
+            ->assertJsonPath('data.id', $p0Id)
+            ->assertJsonPath('data.description', 'Pangkas dahan bambu')
+            ->assertJsonPath('data.finding.finding_code', 'POHON_DEKAT_JTM')
+            ->assertJsonCount(1, 'data.finding.photos');
+
+        $photo = $detail->json('data.finding.photos.0');
+
+        $this->assertArrayNotHasKey('storage_path', $photo);
+        $this->assertArrayNotHasKey('disk', $photo);
+
+        $this->api()->get($photo['url'])->assertOk()
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        $this->api()->getJson("$base/$p0Id/media/00000000-0000-0000-0000-000000000000")
+            ->assertNotFound();
+
+        $this->api()->getJson("$base?work_date=2026-10-28&shift_code=A&stage=AKTIF")
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('meta.summary.active', 1)
+            ->assertJsonPath('meta.summary.target', null);
+
+        // Summary must not shrink when only the list stage is filtered.
+        $this->api()->getJson("$base?work_date=2026-10-28&shift_code=A&stage=SELESAI")
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.total', 0)
+            ->assertJsonPath('meta.summary.active', 1);
+
+        $this->api()->getJson("$base?work_date=2026-10-29")
+            ->assertOk()
+            ->assertJsonCount(0, 'data')
+            ->assertJsonPath('meta.summary.total', 0);
+
+        foreach ([
+            'stage=INVALID',
+            'shift_code=INVALID',
+            'work_date=2026-02-30',
+        ] as $query) {
+            $this->api()->getJson("$base?$query")
+                ->assertUnprocessable();
+        }
+
+        $outsider = $this->fieldAccount($this->harsusTeam, 'p0_media_harsus');
+
+        $this->api($outsider)->getJson("$base/$p0Id")
+            ->assertForbidden();
+
+        $this->api($outsider)->getJson($photo['url'])
+            ->assertForbidden();
+
+        $this->api()->getJson("$base/00000000-0000-0000-0000-000000000000")
+            ->assertNotFound();
+
         $this->api()->getJson('/api/v1/mobile/work-orders/'.$p0->json('data.0.work_order.id'))->assertOk()
+            ->assertJsonPath('data.p0.id', $p0Id)
+            ->assertJsonPath('data.p0.description', 'Pangkas dahan bambu')
+            ->assertJsonPath('data.p0.stage', 'AKTIF')
             ->assertJsonPath('data.work_type', 'P0')->assertJsonPath('data.report_types', ['PEKERJAAN_SELESAI'])
             ->assertJsonStructure(['data' => ['p0' => ['code', 'pasila_session_code', 'source_type']]]);
     }

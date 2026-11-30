@@ -28,7 +28,7 @@ use Throwable;
  * Aturan yang ditegakkan:
  * - PEMASANGAN_SELESAI (APKUK): langsung SELESAI tanpa ACC, wajib jumlah APKUK terpasang.
  * - TEMUAN_SUDAH_LENGKAP (APKUK): MENUNGGU_VERIFIKASI Admin.
- * - PEKERJAAN_SELESAI (HARSUS/ROW): MENUNGGU_VERIFIKASI Admin (aturan sementara, belum disahkan).
+ * - PEKERJAAN_SELESAI (HARSUS/ROW): langsung SELESAI tanpa ACC Admin; P0 tetap memerlukan ACC.
  * - Penyelesaian wajib foto BEFORE + AFTER; temuan minimal satu foto; minimal satu petugas.
  * - Reschedule: alasan dropdown + catatan wajib, ACC Admin.
  * - Permintaan yang diulang dengan client_request_id sama tidak membuat data ganda, termasuk
@@ -166,7 +166,17 @@ class WorkOrderExecutionService
             }
 
             return DB::transaction(function () use ($workOrder, $actor, $data, $type, $installed, $remaining, $personnel, $occurredAt, $stored, $captureSource, $isCompletion): WorkOrderReport {
-                $verification = $type === WorkOrderReport::TYPE_PEMASANGAN_SELESAI
+                $verification = (
+                    $type === WorkOrderReport::TYPE_PEMASANGAN_SELESAI
+                    || (
+                        $type === WorkOrderReport::TYPE_PEKERJAAN_SELESAI
+                        && in_array(
+                            $workOrder->team_type,
+                            [WorkOrder::TEAM_HARSUS, WorkOrder::TEAM_ROW],
+                            true
+                        )
+                    )
+                )
                     ? WorkOrderReport::VERIFICATION_TIDAK_PERLU
                     : WorkOrderReport::VERIFICATION_MENUNGGU;
 
@@ -338,10 +348,6 @@ class WorkOrderExecutionService
     private function createEscalation(WorkOrder $workOrder, FieldActor $actor, array $data): WorkEscalation
     {
         $this->assertWorkable($workOrder, self::WORKABLE);
-        if ($workOrder->isP0()) {
-            // P0 adalah pekerjaan POSKO; HARSUS/ROW/INSPEKSI tidak boleh menjadi pelaksananya.
-            throw ValidationException::withMessages(['target_team_type' => 'P0 adalah pekerjaan POSKO dan tidak dapat dilimpahkan ke tim lain. Gunakan reschedule atau laporkan kendala.']);
-        }
 
         $targetTeam = $data['target_team_type'];
         if (! in_array($targetTeam, [WorkOrder::TEAM_HARSUS, WorkOrder::TEAM_ROW], true) || $targetTeam === $workOrder->team_type) {
