@@ -109,6 +109,174 @@ document.addEventListener('DOMContentLoaded', () => {
     legendDialog.addEventListener('click', (event) => { if (event.target === legendDialog) legendDialog.close(); });
     const markerLayer = L.layerGroup().addTo(map);
 
+    const jtmToggle = $('maps-layer-jtm');
+    map.createPane('sourceJtm');
+    map.getPane('sourceJtm').style.zIndex = '425';
+    const jtmCanvas = L.svg({ pane: 'sourceJtm', padding: 0.3 });
+    const jtmLayer = L.layerGroup().addTo(map);
+
+    let allJtm = [];
+    let currentJtm = [];
+
+    function jtmPopup(item) {
+        const root = document.createElement('div');
+        root.style.cssText = 'font-size:12px;line-height:1.4;color:#334155;min-width:0';
+
+        function add(parent, tag, value, style = '') {
+            const el = document.createElement(tag);
+            el.textContent = text(value);
+            el.style.cssText = style;
+            parent.append(el);
+            return el;
+        }
+
+        add(root, 'div', 'Segmen Jaringan JTM',
+            'font-size:14px;font-weight:700;color:#0f172a');
+
+        add(root, 'div',
+            `${text(item.penyulang)} | ${text(item.id_jtm)}`,
+            'font-size:11px;color:#64748b;margin-top:4px');
+
+        const grid = document.createElement('div');
+        grid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:9px;margin-top:10px';
+
+        for (const [label, value] of [
+            ['Jenis jaringan', item.jenis_jaringan],
+            ['Penghantar', item.jenis_penghantar],
+            ['Nilai penghantar sumber', item.nilai_penghantar_raw],
+            ['Jarak sumber', item.jarak_raw],
+        ]) {
+            const cell = document.createElement('div');
+
+            add(cell, 'div', label,
+                'font-size:10px;color:#64748b');
+
+            add(cell, 'div', value,
+                'font-size:13px;font-weight:700;margin-top:2px');
+
+            grid.append(cell);
+        }
+
+        root.append(grid);
+
+        function endpoint(label, name, id, coordinates, url) {
+            const section = document.createElement('div');
+            section.style.cssText = 'border-top:1px solid #e2e8f0;margin-top:10px;padding-top:8px;overflow-wrap:anywhere';
+
+            add(section, 'div', label,
+                'font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase');
+
+            add(section, 'div', name,
+                'font-size:13px;font-weight:700;color:#0f172a;margin-top:3px');
+
+            add(section, 'div', id,
+                'font-size:11px;color:#64748b');
+
+            add(section, 'div', coordinates.join(', '),
+                'font-size:10px;color:#64748b;margin-top:2px');
+
+            if (typeof url === 'string'
+                && /^\/admin\/aset\/\d+$/.test(url)) {
+
+                const link = document.createElement('a');
+                link.href = url;
+                link.textContent = `Lihat Detail ${label}`;
+
+                link.style.cssText = 'display:block;padding:7px 9px;margin-top:6px;border:1px solid #bfdbfe;border-radius:6px;background:#eff6ff;color:#1d4ed8;font-weight:600;text-decoration:none';
+
+                link.addEventListener('click', () => {
+                    if (typeof saveState === 'function') saveState();
+                });
+
+                section.append(link);
+            } else {
+                add(section, 'div',
+                    'Identitas aset belum cocok secara unik.',
+                    'font-size:10px;color:#b45309;margin-top:4px');
+            }
+
+            root.append(section);
+        }
+
+        endpoint(
+            'Aset Awal',
+            item.nama_awal,
+            item.id_awal,
+            item.start,
+            item.start_asset_url
+        );
+
+        endpoint(
+            'Aset Akhir',
+            item.nama_akhir,
+            item.id_akhir,
+            item.end,
+            item.end_asset_url
+        );
+
+        add(root, 'div',
+            `Snapshot: ${text(item.snapshot)} | Baris SPS: ${text(item.source_row_number)}`,
+            'font-size:10px;color:#64748b;border-top:1px solid #e2e8f0;margin-top:10px;padding-top:7px');
+
+        add(root, 'div',
+            'Data sumber. Satuan dan konektivitas listrik belum diverifikasi.',
+            'font-size:10px;color:#b45309;margin-top:5px');
+
+        return root;
+    }
+
+    function renderJtm() {
+        jtmLayer.clearLayers();
+
+        currentJtm = !feeder.value || !jtmToggle.checked ? [] : allJtm.filter(item => {
+            if (item.penyulang !== feeder.value) return false;
+            const q = normalize(search.value);
+            return !q || normalize([
+                item.id_jtm, item.id_awal, item.id_akhir,
+                item.nama_awal, item.nama_akhir
+            ].filter(Boolean).join(' ')).includes(q);
+        });
+
+        for (const item of currentJtm) {
+            const type = String(item.jenis_jaringan || '').toUpperCase();
+            const color = type === 'SUTM' ? '#2563eb'
+                : type === 'SKUTM' ? '#d97706'
+                : type === 'SKTM' ? '#9333ea' : '#64748b';
+
+            const line = L.polyline([item.start, item.end], {
+                pane: 'sourceJtm',
+                renderer: jtmCanvas,
+                color,
+                weight: 3,
+                opacity: 0.85,
+                dashArray: type === 'SKUTM' ? '7 4' : type === 'SKTM' ? '2 5' : null,
+                bubblingMouseEvents: false,
+            });
+
+            line.bindPopup(() => jtmPopup(item), { maxWidth: 340, minWidth: 250, maxHeight: 330, autoPan: true });
+
+            line.on('click', event => {
+                if (event.originalEvent) {
+                    L.DomEvent.stopPropagation(event.originalEvent);
+                }
+
+                line.openPopup(event.latlng);
+            });
+
+            line.on('mouseover', () => {
+                line.setStyle({ weight: 6, opacity: 1 });
+            });
+
+            line.on('mouseout', () => {
+                line.setStyle({ weight: 3, opacity: 0.85 });
+            });
+
+            line.addTo(jtmLayer);
+        }
+
+        stats('maps-jtm-visible', currentJtm.length);
+    }
+
     let allLocations = [];
     let allGangguan = [];
     let allIssues = [];
@@ -163,6 +331,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const currentFeeder = feeder.value;
         const currentJenis = jenis.value;
         const feeders = [...new Set([
+            ...allJtm.map((item) => item.penyulang),
             ...allLocations.map((item) => item.penyulang),
             ...allGangguan.map((item) => item.penyulang),
             ...allIssues.map((item) => item.penyulang),
@@ -213,8 +382,12 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function fitToPoints() {
-        if (!currentLocations.length) return;
-        const bounds = L.latLngBounds(currentLocations.map((item) => [Number(item.latitude), Number(item.longitude)]));
+        const coordinates = [
+            ...currentLocations.map(item => [Number(item.latitude), Number(item.longitude)]),
+            ...currentJtm.flatMap(item => [item.start, item.end]),
+        ];
+        if (!coordinates.length) return;
+        const bounds = L.latLngBounds(coordinates);
         if (bounds.isValid()) map.fitBounds(bounds.pad(0.06), { maxZoom: 14, animate: false });
     }
 
@@ -231,6 +404,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 feeder: feeder.value, search: search.value, jenis: jenis.value,
                 pole: poleToggle.checked, gardu: transformerToggle.checked,
                 keypoint: keypointToggle.checked, apkuk: apkukToggle.checked,
+                jtm: jtmToggle.checked,
                 tab: activeTab, center: [center.lat, center.lng], zoom: map.getZoom(),
             }));
         } catch (_) {}
@@ -239,6 +413,7 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('pagehide', saveState);
 
     function renderMap({ fit = true } = {}) {
+        renderJtm();
         markerLayer.clearLayers();
         markerById = new Map();
         map.closePopup();
@@ -360,7 +535,7 @@ document.addEventListener('DOMContentLoaded', () => {
         visibleRows = PAGE_SIZE;
         const selected = Boolean(feeder.value);
         $('maps-select-prompt').hidden = selected;
-        for (const control of [search, jenis, poleToggle, transformerToggle, keypointToggle, apkukToggle, $('maps-fit')]) control.disabled = !selected;
+        for (const control of [search, jenis, poleToggle, transformerToggle, keypointToggle, apkukToggle, jtmToggle, $('maps-fit')]) control.disabled = !selected;
         filterData();
         renderMap({ fit });
         renderList();
@@ -384,6 +559,9 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!Array.isArray(payload.keypoints) || !Array.isArray(payload.apkuks) || !Array.isArray(payload.gangguans)) {
                 throw new Error('Format respons Maps tidak sesuai');
             }
+            allJtm = Array.isArray(payload.jtm_segments) ? payload.jtm_segments : [];
+            $('maps-jtm-summary').textContent =
+                `${formatCount(payload.meta?.jtm_mapped ?? 0)} segmen dapat dipetakan; ${formatCount(payload.meta?.jtm_unmapped ?? 0)} ditahan`;
             allLocations = buildLocations(payload);
             allGangguan = payload.gangguans;
             allIssues = payload.coordinate_issues || [];
@@ -408,6 +586,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     transformerToggle.checked = s.gardu !== false;
                     keypointToggle.checked = s.keypoint !== false;
                     apkukToggle.checked = s.apkuk === true;
+                    jtmToggle.checked = s.jtm !== false;
                     activeTab = ['locations', 'gangguan', 'issues'].includes(s.tab) ? s.tab : 'locations';
                 }
                 const validView = feeder.value && Array.isArray(s.center) && s.center.length === 2
@@ -440,6 +619,7 @@ document.addEventListener('DOMContentLoaded', () => {
     apkukToggle.addEventListener('change', () => applyFilters());
     poleToggle.addEventListener('change', () => applyFilters());
     transformerToggle.addEventListener('change', () => applyFilters());
+    jtmToggle.addEventListener('change', () => applyFilters({ fit: false }));
 
     $('maps-reset-filter').addEventListener('click', () => {
         restoring = false;
@@ -450,6 +630,7 @@ document.addEventListener('DOMContentLoaded', () => {
         jenis.value = '';
         keypointToggle.checked = true;
         apkukToggle.checked = false;
+        jtmToggle.checked = true;
         poleToggle.checked = true;
         transformerToggle.checked = true;
         activeTab = 'locations';

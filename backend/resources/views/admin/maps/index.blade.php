@@ -46,12 +46,21 @@
                 <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-pole" type="checkbox" checked class="accent-slate-700"> <span>Tiang TM</span></label>
                 <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-transformer" type="checkbox" checked class="accent-cyan-700"> <span>Gardu</span></label>
                 <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-keypoint" type="checkbox" checked class="accent-blue-700"> <span>Keypoint</span></label>
+                <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-jtm" type="checkbox" checked class="accent-blue-700"> <span>Jaringan JTM</span></label>
                 <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-apkuk" type="checkbox" class="accent-violet-700"> <span>APKUK</span></label>
             </div>
             <p id="maps-filter-status" class="text-xs font-medium text-slate-500" role="status" aria-live="polite">Memuat data...</p>
         </div>
 
         <p class="border-b border-slate-200 px-4 py-2 text-xs text-slate-600">Pilih penyulang terlebih dahulu untuk menampilkan titik dan daftar data. Titik aset belum merupakan master terverifikasi.</p>
+        <div class="flex flex-wrap items-center gap-4 border-b border-slate-200 px-4 py-2 text-xs text-slate-600">
+            <span>JTM: <strong id="maps-jtm-visible">0</strong> segmen ditampilkan</span>
+            <span id="maps-jtm-summary"></span>
+            <span><span class="mr-1 inline-block w-6 align-middle" style="border-top:3px solid #2563eb"></span>SUTM</span>
+            <span><span class="mr-1 inline-block w-6 align-middle" style="border-top:3px dashed #d97706"></span>SKUTM</span>
+            <span><span class="mr-1 inline-block w-6 align-middle" style="border-top:3px dotted #9333ea"></span>SKTM</span>
+            <span>Garis sumber, bukan konektivitas listrik terverifikasi.</span>
+        </div>
         <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_340px]">
             <div class="relative min-w-0">
                 <div id="admin-network-map" data-endpoint="{{ route('admin.maps.data') }}" class="h-[560px] w-full" aria-label="Peta lokasi jaringan distribusi"></div>

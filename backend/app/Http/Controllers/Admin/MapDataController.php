@@ -176,13 +176,123 @@ class MapDataController extends Controller
             }
         }
 
+        // Raw segment geometry, not verified electrical connectivity.
+        $assetIndex = [];
+
+        if (Schema::hasTable('asset_source_rows')) {
+            foreach (DB::table('asset_source_rows')->select([
+                'id', 'id_aset_raw', 'penyulang_raw',
+                'latitude_raw', 'longitude_raw',
+            ])->cursor() as $asset) {
+                $key = trim((string) $asset->id_aset_raw);
+
+                if ($key !== '') {
+                    $assetIndex[$key][] = $asset;
+                }
+            }
+        }
+
+        $resolveEndpoint = static function (
+            ?string $sourceId,
+            ?string $sourceFeeder,
+            float $latitude,
+            float $longitude
+        ) use ($assetIndex): ?string {
+            $key = trim((string) $sourceId);
+            $matches = $assetIndex[$key] ?? [];
+
+            if ($key === '' || count($matches) !== 1) {
+                return null;
+            }
+
+            $asset = $matches[0];
+            $feederName = PenyulangName::canonical($sourceFeeder);
+
+            if (!$feederName
+                || PenyulangName::canonical($asset->penyulang_raw) !== $feederName
+                || !is_numeric($asset->latitude_raw)
+                || !is_numeric($asset->longitude_raw)
+                || (float) $asset->latitude_raw !== $latitude
+                || (float) $asset->longitude_raw !== $longitude) {
+                return null;
+            }
+
+            return route('admin.aset.show', $asset->id, false);
+        };
+
+        $jtmSegments = [];
+        $jtmTotal = 0;
+        $jtmUnmapped = 0;
+
+        if (Schema::hasTable('jtm_source_rows')) {
+            foreach (DB::table('jtm_source_rows')->orderBy('id')->cursor() as $segment) {
+                $jtmTotal++;
+
+                $coordinates = [
+                    $segment->latitude_awal_raw,
+                    $segment->longitude_awal_raw,
+                    $segment->latitude_akhir_raw,
+                    $segment->longitude_akhir_raw,
+                ];
+
+                if (count(array_filter($coordinates, 'is_numeric')) !== 4) {
+                    $jtmUnmapped++;
+                    continue;
+                }
+
+                [$a, $b, $c, $d] = array_map('floatval', $coordinates);
+
+                if (OperationalArea::issue($a, $b) !== null
+                    || OperationalArea::issue($c, $d) !== null
+                    || ($a === $c && $b === $d)
+                    || !PenyulangName::canonical($segment->penyulang_raw)) {
+                    $jtmUnmapped++;
+                    continue;
+                }
+
+                $jtmSegments[] = [
+                    'id' => (string) $segment->id,
+                    'id_jtm' => $segment->id_jtm_raw,
+                    ...$feeder($segment->penyulang_raw),
+                    'start' => [$a, $b],
+                    'end' => [$c, $d],
+                    'start_asset_url' => $resolveEndpoint(
+                        $segment->id_awal_raw,
+                        $segment->penyulang_raw,
+                        $a,
+                        $b
+                    ),
+                    'end_asset_url' => $resolveEndpoint(
+                        $segment->id_akhir_raw,
+                        $segment->penyulang_raw,
+                        $c,
+                        $d
+                    ),
+                    'id_awal' => $segment->id_awal_raw,
+                    'nama_awal' => $segment->nama_awal_raw,
+                    'id_akhir' => $segment->id_akhir_raw,
+                    'nama_akhir' => $segment->nama_akhir_raw,
+                    'jenis_jaringan' => $segment->jenis_jaringan_raw,
+                    'jenis_penghantar' => $segment->jenis_penghantar_raw,
+                    'nilai_penghantar_raw' => $segment->panjang_jenis_penghantar_raw,
+                    'jarak_raw' => $segment->jarak_raw,
+                    'source_row_number' => $segment->source_row_number,
+                    'snapshot' => $segment->tanggal_snapshot_raw,
+                ];
+            }
+        }
+
         return response()->json([
             'assets' => $assets,
+            'jtm_segments' => $jtmSegments,
             'keypoints' => $keypoints,
             'apkuks' => $apkuks,
             'gangguans' => $gangguans,
             'coordinate_issues' => $coordinateIssues,
             'meta' => [
+                'jtm_total' => $jtmTotal,
+                'jtm_mapped' => count($jtmSegments),
+                'jtm_unmapped' => $jtmUnmapped,
                 'asset_total' => $assetTotal,
                 'asset_mapped' => count($assets),
                 'asset_unmapped' => $assetUnmapped,
