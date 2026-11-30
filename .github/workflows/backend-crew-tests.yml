@@ -1,44 +1,81 @@
-name: Backend crew rotation checks
+name: Unified Backend and Mobile CI
 
 on:
   push:
-    branches: [feat/presentation-posko-crew-rotation]
+    branches: [main]
   pull_request:
-    paths:
-      - 'backend/**'
-      - '.github/workflows/backend-crew-tests.yml'
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  laravel-tests:
+  backend:
+    name: Laravel regression
     runs-on: ubuntu-latest
+    timeout-minutes: 25
+
     defaults:
       run:
         working-directory: backend
+
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: sqlite
+      DB_DATABASE: ':memory:'
+      DB_URL: ''
+      PASILA_OPENER_ENABLED: 'false'
+      SESSION_DRIVER: array
+      CACHE_STORE: array
+      QUEUE_CONNECTION: sync
+
     steps:
       - uses: actions/checkout@v4
-      - name: Set up PHP 8.4
-        uses: shivammathur/setup-php@v2
+
+      - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: mbstring, pdo_sqlite, sqlite3, intl, zip
+          extensions: mbstring, pdo_sqlite, sqlite3, intl, zip, bcmath
           coverage: none
-      - name: Install Composer dependencies
-        run: composer install --no-interaction --prefer-dist --no-progress
-      - name: Prepare test environment
+
+      - run: composer install --no-interaction --prefer-dist
+
+      - name: Prepare testing environment
         run: |
           cp .env.example .env
           php artisan key:generate
-      - name: PHP syntax checks on changed modules
-        run: |
-          php -l app/Services/PoskoCrewRotationService.php
-          php -l app/Http/Controllers/Api/V1/Mobile/BootstrapController.php
-          php -l app/Services/Admin/UserAccountService.php
-          php -l database/migrations/2026_11_06_000001_add_crew_identity_to_field_personnel.php
-      - name: Crew rotation feature tests
-        run: php artisan test --filter=PoskoCrewRotationTest
-      - name: Build Vite assets used by Admin Blade tests
-        run: |
-          npm install --ignore-scripts --no-audit --no-fund --package-lock=false
-          npm run build
-      - name: Laravel regression suite
-        run: php artisan test
+          php artisan config:clear
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - run: npm ci
+      - run: npm audit --audit-level=high
+      - run: npm run build
+      - run: php -d memory_limit=512M artisan test
+
+  mobile:
+    name: Flutter regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.5'
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter analyze --no-pub
+      - run: flutter test --no-pub
