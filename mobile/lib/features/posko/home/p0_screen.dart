@@ -65,9 +65,10 @@ class _P0ScreenState extends State<P0Screen> {
       widget.source ?? _services.p0For(widget.session);
   late final WorkOrderSource _workOrders =
       widget.workOrders ?? _services.workOrdersFor(widget.session);
-  late final CurrentShift? _shift = CurrentShift.fromBootstrap(
-    widget.session.bootstrap,
-  );
+
+  /// Shift dari bootstrap sesi terbaru (diperbarui RoleShell).
+  CurrentShift? get _shift =>
+      CurrentShift.fromBootstrap(widget.session.bootstrap);
 
   List<P0Summary> _items = const [];
   int _page = 0;
@@ -77,6 +78,13 @@ class _P0ScreenState extends State<P0Screen> {
   bool _loadingMore = false;
   String? _error;
   P0Filter _filter = P0Filter.active;
+
+  @override
+  void didUpdateWidget(P0Screen old) {
+    super.didUpdateWidget(old);
+    final before = CurrentShift.fromBootstrap(old.session.bootstrap)?.key;
+    if (before != _shift?.key) _load();
+  }
 
   @override
   void initState() {
@@ -163,6 +171,22 @@ class _P0ScreenState extends State<P0Screen> {
     ),
   );
 
+  /// Null bila semua halaman `/p0` sudah termuat dari server. `/p0`
+  /// berhalaman 30 dan belum punya ringkasan server, jadi angka dari daftar
+  /// parsial tidak boleh tampil sebagai total shift.
+  String? get _partialNote {
+    if (_cachedAt != null) {
+      return 'Offline: dihitung dari ${_items.length} P0 yang tersimpan di '
+          'HP, bukan data terbaru server.';
+    }
+    if (_page < _lastPage) {
+      return 'Sebagian data: dihitung dari ${_items.length} P0 yang sudah '
+          'dimuat (halaman $_page dari $_lastPage). Muat P0 sebelumnya '
+          'untuk melengkapi.';
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final visible = _items.where(_filter.matches).toList();
@@ -198,6 +222,7 @@ class _P0ScreenState extends State<P0Screen> {
                   operationalDate: _shift?.operationalDate,
                   shiftCode: _shift?.code,
                 ),
+                partialNote: _partialNote,
               ),
               const SizedBox(height: 12),
               _FilterBar(
@@ -208,6 +233,13 @@ class _P0ScreenState extends State<P0Screen> {
                 },
                 onSelected: (f) => setState(() => _filter = f),
               ),
+              if (_partialNote != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  'Jumlah per kelompok dari P0 yang sudah dimuat di HP.',
+                  style: AppText.caption.copyWith(color: AppColors.textMuted),
+                ),
+              ],
               const SizedBox(height: 12),
               if (_items.isEmpty)
                 const _EmptyState(
@@ -260,10 +292,17 @@ class _Card extends StatelessWidget {
 /// Progres P0 shift berjalan. Tanpa target minimal: penyebut adalah P0 yang
 /// benar-benar ditugaskan di shift ini.
 class _ShiftProgressCard extends StatelessWidget {
-  const _ShiftProgressCard({required this.shift, required this.count});
+  const _ShiftProgressCard({
+    required this.shift,
+    required this.count,
+    this.partialNote,
+  });
 
   final CurrentShift? shift;
   final P0ShiftCount count;
+
+  /// Terisi bila angka dihitung dari data yang belum lengkap.
+  final String? partialNote;
 
   @override
   Widget build(BuildContext context) {
@@ -289,12 +328,16 @@ class _ShiftProgressCard extends StatelessWidget {
             )
           else if (count.total == 0)
             Text(
-              'Belum ada P0 ditugaskan pada shift ini.',
+              partialNote == null
+                  ? 'Belum ada P0 ditugaskan pada shift ini.'
+                  : 'Belum ada P0 shift ini di data yang sudah dimuat.',
               style: AppText.body.copyWith(color: AppColors.textSecondary),
             )
           else ...[
             Text(
-              '${count.done}/${count.total} selesai',
+              partialNote == null
+                  ? '${count.done}/${count.total} selesai'
+                  : '${count.done}/${count.total} selesai (data termuat)',
               style: AppText.title.copyWith(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 8),
@@ -317,6 +360,24 @@ class _ShiftProgressCard extends StatelessWidget {
                   style: AppText.caption,
                 ),
               ],
+            ),
+          ],
+          if (count.notContinued > 0) ...[
+            const SizedBox(height: 6),
+            Text(
+              '${count.notContinued} WO P0 dibatalkan/diteruskan (tidak '
+              'dihitung).',
+              style: AppText.caption,
+            ),
+          ],
+          if (partialNote != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              partialNote!,
+              style: AppText.caption.copyWith(
+                color: AppColors.syncWaitingText,
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ],
           const SizedBox(height: 10),

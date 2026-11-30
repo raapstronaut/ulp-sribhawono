@@ -56,17 +56,33 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
 
   /// Pekerjaan pada tanggal operasional shift berjalan.
   TeamDaySummary? _day;
+  TeamDayLoad? _dayLoad;
   String? _dayError;
-  DateTime? _dayCachedAt;
 
-  late final CurrentShift? _shift = CurrentShift.fromBootstrap(
-    widget.session.bootstrap,
-  );
+  /// Shift dari bootstrap sesi terbaru. RoleShell memperbarui sesi (dan
+  /// bootstrap) saat aplikasi kembali aktif; tanggal operasional tidak
+  /// pernah dihitung dari jam HP.
+  CurrentShift? get _shift =>
+      CurrentShift.fromBootstrap(widget.session.bootstrap);
 
   @override
   void initState() {
     super.initState();
     if (widget.source != null) _load();
+  }
+
+  @override
+  void didUpdateWidget(TeamHomeScreen old) {
+    super.didUpdateWidget(old);
+    final before = CurrentShift.fromBootstrap(old.session.bootstrap)?.key;
+    // Shift/tanggal operasional berganti: data hari sebelumnya dibuang.
+    if (before != _shift?.key && widget.source != null) {
+      setState(() {
+        _day = null;
+        _dayLoad = null;
+      });
+      _load();
+    }
   }
 
   Future<void> _load() async {
@@ -100,11 +116,12 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
 
   Future<void> _loadDay(WorkOrderSource source, String date) async {
     try {
-      final page = await source.day(date);
-      if (!mounted) return;
+      final load = await loadTeamDay(source, date);
+      // Hasil tanggal lama yang datang terlambat tidak menimpa shift baru.
+      if (!mounted || _shift?.operationalDate != date) return;
       setState(() {
-        _day = TeamDaySummary.of(_ordered(page.items));
-        _dayCachedAt = page.cachedAt;
+        _day = TeamDaySummary.of(_ordered(load.items));
+        _dayLoad = load;
         _dayError = null;
       });
     } on WorkOrderReadError catch (e) {
@@ -159,6 +176,7 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
                   role: widget.role,
                   teamName: widget.session.teamName,
                   shift: shift,
+                  fetchedAt: widget.session.bootstrapFetchedAt,
                 ),
                 Padding(
                   padding: const EdgeInsets.all(AppSizes.screenPadding),
@@ -194,11 +212,20 @@ class _TeamHomeScreenState extends State<TeamHomeScreen> {
                           if (_dayError != null)
                             ErrorCard(message: _dayError!, onRetry: _load)
                           else if (_day != null) ...[
-                            if (_dayCachedAt != null) ...[
-                              _OfflineNote(cachedAt: _dayCachedAt!),
+                            if (_dayLoad?.cachedAt != null) ...[
+                              _OfflineNote(cachedAt: _dayLoad!.cachedAt!),
+                              const SizedBox(height: 8),
+                            ] else if (_dayLoad?.incompleteReason != null) ...[
+                              _IncompleteNote(
+                                text: _dayLoad!.incompleteReason!,
+                                onRetry: _load,
+                              ),
                               const SizedBox(height: 8),
                             ],
-                            _DaySummaryCard(day: _day!),
+                            _DaySummaryCard(
+                              day: _day!,
+                              partial: !(_dayLoad?.complete ?? true),
+                            ),
                             for (final wo in _day!.items) ...[
                               const SizedBox(height: 8),
                               _DayItemCard(
@@ -226,11 +253,16 @@ class _Header extends StatelessWidget {
     required this.role,
     required this.teamName,
     required this.shift,
+    this.fetchedAt,
   });
 
   final FieldRole role;
   final String teamName;
   final CurrentShift? shift;
+
+  /// Kapan data shift diunduh dari server (lihat
+  /// `FieldSession.bootstrapFetchedAt`).
+  final DateTime? fetchedAt;
 
   @override
   Widget build(BuildContext context) {
@@ -291,6 +323,16 @@ class _Header extends StatelessWidget {
                 ),
               ],
             ),
+            if (fetchedAt != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Data shift dari server, diperbarui '
+                '${formatWibDateTime(fetchedAt!.toUtc().add(const Duration(hours: 7)))} WIB',
+                style: AppText.caption.copyWith(
+                  color: AppColors.onPrimaryMuted,
+                ),
+              ),
+            ],
           ],
         ],
       ),
@@ -439,9 +481,9 @@ class _OfflineNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-    'Offline · dari data tersimpan di HP, diunduh '
+    'Offline · angka di bawah hanya dari WO yang tersimpan di HP (diunduh '
     '${formatWibDateTime(cachedAt.toUtc().add(const Duration(hours: 7)))} '
-    'WIB. Status terbaru bisa berbeda.',
+    'WIB), bukan total terbaru server. Status terbaru bisa berbeda.',
     style: AppText.caption.copyWith(color: AppColors.textSecondary),
   );
 }
@@ -449,16 +491,21 @@ class _OfflineNote extends StatelessWidget {
 /// Jumlah pekerjaan hari ini per jenis tindakan (ditetapkan Admin) dan per
 /// status server.
 class _DaySummaryCard extends StatelessWidget {
-  const _DaySummaryCard({required this.day});
+  const _DaySummaryCard({required this.day, required this.partial});
 
   final TeamDaySummary day;
+
+  /// Angka hanya dari WO yang termuat (bukan total server).
+  final bool partial;
 
   @override
   Widget build(BuildContext context) {
     if (day.total == 0) {
       return _Card(
         child: Text(
-          'Belum ada pekerjaan yang dijadwalkan untuk hari ini.',
+          partial
+              ? 'Tidak ada pekerjaan hari ini di data yang tersimpan di HP.'
+              : 'Belum ada pekerjaan yang dijadwalkan untuk hari ini.',
           style: AppText.body.copyWith(color: AppColors.textSecondary),
         ),
       );
@@ -510,13 +557,28 @@ class _DaySummaryCard extends StatelessWidget {
               stat('Selesai', day.done),
             ],
           ),
-          if (day.other > 0) ...[
+          if (day.forwarded > 0 || day.cancelled > 0 || day.other > 0) ...[
             const SizedBox(height: 8),
             Text(
-              '${day.other} lainnya (reschedule diajukan/dibatalkan).',
+              [
+                if (day.forwarded > 0)
+                  '${day.forwarded} diteruskan ke tim lain',
+                if (day.cancelled > 0) '${day.cancelled} dibatalkan',
+                if (day.other > 0) '${day.other} menunggu ACC reschedule',
+              ].join(' · '),
               style: AppText.caption,
             ),
           ],
+          const SizedBox(height: 8),
+          Text(
+            partial
+                ? 'Sebagian data: ${day.total} WO yang termuat, bukan total '
+                      'hari ini.'
+                : 'Total ${day.total} WO hari ini. "Selesai" hanya WO yang '
+                      'tuntas; diteruskan dan dibatalkan tidak dihitung '
+                      'selesai.',
+            style: AppText.caption.copyWith(color: AppColors.textMuted),
+          ),
         ],
       ),
     );
@@ -581,4 +643,32 @@ class _DayItemCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _IncompleteNote extends StatelessWidget {
+  const _IncompleteNote({required this.text, required this.onRetry});
+
+  final String text;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: AppColors.syncWaitingBackground,
+      borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+      border: Border.all(color: AppColors.syncWaitingBorder),
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(
+            'Data belum lengkap. $text',
+            style: AppText.caption.copyWith(color: AppColors.syncWaitingText),
+          ),
+        ),
+        TextButton(onPressed: onRetry, child: const Text('Muat ulang')),
+      ],
+    ),
+  );
 }

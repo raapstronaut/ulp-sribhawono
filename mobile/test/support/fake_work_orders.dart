@@ -145,17 +145,19 @@ class FakeWorkOrderSource implements WorkOrderSource {
 
   @override
   Future<WorkOrderPage> day(String workDate, {int page = 1}) async {
-    daysRequested.add(workDate);
+    daysRequested.add('$workDate:$page');
     _maybeFail();
-    final items = [
+    if (page > 1 && failMorePages != null) throw failMorePages!;
+    final all = [
       ...activeItems,
       ...historyItems,
     ].where((wo) => wo.workDate == workDate).toList();
+    final lastPage = all.isEmpty ? 1 : (all.length / pageSize).ceil();
     return WorkOrderPage(
-      items: items,
-      page: 1,
-      lastPage: 1,
-      total: items.length,
+      items: all.skip((page - 1) * pageSize).take(pageSize).toList(),
+      page: page,
+      lastPage: cachedAt == null ? lastPage : 1,
+      total: all.length,
       cachedAt: cachedAt,
     );
   }

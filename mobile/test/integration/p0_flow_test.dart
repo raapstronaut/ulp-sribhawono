@@ -281,6 +281,8 @@ void main() {
     expect(queued, isEmpty);
 
     await back(tester);
+    // Daftar dimuat ulang dari server setelah kembali dari detail.
+    await settle(tester, until: () => shows('Verifikasi (1)'));
     expect(find.text('Verifikasi (1)'), findsOneWidget);
     expect(find.text('1/2 selesai'), findsOneWidget);
 

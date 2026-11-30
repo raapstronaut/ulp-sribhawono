@@ -15,6 +15,7 @@
    - Repository hanya bisa didapat lewat `AppServices.localStoreFor(accountKey)`, dan semua query menyaring kolom ini.
 3. **Tanpa token dan password.**
    - Token Sanctum tetap di secure storage (Android Keystore).
+   - Sesi di secure storage hanya berisi `token`, `account`, `bootstrap`, dan `bootstrap_fetched_at` (waktu HP saat bootstrap diunduh). `RoleShell` memperbarui `me` dan `bootstrap` lewat `SessionManager.refresh` saat aplikasi kembali aktif dan setiap 15 menit selama terbuka, minimal berjarak 1 menit. Dengan begitu `current_shift` dan tanggal operasional mengikuti server setelah shift berganti. Saat offline sesi lama tetap dipakai, dan layar menampilkan kapan data shift diunduh.
    - Semua penulisan JSON melewati `encodeSafeJson`, yang menolak kunci `token`, `password`, `authorization`, dan `access_token` di tingkat mana pun.
 4. **Outbox tidak pernah hilang diam-diam.**
    - Trigger `outbox_keep_unsent` menolak `DELETE` atas kiriman yang belum `ACKNOWLEDGED`/`SUPERSEDED`.

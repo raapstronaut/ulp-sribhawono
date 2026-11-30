@@ -148,6 +148,7 @@ class P0ShiftCount {
     required this.active,
     required this.awaitingVerification,
     required this.done,
+    this.notContinued = 0,
   });
 
   factory P0ShiftCount.of(
@@ -155,22 +156,26 @@ class P0ShiftCount {
     required String? operationalDate,
     required String? shiftCode,
   }) {
-    final inShift = operationalDate == null || shiftCode == null
+    final shiftItems = operationalDate == null || shiftCode == null
         ? const <P0Summary>[]
         : items
               .where(
                 (p0) =>
-                    p0.workDate == operationalDate &&
-                    p0.shiftCode == shiftCode &&
-                    p0.stage != 'TIDAK_DILANJUTKAN',
+                    p0.workDate == operationalDate && p0.shiftCode == shiftCode,
               )
               .toList();
+    // WO P0 dibatalkan/diteruskan bukan pekerjaan yang dihitung selesai
+    // maupun aktif; ditampilkan terpisah.
+    final inShift = shiftItems
+        .where((p0) => p0.stage != 'TIDAK_DILANJUTKAN')
+        .toList();
     int count(bool Function(P0Summary) test) => inShift.where(test).length;
     return P0ShiftCount(
       total: inShift.length,
       active: count((p0) => p0.stage == 'AKTIF'),
       awaitingVerification: count((p0) => p0.stage == 'MENUNGGU_VERIFIKASI'),
       done: count((p0) => p0.workOrderStatus == 'SELESAI'),
+      notContinued: shiftItems.length - inShift.length,
     );
   }
 
@@ -178,6 +183,9 @@ class P0ShiftCount {
   final int active;
   final int awaitingVerification;
   final int done;
+
+  /// WO P0 shift ini yang dibatalkan atau diteruskan.
+  final int notContinued;
 }
 
 /// Kelompok daftar P0 di layar.
