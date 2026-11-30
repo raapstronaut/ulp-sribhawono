@@ -52,15 +52,89 @@
         </section>
 
         <section id="panel-teknis" class="pln-tabpanel p-4 sm:p-5" role="tabpanel" aria-labelledby="tab-teknis" tabindex="0">
-            <h2 class="mb-3 text-sm font-bold text-slate-900">Spesifikasi Teknis</h2>
-            <dl class="pln-detail-dl">
-                @foreach (['Tinggi / jenis tiang', 'Jenis konduktor', 'Penampang konduktor', 'ID trafo', 'Kapasitas trafo', 'Tanggal pemasangan'] as $label)
-                    <dt>{{ $label }}</dt><dd><span class="text-amber-800">Belum tersedia</span></dd>
-                @endforeach
-            </dl>
-            <p class="mt-4 text-xs text-slate-600">ASSET_RAW belum menyediakan kolom di atas. Data master resmi dan verifikasi teknis diperlukan sebelum ditampilkan.</p>
-        </section>
+            @php
+                $metadata = $asset->source_metadata_raw;
+                $metadata = is_array($metadata) ? array_change_key_case($metadata, CASE_UPPER) : [];
+                $type = strtoupper(trim((string) $asset->jenis_aset_raw));
 
+                $networkFields = [
+                    'ID GI' => 'ID_GI',
+                    'Gardu Induk' => 'NAMA_GI',
+                    'ID JTM' => 'ID_JTM',
+                    'Kode ULP' => 'KODE_ULP',
+                    'UP3' => 'UP3',
+                    'ULP' => 'ULP',
+                ];
+
+                $poleFields = [
+                    'Konstruksi' => 'KONSTRUKSI',
+                    'Material Tiang' => 'MATERIAL_TIANG',
+                    'Ukuran Tiang (data sumber)' => 'UKURAN_TIANG_M',
+                    'Jarak (m)' => 'JARAK_M',
+                    'Jenis Penghantar' => 'JENIS_PENGHANTAR',
+                    'Ukuran Penghantar' => 'UKURAN_PENGHANTAR',
+                ];
+
+                $transformerFields = [
+                    'Tipe Gardu' => 'TIPE_GARDU',
+                    'Kapasitas Trafo (data sumber)' => 'KAPASITAS_TRAFO',
+                    'Merk' => 'MERK',
+                    'Nomor Seri' => 'NOMOR_SERI',
+                    'Status Kepemilikan' => 'STATUS_PEMILIK',
+                ];
+
+                $sourceFields = [
+                    'Sumber Inventaris' => 'SUMBER_INVENTARIS',
+                    'Tanggal Snapshot' => 'TANGGAL_SNAPSHOT',
+                    'Status Rekonsiliasi' => 'STATUS_REKONSILIASI',
+                    'ID Aset Lama (kandidat)' => 'ID_ASET_LAMA_KANDIDAT',
+                    'Nama Keypoint Sumber' => 'NAMA_KEYPOINT_SUMBER',
+                    'Penyulang JTM' => 'PENYULANG_JAHIT_JTM',
+                    'ID JTM Referensi' => 'ID_JTM_JAHIT',
+                    'Catatan Validasi JTM' => 'CATATAN_VALIDASI_JTM',
+                    'Jumlah Pohon Cocok' => 'JUMLAH_POHON_COCOK',
+                ];
+
+                $technicalFields = match ($type) {
+                    'TIANG_TM' => $poleFields,
+                    'GARDU' => $transformerFields,
+                    default => array_merge($poleFields, $transformerFields),
+                };
+
+                $groups = [
+                    'Spesifikasi Teknis' => $technicalFields,
+                    'Informasi Jaringan' => $networkFields,
+                    'Informasi Sumber & Rekonsiliasi' => $sourceFields,
+                ];
+            @endphp
+
+            @foreach ($groups as $heading => $fields)
+                <div class="mb-5">
+                    <h2 class="mb-3 text-sm font-bold text-slate-900">{{ $heading }}</h2>
+                    <dl class="pln-detail-dl">
+                        @foreach ($fields as $label => $key)
+                            @php
+                                $value = $metadata[$key] ?? null;
+                                $available = is_scalar($value) && filled($value);
+                            @endphp
+                            <dt>{{ $label }}</dt>
+                            <dd>
+                                @if ($available)
+                                    {{ $value }}
+                                @else
+                                    <span class="text-slate-500">Belum tersedia</span>
+                                @endif
+                            </dd>
+                        @endforeach
+                    </dl>
+                </div>
+            @endforeach
+
+            <p class="mt-4 rounded border border-slate-200 bg-slate-50 p-3 text-xs leading-5 text-slate-600">
+                Spesifikasi berasal dari snapshot ASSET_RAW. Nilai ditampilkan sebagaimana tercatat pada sumber.
+                Data ini belum merupakan pengesahan teknis aset. Tanggal snapshot bukan tanggal pemasangan.
+            </p>
+        </section>
         <section id="panel-histori" class="pln-tabpanel p-4 sm:p-5" role="tabpanel" aria-labelledby="tab-histori" tabindex="0">
             <h2 class="mb-3 text-sm font-bold text-slate-900">Histori Pemasangan & Perubahan Aset</h2>
             <div class="rounded border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">Belum ada histori pemasangan yang dapat dibuktikan untuk aset staging ini. Tanggal impor data <strong>bukan</strong> tanggal pemasangan. Riwayat teknis akan ditampilkan setelah identitas aset dipadankan secara resmi.</div>
