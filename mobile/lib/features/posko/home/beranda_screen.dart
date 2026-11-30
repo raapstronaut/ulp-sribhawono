@@ -16,6 +16,7 @@ import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/features/work_orders/screens/daftar_wo_screen.dart';
 import 'package:mobile/features/work_orders/screens/detail_wo_screen.dart';
 import 'package:mobile/app/session_gate.dart';
+import 'package:mobile/features/sync/screens/sync_queue_screen.dart';
 
 /// Artboard desain "2 · Beranda Shift" (POSKO). Data dari API Laravel:
 /// tim dan shift dari `bootstrap`, progres dari `work-feed`. Navigasi bawah
@@ -57,10 +58,40 @@ class _BerandaScreenState extends State<BerandaScreen> {
   bool _loading = true;
   String? _error;
 
+  /// Laporan akun ini yang belum diterima server (outbox).
+  int _pending = 0;
+  late final _services = AppScope.of(context);
+
   @override
   void initState() {
     super.initState();
+    _services.sync.addListener(_loadPending);
     _load();
+  }
+
+  @override
+  void dispose() {
+    _services.sync.removeListener(_loadPending);
+    super.dispose();
+  }
+
+  Future<void> _loadPending() async {
+    try {
+      final count = await _services.outbox.pendingCount(
+        widget.session.accountKey,
+      );
+      if (mounted && count != _pending) setState(() => _pending = count);
+    } on Object {
+      // Hitungan hanya informasi; antrean tetap aman.
+    }
+  }
+
+  void _openQueue() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => SyncQueueScreen(ownerKey: widget.session.accountKey),
+      ),
+    );
   }
 
   String get _teamName {
@@ -86,6 +117,7 @@ class _BerandaScreenState extends State<BerandaScreen> {
       _loading = true;
       _error = null;
     });
+    _loadPending();
     try {
       final results = await Future.wait([_source.active(), _source.history()]);
       if (!mounted) return;
@@ -172,11 +204,8 @@ class _BerandaScreenState extends State<BerandaScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (data.pendingSyncCount > 0) ...[
-                        _SyncBanner(
-                          count: data.pendingSyncCount,
-                          onTap: () => showNotReady(context, 'Halaman Sinkron'),
-                        ),
+                      if (_pending > 0) ...[
+                        _SyncBanner(count: _pending, onTap: _openQueue),
                         const SizedBox(height: 14),
                       ],
                       Text('TUGAS BERIKUTNYA', style: AppText.overline),

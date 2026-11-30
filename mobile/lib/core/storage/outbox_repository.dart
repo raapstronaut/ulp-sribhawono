@@ -38,6 +38,35 @@ enum OutboxState {
 
   /// Masih menjadi tanggungan HP (belum selesai di server).
   bool get isPending => this != acknowledged && this != superseded;
+
+  /// Status sederhana untuk petugas (QUEUED / SENDING / SYNCED / FAILED).
+  SubmissionStatus get submissionStatus => switch (this) {
+    queued || retryableError => SubmissionStatus.queued,
+    sending => SubmissionStatus.sending,
+    acknowledged => SubmissionStatus.synced,
+    actionRequired ||
+    rejectedValidation ||
+    superseded => SubmissionStatus.failed,
+  };
+}
+
+/// Empat status yang dilihat petugas.
+enum SubmissionStatus {
+  /// Tersimpan di HP, dikirim otomatis saat ada sinyal.
+  queued('QUEUED', 'Tersimpan di HP'),
+
+  /// Sedang dikirim ke server.
+  sending('SENDING', 'Mengirim'),
+
+  /// Diterima server.
+  synced('SYNCED', 'Diterima server'),
+
+  /// Perlu tindakan; laporan tetap tersimpan di HP.
+  failed('FAILED', 'Gagal — tetap tersimpan');
+
+  const SubmissionStatus(this.code, this.label);
+  final String code;
+  final String label;
 }
 
 /// Referensi foto yang terikat ke kiriman (file tidak disalin ke DB).
@@ -380,7 +409,15 @@ class OutboxRepository {
 
   /// Saat aplikasi dibuka: kiriman yang terputus di tengah (aplikasi mati
   /// saat SENDING) dijadwalkan ulang dengan kunci yang sama.
-  Future<int> recoverInterrupted({DateTime? now}) async {
+  ///
+  /// [staleAfter]: hanya yang sudah SENDING lebih lama dari ini, supaya
+  /// kiriman yang sedang berjalan di proses lain (worker latar) tidak
+  /// diganggu. Kalaupun terkirim dua kali, kuncinya sama (aman).
+  Future<int> recoverInterrupted({
+    DateTime? now,
+    Duration staleAfter = Duration.zero,
+  }) async {
+    final at = now ?? DateTime.now();
     final db = await _local.database;
     return db.update(
       'outbox',
@@ -388,10 +425,14 @@ class OutboxRepository {
         'state': OutboxState.retryableError.code,
         'last_error': 'Terputus saat mengirim; dicoba lagi otomatis.',
         'next_attempt_at': null,
-        'updated_at': isoUtc(now ?? DateTime.now()),
+        'updated_at': isoUtc(at),
       },
-      where: 'owner_key = ? AND state = ?',
-      whereArgs: [ownerKey, OutboxState.sending.code],
+      where: 'owner_key = ? AND state = ? AND updated_at <= ?',
+      whereArgs: [
+        ownerKey,
+        OutboxState.sending.code,
+        isoUtc(at.subtract(staleAfter)),
+      ],
     );
   }
 

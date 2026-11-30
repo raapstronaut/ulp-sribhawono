@@ -1,5 +1,8 @@
 import 'package:flutter/widgets.dart';
 
+import 'package:mobile/app/background_sync.dart';
+import 'package:mobile/core/api/api_client.dart';
+
 import 'package:mobile/core/location/location_service.dart';
 import 'package:mobile/core/media/photo_capture.dart';
 import 'package:mobile/core/media/photo_store.dart';
@@ -8,8 +11,12 @@ import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/storage/outbox_store.dart';
 import 'package:mobile/core/storage/session_store.dart';
+import 'package:mobile/core/sync/outbox_media_store.dart';
+import 'package:mobile/core/sync/outbox_sync_engine.dart';
+import 'package:mobile/core/sync/sync_controller.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
+import 'package:mobile/features/reports/data/report_submitter.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 
 /// Semua dependensi aplikasi di satu tempat: API, repository, penyimpanan.
@@ -27,7 +34,11 @@ class AppServices {
     PhotoCapture? camera,
     LocationService? location,
     LocalDatabase? local,
+    OutboxMediaStore? outboxMedia,
+    SyncController? sync,
   }) : local = local ?? LocalDatabase(),
+       outboxMedia = outboxMedia ?? OutboxMediaStore(),
+       sync = sync ?? SyncController.disabled(),
        photos = photos ?? PhotoStore(),
        camera = camera ?? CameraPhotoCapture(),
        location = location ?? GeolocatorLocationService();
@@ -36,12 +47,24 @@ class AppServices {
   /// sesi terenkripsi di Android Keystore.
   factory AppServices.production() {
     final local = LocalDatabase();
+    final sessions = SecureSessionStore();
+    final media = OutboxMediaStore();
     return AppServices(
       auth: HttpFieldAuth(),
-      sessions: SecureSessionStore(),
+      sessions: sessions,
       workOrdersFor: ApiWorkOrderSource.new,
       local: local,
       outbox: SqliteOutboxStore(local),
+      outboxMedia: media,
+      sync: SyncController(
+        engine: OutboxSyncEngine(
+          local: local,
+          api: ApiClient(),
+          credentials: () => credentialsFrom(sessions),
+          media: media,
+        ),
+        onStillPending: scheduleBackgroundSyncOnce,
+      ),
     );
   }
 
@@ -67,6 +90,16 @@ class AppServices {
 
   /// GPS HP untuk lokasi aktual pelaksanaan (palsu di tes).
   final LocationService location;
+
+  /// Salinan foto yang dibekukan untuk kiriman outbox.
+  final OutboxMediaStore outboxMedia;
+
+  /// Pemicu sinkronisasi outbox (nonaktif di tes kecuali dipasang).
+  final SyncController sync;
+
+  /// SUBMIT laporan ke outbox lokal.
+  ReportSubmitter get reportSubmitter =>
+      ReportSubmitter(local: local, media: outboxMedia, photos: photos);
 
   /// Repository WO untuk token sesi yang sedang login. Dibuat ulang per
   /// token, jadi data akun sebelumnya tidak terbawa ke akun berikutnya.

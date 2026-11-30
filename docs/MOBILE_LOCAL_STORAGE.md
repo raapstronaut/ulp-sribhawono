@@ -1,7 +1,7 @@
 # Penyimpanan Lokal Mobile (SQLite)
 
 **Tanggal:** 29 November 2026 · **Acuan:** `OFFLINE_SYNC_SPEC.md`, `MOBILE_API_GUIDE.md` §8
-**Kode:** `mobile/lib/core/storage/` · **Tes:** `mobile/test/core/storage/local_storage_test.dart`
+**Kode:** `mobile/lib/core/storage/`, `mobile/lib/core/sync/` · **Tes:** `mobile/test/core/storage/`, `mobile/test/core/sync/`
 
 ## 1. Prinsip
 
@@ -61,8 +61,39 @@ Urutan pengiriman diatur `nextReady`:
 
 - Sudah dipakai aplikasi:
   - `SqliteOutboxStore`: jumlah laporan tertunda saat logout dan saat sesi berakhir. Kalau database gagal dibuka, logout tetap jalan dan jumlahnya dianggap tidak diketahui.
-- Siap dipakai modul berikutnya:
+  - **Outbox laporan WO** (lihat §6).
+- Belum dipakai:
   - Cache WO dan referensi untuk mode offline.
-  - Draf form laporan.
-  - Outbox dan referensi foto untuk pengiriman laporan.
-  - Worker sinkronisasi (WorkManager) dan halaman Antrean.
+  - Tabel `drafts`. Isian form belum disimpan sebagai draf; yang sudah tersimpan baru fotonya, lewat `PhotoStore`.
+
+## 6. Pengiriman offline-first
+
+1. **SUBMIT** (`features/reports/data/report_submitter.dart`):
+   - Foto draf disalin ke `<dokumen>/outbox/<akun>/<client_request_id>/` dan SHA-256-nya dicatat (`OutboxMediaStore`).
+   - Satu transaksi SQLite menyimpan payload beku, `client_request_id` (UUID v4), `group_key` `wo-<id>`, dan referensi foto.
+   - Baru setelah itu foto draf dihapus. Kalau transaksi gagal, salinan dibuang dan foto draf tetap utuh.
+   - **Belum ada request ke server pada tahap ini.**
+2. **Kirim** (`core/sync/outbox_sync_engine.dart`):
+   - Mengambil kiriman yang siap lewat `nextReady`.
+   - Memeriksa foto: harus masih ada dan SHA-256-nya sama.
+   - Mengirim multipart (atau JSON bila tanpa foto) dengan **payload, file, dan `client_request_id` yang sama di setiap percobaan**.
+   - Hanya satu putaran per proses yang berjalan pada satu waktu.
+3. **Hasil per kiriman:**
+
+   | Respons | Status | Tampil |
+   |---|---|---|
+   | 2xx (termasuk `idempotent_replay`) | ACKNOWLEDGED | SYNCED |
+   | Jaringan putus, timeout, 5xx, 429 (dengan `Retry-After`), respons tak terbaca | RETRYABLE_ERROR + backoff. Putaran berhenti. | QUEUED |
+   | 401 / 403 akun nonaktif | Antrean ditahan. Lanjut setelah login ulang akun yang sama dengan token baru. | QUEUED |
+   | 409, 403, 404, 413 | ACTION_REQUIRED (Kirim ulang, kunci sama) | FAILED |
+   | 422 | REJECTED_VALIDATION + pesan per field | FAILED |
+   | Foto beku hilang/berubah | ACTION_REQUIRED, tidak dikirim | FAILED |
+
+4. **Pemicu:**
+   - Setelah SUBMIT.
+   - Saat login dan sesi dipulihkan (`RoleShell`).
+   - Saat aplikasi kembali ke depan.
+   - Tombol "Kirim sekarang" di halaman **Antrean kiriman**, yang bisa dibuka dari Profil dan dari banner di Beranda.
+   - **WorkManager** (`app/background_sync.dart`): tugas berkala sekitar 15 menit dan tugas sekali jalan setelah offline, keduanya dengan syarat jaringan tersambung. **Best effort**: Android (Doze, penghemat baterai, force-stop) yang menentukan kapan tugas berjalan.
+5. **Pemulihan setelah restart:** kiriman yang tertinggal di status SENDING lebih dari 3 menit dijadwalkan ulang dengan kunci yang sama.
+6. **Retensi:** kiriman yang sudah ACK dan salinan fotonya dibersihkan setelah 7 hari.

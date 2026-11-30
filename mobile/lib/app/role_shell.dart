@@ -47,6 +47,21 @@ class RoleShellState extends State<RoleShell> {
   /// Tab yang sedang terbuka.
   RoleTab get currentTab => _tabs[_index];
 
+  late final _sync = AppScope.of(context).sync;
+
+  @override
+  void initState() {
+    super.initState();
+    // Setelah login: kirim antrean tertunda akun ini (laporan offline).
+    _sync.start();
+  }
+
+  @override
+  void dispose() {
+    _sync.stop();
+    super.dispose();
+  }
+
   WorkOrderSource get _workOrders {
     // Pengaman kedua selain menu: role tanpa tab WO tidak mendapat repository.
     if (!_tabs.any((tab) => tab.usesWorkOrders)) {

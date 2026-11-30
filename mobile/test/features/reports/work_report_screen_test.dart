@@ -6,12 +6,16 @@ import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/core/location/location_service.dart';
 import 'package:mobile/core/media/photo_capture.dart';
 import 'package:mobile/core/media/photo_store.dart';
+import 'package:mobile/core/storage/local_database.dart';
+import 'package:mobile/core/storage/outbox_repository.dart';
+import 'package:mobile/core/sync/outbox_media_store.dart';
 import 'package:mobile/core/storage/session_store.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/features/reports/screens/work_report_screen.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
 import 'package:mobile/shared/widgets/photo_attachment_field.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../support/fake_location.dart';
 import '../../support/fake_photo_capture.dart';
@@ -35,9 +39,16 @@ void main() {
   late Directory root;
   late PhotoStore photos;
 
+  late LocalDatabase local;
+
+  setUpAll(sqfliteFfiInit);
   setUp(() {
     root = Directory.systemTemp.createTempSync('ulp_form_');
     photos = PhotoStore(rootDir: () async => root);
+    local = LocalDatabase(
+      dbFactory: databaseFactoryFfi,
+      dbPath: '${root.path}${Platform.pathSeparator}form.db',
+    );
   });
   tearDown(() {
     try {
@@ -88,6 +99,8 @@ void main() {
           photos: photos,
           camera: camera ?? FakePhotoCapture(),
           location: location ?? FakeLocationService(),
+          local: local,
+          outboxMedia: OutboxMediaStore(rootDir: () async => root),
         ),
         child: MaterialApp(
           theme: AppTheme.light(),
@@ -144,9 +157,59 @@ void main() {
     await takePhoto(tester, 'Foto After *');
     await tester.tap(find.text('Ambil lokasi saya'));
     await tester.pump();
+
+    // Petugas dan jumlah terpasang juga wajib.
     await tester.tap(find.text('Kirim laporan'));
     await tester.pump();
-    expect(find.textContaining('Foto dan lokasi lengkap'), findsOneWidget);
+    expect(find.text('Pilih minimal satu petugas pelaksana.'), findsOneWidget);
+    expect(find.text('Isi jumlah APKUK terpasang (1–1000).'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(FilterChip, '0'));
+    await tester.enterText(find.byType(TextField).first, '3');
+    await tester.pump();
+    await tester.tap(find.text('Kirim laporan'));
+    // Salin foto + transaksi SQLite berjalan di IO sungguhan.
+    for (var i = 0; i < 80; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find
+          .textContaining('Laporan ')
+          .evaluate()
+          .any((e) => ((e.widget as Text).data ?? '').contains('HP'))) {
+        break;
+      }
+    }
+    expect(find.textContaining('gagal disimpan'), findsNothing);
+
+    // Tersimpan di outbox (belum "terkirim"): payload beku + 2 foto.
+    expect(
+      find.textContaining('Laporan tersimpan di HP dan dikirim otomatis'),
+      findsOneWidget,
+    );
+    final pending = (await tester.runAsync(
+      () => OutboxRepository(local, 'account:1').pending(),
+    ))!;
+    final entry = pending.single;
+    expect(entry.state, OutboxState.queued);
+    expect(entry.path, 'work-orders/${_apkuk.id}/reports');
+    expect(entry.payload['report_type'], 'PEMASANGAN_SELESAI');
+    expect(entry.payload['installed_quantity'], 3);
+    expect(entry.payload['personnel_ids'], ['0']);
+    expect(entry.payload['latitude'], -5.2111);
+    expect(entry.payload['client_request_id'], entry.clientRequestId);
+    expect(entry.media.map((m) => m.field), [
+      'photos_before[0]',
+      'photos_after[0]',
+    ]);
+    // Foto draf sudah dibersihkan; salinan beku milik outbox tetap ada.
+    final draft = (await tester.runAsync(
+      () => photos.list('account:1', 'wo-${_apkuk.id}-PEMASANGAN_SELESAI'),
+    ))!;
+    expect(draft, isEmpty);
+    expect(entry.media.every((m) => File(m.path).existsSync()), isTrue);
+    await tester.runAsync(local.close);
   });
 
   testWidgets('APKUK sudah lengkap: hanya foto bukti wajib', (tester) async {
