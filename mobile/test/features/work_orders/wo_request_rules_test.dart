@@ -188,11 +188,12 @@ void main() {
       expect(a.canReschedule && a.canEscalate && a.canReportIssue, isTrue);
     });
 
-    test('P0 tidak dapat dilimpahkan (alasan ditampilkan)', () {
+    test('P0 boleh dilimpahkan ke HARSUS atau ROW', () {
       final a = WoActions.of(_wo(workType: 'P0'), const WoPendingWork());
-      expect(a.canEscalate, isFalse);
-      expect(a.escalationBlocked, contains('tidak dapat dilimpahkan'));
+      expect(a.canEscalate, isTrue);
+      expect(a.escalationBlocked, isNull);
       expect(a.canReschedule, isTrue);
+      expect(escalationTargets('POSKO').keys, ['HARSUS', 'ROW']);
     });
 
     test(

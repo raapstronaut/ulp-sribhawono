@@ -44,9 +44,10 @@ Map<String, dynamic> woJson(
         : null,
     'apkuk_target_quantity': quantity,
   },
-  'report_types': workType == 'P0'
-      ? ['PEKERJAAN_SELESAI']
-      : ['PEMASANGAN_SELESAI', 'TEMUAN_SUDAH_LENGKAP'],
+  // WorkOrderExecutionService::reportTypesFor.
+  'report_types': workType == 'PEMASANGAN_APKUK'
+      ? ['PEMASANGAN_SELESAI', 'TEMUAN_SUDAH_LENGKAP']
+      : ['PEKERJAAN_SELESAI'],
   'notes': null,
   'p0': p0,
 };

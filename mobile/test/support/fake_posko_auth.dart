@@ -59,7 +59,11 @@ class FakePoskoAuth implements FieldAuth {
     this.refreshFailure,
     this.logoutFailure,
     this.perUserToken = false,
+    this.refreshedBootstrap,
   });
+
+  /// Bila diisi, [refresh] mengembalikan bootstrap ini (mis. shift baru).
+  Map<String, dynamic>? refreshedBootstrap;
 
   /// Token dan ID akun berbeda per username (untuk tes ganti akun).
   final bool perUserToken;
@@ -93,7 +97,8 @@ class FakePoskoAuth implements FieldAuth {
     return FieldSession(
       token: stored.token,
       account: stored.account,
-      bootstrap: {...stored.bootstrap, 'refreshed': true},
+      bootstrap: refreshedBootstrap ?? {...stored.bootstrap, 'refreshed': true},
+      bootstrapFetchedAt: DateTime.utc(2026, 10, 24, 9),
     );
   }
 

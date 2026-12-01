@@ -319,7 +319,10 @@ class _DaftarWoScreenState extends State<DaftarWoScreen> {
   @override
   Widget build(BuildContext context) {
     final loaded = _loaded;
-    final hasActive = loaded.any((wo) => wo.canAct);
+    // Reschedule massal sisa WO APKUK hanya untuk daftar Work Order POSKO;
+    // ROW/HARSUS mengajukan reschedule per WO dari Detail.
+    final hasActive =
+        widget.scope == WoListScope.all && loaded.any((wo) => wo.canAct);
     final statuses = {for (final wo in loaded) wo.displayStatus}.toList()
       ..sort((a, b) => a.index.compareTo(b.index));
     final dates = {for (final wo in loaded) ?wo.workDate}.toList()
@@ -571,6 +574,9 @@ class _WorkOrderCard extends StatelessWidget {
                             'Kurang ${item.targetQuantity} APKUK'
                           else
                             item.workTypeLabel,
+                          // ROW: jadwal per hari, tanpa urutan shift.
+                          if (item.isRow && item.workDate != null)
+                            formatDateLabel(item.workDate!),
                         ].join(' · '),
                         style: AppText.body.copyWith(
                           fontSize: 13,

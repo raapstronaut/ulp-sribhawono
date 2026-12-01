@@ -92,6 +92,14 @@ class SessionManager {
       return const NoSession();
     }
 
+    return refresh(stored);
+  }
+
+  /// Memperbarui `me` + `bootstrap` (mis. `current_shift` setelah shift
+  /// berganti) dengan kontrak auth yang sama seperti saat aplikasi dibuka.
+  /// Offline: sesi tersimpan tetap dipakai. Token tidak berlaku, akun
+  /// nonaktif, atau identitas berubah: sesi diakhiri (laporan offline tetap).
+  Future<RestoreResult> refresh(FieldSession stored) async {
     try {
       final fresh = await auth.refresh(stored);
       await store.save(fresh.toJson());

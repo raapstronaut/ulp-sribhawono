@@ -58,6 +58,11 @@ abstract class WorkOrderSource {
   /// WO yang sudah ditutup halaman pertama, langsung dari server.
   Future<List<WorkOrderItem>> history();
 
+  /// Semua WO tim (aktif dan selesai) berjadwal [workDate] (`YYYY-MM-DD`),
+  /// disaring server (`scope=all&work_date=`). Offline: WO tersimpan di HP
+  /// dengan tanggal itu, dengan `cachedAt` terisi.
+  Future<WorkOrderPage> day(String workDate, {int page = 1});
+
   /// Detail lengkap dengan riwayat laporan. Offline: detail tersimpan,
   /// dengan `cachedAt` terisi.
   Future<WorkOrderItem> detail(WorkOrderItem item);
@@ -203,6 +208,43 @@ class ApiWorkOrderSource implements WorkOrderSource {
     } on WorkOrderReadError catch (e) {
       if (!e.offline || page != 1) rethrow;
       return await _fromCache(feed) ?? (throw e);
+    }
+  }
+
+  @override
+  Future<WorkOrderPage> day(String workDate, {int page = 1}) async {
+    try {
+      final result = await _api.feed(
+        _token,
+        scope: 'all',
+        page: page,
+        workDate: workDate,
+      );
+      final allowed = result.items.where(scope.allows).toList();
+      return WorkOrderPage(
+        items: _items(allowed, WoFeedScope.history, startIndex: 0),
+        page: result.page,
+        lastPage: result.lastPage,
+        total: result.total,
+        skipped: result.skipped + result.items.length - allowed.length,
+      );
+    } on WorkOrderReadError catch (e) {
+      if (!e.offline || page != 1) rethrow;
+      final active = await _fromCache(WoFeedScope.active);
+      final history = await _fromCache(WoFeedScope.history);
+      if (active == null && history == null) rethrow;
+      final byId = <String, WorkOrderItem>{
+        for (final wo in [...?active?.items, ...?history?.items])
+          if (wo.workDate == workDate) wo.id: wo,
+      };
+      final times = [?active?.cachedAt, ?history?.cachedAt]..sort();
+      return WorkOrderPage(
+        items: byId.values.toList(),
+        page: 1,
+        lastPage: 1,
+        total: byId.length,
+        cachedAt: times.first,
+      );
     }
   }
 
