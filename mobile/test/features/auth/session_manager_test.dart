@@ -93,10 +93,13 @@ void main() {
       expect(raw, isNotNull);
       expect(raw, isNot(contains(password)));
       expect(raw, isNot(contains('password')));
+      // Hanya token, data akun/bootstrap dari server, dan waktu unduh
+      // bootstrap (untuk menandai data shift lama); tanpa kredensial.
       expect((jsonDecode(raw!) as Map).keys.toList(), [
         'token',
         'account',
         'bootstrap',
+        'bootstrap_fetched_at',
       ]);
     });
   });

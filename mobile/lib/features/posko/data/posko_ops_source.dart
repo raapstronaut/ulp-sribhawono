@@ -1,5 +1,6 @@
 import 'package:mobile/core/api/api_client.dart';
 import 'package:mobile/features/work_orders/data/work_order_read_api.dart';
+import 'package:mobile/features/work_orders/models/work_order.dart';
 
 /// Ringkasan sesi PASILA dari `GET /pasila` (MOBILE_API_GUIDE §6).
 class PasilaSessionSummary {
@@ -109,6 +110,9 @@ class P0Summary {
     required this.description,
     this.workDate,
     this.shiftCode,
+    this.workOrderCode = '',
+    this.sourceType = '',
+    this.raw = const {},
   });
 
   factory P0Summary.fromJson(Map<String, dynamic> json) {
@@ -122,14 +126,26 @@ class P0Summary {
       stage: '${json['stage'] ?? ''}',
       workOrderStatus: '${woMap['status'] ?? ''}',
       workOrderId: '${woMap['id'] ?? ''}',
+      workOrderCode: '${woMap['code'] ?? ''}',
       sessionId: '${sessionMap['id'] ?? ''}',
       sessionCode: '${sessionMap['code'] ?? ''}',
       section: '${json['section'] ?? ''}',
       feeder: '${json['penyulang'] ?? ''}',
       description: '${json['description'] ?? ''}',
+      sourceType: '${json['source_type'] ?? ''}',
       workDate: woMap['work_date']?.toString(),
       shiftCode: woMap['shift_code']?.toString(),
+      raw: json,
     );
+  }
+
+  /// Null bila baris tidak punya kode P0 atau WO P0 ber-UUID: P0 tanpa WO
+  /// bukan pekerjaan dan tidak ditampilkan.
+  static P0Summary? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final p0 = P0Summary.fromJson(Map<String, dynamic>.from(value));
+    if (p0.code.trim().isEmpty || !isWorkOrderId(p0.workOrderId)) return null;
+    return p0;
   }
 
   final String id;
@@ -148,6 +164,26 @@ class P0Summary {
   final String description;
   final String? workDate;
   final String? shiftCode;
+  final String workOrderCode;
+
+  /// `PASILA_FINDING` / `INSPECTION_FINDING`.
+  final String sourceType;
+
+  /// JSON respons apa adanya, untuk cache offline.
+  final Map<String, dynamic> raw;
+
+  /// Label sumber temuan (sama dengan `P0Item::SOURCE_LABELS`).
+  String get sourceLabel => p0SourceLabel(sourceType);
+
+  /// Label tahap (sama dengan `P0Item::STAGE_LABELS`). `/p0` hanya memuat
+  /// P0 yang sudah menjadi WO, jadi tahap usulan tidak muncul.
+  String get stageLabel => switch (stage) {
+    'AKTIF' => 'Aktif (dikerjakan POSKO)',
+    'MENUNGGU_VERIFIKASI' => 'Selesai dilaporkan, menunggu verifikasi Admin',
+    'SELESAI' => 'Selesai (diverifikasi Admin)',
+    'TIDAK_DILANJUTKAN' => 'WO dibatalkan/diteruskan',
+    _ => stage,
+  };
 }
 
 /// Sumber data PASILA dan P0 untuk dashboard POSKO. Tes memakai versi palsu.

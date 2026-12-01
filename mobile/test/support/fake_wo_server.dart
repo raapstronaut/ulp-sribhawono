@@ -47,14 +47,33 @@ class FakeWoServer {
     }
     final segments = request.url.pathSegments;
     final tail = segments.sublist(segments.indexOf('mobile') + 1);
+    if (request.method == 'GET' && tail.first == 'p0') {
+      log.add('GET p0');
+      return _p0List(int.tryParse(request.url.queryParameters['page'] ?? ''));
+    }
     if (request.method == 'GET' && tail.first == 'work-feed') {
-      log.add('GET work-feed');
-      final history = request.url.queryParameters['scope'] == 'history';
+      final query = request.url.queryParameters;
+      log.add(
+        query['work_date'] == null
+            ? 'GET work-feed'
+            : 'GET work-feed ${query['scope']} ${query['work_date']}',
+      );
+      final scope = query['scope'] ?? 'active';
       const closed = {'SELESAI', 'SELESAI_DITERUSKAN', 'DIBATALKAN'};
+      // Filter sebelum pagination, seperti WorkOrderController::index.
       final items = workOrders.values
-          .where((wo) => closed.contains(wo['status']) == history)
+          .where(
+            (wo) =>
+                scope == 'all' ||
+                closed.contains(wo['status']) == (scope == 'history'),
+          )
+          .where(
+            (wo) =>
+                query['work_date'] == null ||
+                wo['work_date'] == query['work_date'],
+          )
           .toList();
-      return _json(feedJson(items, scope: history ? 'history' : 'active'));
+      return _json(feedJson(items, scope: scope));
     }
     if (tail.first != 'work-orders' || tail.length < 2) {
       return _json({'message': 'Not found'}, 404);
@@ -163,6 +182,7 @@ class FakeWoServer {
       'verification_status': verification,
       'verification_note': null,
       'installed_quantity': installed,
+      'notes': one('notes'),
       'occurred_at': one('occurred_at'),
       'personnel': ['Petugas'],
     });
@@ -180,6 +200,83 @@ class FakeWoServer {
       'data': data,
       'meta': {'idempotent_replay': false},
     }, 201);
+  }
+
+  // ----------------------------------------------------------------------- P0
+
+  /// P0 Posko tim (`P0Item` yang sudah punya WO P0): kolom P0 saja; status
+  /// WO dan tahap dihitung dari [workOrders] seperti `P0Controller::index`.
+  final List<Map<String, dynamic>> p0Items = [];
+
+  /// Status 403 untuk akun non-POSKO.
+  bool p0Forbidden = false;
+
+  /// Baris per halaman `/p0` (server: 30).
+  int p0PerPage = 30;
+
+  void addP0(
+    int n, {
+    required Map<String, dynamic> wo,
+    String sourceType = 'PASILA_FINDING',
+    String sessionId = '01a1960e-5050-4000-8000-000000000001',
+  }) {
+    add(wo);
+    p0Items.add({
+      'id': 'p0-$n',
+      'code': 'P0-20261029-A-PUGUNG-${n.toString().padLeft(2, '0')}',
+      'pasila_session': {'id': sessionId, 'code': 'PSL-20261029-A-PUGUNG'},
+      'source_type': sourceType,
+      'section': 'LBSM GUNUNG MAS',
+      'penyulang': 'REOG',
+      'description': 'Isolator retak di tiang $n',
+      'work_order_id': wo['id'],
+    });
+  }
+
+  static String _stage(String status) => switch (status) {
+    'SELESAI' => 'SELESAI',
+    'MENUNGGU_VERIFIKASI' => 'MENUNGGU_VERIFIKASI',
+    'DIBATALKAN' || 'SELESAI_DITERUSKAN' => 'TIDAK_DILANJUTKAN',
+    _ => 'AKTIF',
+  };
+
+  http.Response _p0List(int? page) {
+    if (p0Forbidden) {
+      return _json({
+        'message': 'Hanya akun tim POSKO yang dapat melihat P0.',
+      }, 403);
+    }
+    final current = page ?? 1;
+    final last = p0Items.isEmpty ? 1 : (p0Items.length / p0PerPage).ceil();
+    final rows = p0Items.skip((current - 1) * p0PerPage).take(p0PerPage);
+    return _json({
+      'data': [
+        for (final p0 in rows)
+          {
+            for (final e in p0.entries)
+              if (e.key != 'work_order_id') e.key: e.value,
+            'stage': _stage('${workOrders[p0['work_order_id']]!['status']}'),
+            'work_order': {
+              'id': p0['work_order_id'],
+              'code': workOrders[p0['work_order_id']]!['code'],
+              'status': workOrders[p0['work_order_id']]!['status'],
+              'work_date': workOrders[p0['work_order_id']]!['work_date'],
+              'shift_code': workOrders[p0['work_order_id']]!['shift_code'],
+            },
+          },
+      ],
+      'meta': {'page': current, 'last_page': last},
+    });
+  }
+
+  /// Keputusan Admin di Web (bukan dari aplikasi): ACC → WO SELESAI,
+  /// tolak → WO kembali DIKERJAKAN.
+  void adminVerify(String id, {required bool approve, String? note}) {
+    final report = reports[id]!.last;
+    report['verification_status'] = approve ? 'DISETUJUI' : 'DITOLAK';
+    report['verification_note'] = note;
+    workOrders[id]!['status'] = approve ? 'SELESAI' : 'DIKERJAKAN';
+    workOrders[id]!['status_label'] = workOrders[id]!['status'];
   }
 
   // ---------------------------------------------------------------- Pengajuan

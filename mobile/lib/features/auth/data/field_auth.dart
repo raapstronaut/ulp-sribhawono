@@ -41,6 +41,7 @@ class FieldSession {
     required this.token,
     required this.account,
     required this.bootstrap,
+    this.bootstrapFetchedAt,
   });
 
   /// Kebalikan dari [toJson], untuk memulihkan sesi dari `SessionStore`.
@@ -50,10 +51,14 @@ class FieldSession {
     final account = json['account'];
     final bootstrap = json['bootstrap'];
     if (token is! String || account is! Map || bootstrap is! Map) return null;
+    final fetchedAt = json['bootstrap_fetched_at'];
     return FieldSession(
       token: token,
       account: Map<String, dynamic>.from(account),
       bootstrap: Map<String, dynamic>.from(bootstrap),
+      bootstrapFetchedAt: fetchedAt is String
+          ? DateTime.tryParse(fetchedAt)?.toUtc()
+          : null,
     );
   }
 
@@ -64,10 +69,16 @@ class FieldSession {
   final Map<String, dynamic> account;
   final Map<String, dynamic> bootstrap;
 
+  /// Kapan [bootstrap] (termasuk `current_shift`) terakhir diunduh dari
+  /// server (UTC, jam HP). Null untuk sesi lama sebelum kolom ini ada.
+  final DateTime? bootstrapFetchedAt;
+
   Map<String, dynamic> toJson() => {
     'token': token,
     'account': account,
     'bootstrap': bootstrap,
+    if (bootstrapFetchedAt != null)
+      'bootstrap_fetched_at': bootstrapFetchedAt!.toUtc().toIso8601String(),
   };
 
   /// Role dari server. `null` hanya bila data sesi rusak; [HttpFieldAuth]
@@ -276,7 +287,12 @@ class HttpFieldAuth implements FieldAuth {
           'Data tim awal tidak cocok dengan akun login.',
         );
       }
-      return FieldSession(token: token, account: me, bootstrap: bootstrap);
+      return FieldSession(
+        token: token,
+        account: me,
+        bootstrap: bootstrap,
+        bootstrapFetchedAt: DateTime.now().toUtc(),
+      );
     } on Exception {
       await _revoke(token);
       rethrow;
@@ -330,6 +346,11 @@ class HttpFieldAuth implements FieldAuth {
         failure: FieldAuthFailure.identityChanged,
       );
     }
-    return FieldSession(token: token, account: me, bootstrap: bootstrap);
+    return FieldSession(
+      token: token,
+      account: me,
+      bootstrap: bootstrap,
+      bootstrapFetchedAt: DateTime.now().toUtc(),
+    );
   }
 }

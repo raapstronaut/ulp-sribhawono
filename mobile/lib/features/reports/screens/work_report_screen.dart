@@ -12,6 +12,7 @@ import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/reports/data/photo_rules.dart';
 import 'package:mobile/features/reports/data/report_submitter.dart';
+import 'package:mobile/features/reports/data/row_condition.dart';
 import 'package:mobile/core/storage/draft_repository.dart';
 import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/time/wib_format.dart';
@@ -66,6 +67,16 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
   FieldSession? _session;
   final Set<String> _personnel = {};
   String? _personnelError;
+
+  /// ROW: kondisi vegetasi sebelum dan sesudah tindakan (lihat
+  /// [RowCondition]).
+  final _before = TextEditingController();
+  final _after = TextEditingController();
+  String? _beforeError;
+  String? _afterError;
+
+  /// ROW: galat panjang gabungan kondisi + catatan draf lama.
+  String? _legacyNoteError;
   final _quantity = TextEditingController();
   String? _quantityError;
   final _notes = TextEditingController();
@@ -84,6 +95,9 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       WorkReportScreen.draftKeyFor(widget.item, widget.reportType);
 
   bool get _needsQuantity => widget.reportType == 'PEMASANGAN_SELESAI';
+
+  bool get _needsRowCondition =>
+      widget.item.isRow && widget.reportType == 'PEKERJAAN_SELESAI';
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
@@ -145,6 +159,8 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     if (!mounted) return;
     _quantity.addListener(_scheduleDraftSave);
     _notes.addListener(_scheduleDraftSave);
+    _before.addListener(_scheduleDraftSave);
+    _after.addListener(_scheduleDraftSave);
     await controller.load();
   }
 
@@ -171,6 +187,8 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
         ]);
       _quantity.text = '${data['installed_quantity'] ?? ''}';
       _notes.text = '${data['notes'] ?? ''}';
+      _before.text = '${data['condition_before'] ?? ''}';
+      _after.text = '${data['condition_after'] ?? ''}';
       _occurredAt = parseIso(data['occurred_at']);
     });
     _restoring = false;
@@ -178,7 +196,23 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
 
   void _scheduleDraftSave() {
     if (_restoring) return;
-    if (mounted) setState(() {}); // peringatan jumlah ikut diperbarui
+    if (mounted) {
+      setState(() {
+        // Galat kondisi ROW yang sudah tampil diperbarui saat diketik.
+        if (_beforeError != null) {
+          _beforeError = RowCondition.validate(
+            _before.text,
+            RowCondition.beforeLabel,
+          );
+        }
+        if (_afterError != null) {
+          _afterError = RowCondition.validate(
+            _after.text,
+            RowCondition.afterLabel,
+          );
+        }
+      }); // peringatan jumlah dan galat kondisi ikut diperbarui
+    }
     if (_drafts == null) return;
     _draftTimer?.cancel();
     _draftTimer = Timer(const Duration(milliseconds: 400), _saveDraft);
@@ -200,6 +234,9 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
             if (_quantity.text.trim().isNotEmpty)
               'installed_quantity': _quantity.text.trim(),
             if (_notes.text.trim().isNotEmpty) 'notes': _notes.text,
+            if (_before.text.trim().isNotEmpty)
+              'condition_before': _before.text,
+            if (_after.text.trim().isNotEmpty) 'condition_after': _after.text,
             if (_occurredAt != null) 'occurred_at': isoUtc(_occurredAt!),
           },
         ),
@@ -283,6 +320,20 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     final personnelError = _personnel.isEmpty
         ? 'Pilih minimal satu petugas pelaksana.'
         : null;
+    final beforeError = _needsRowCondition
+        ? RowCondition.validate(_before.text, RowCondition.beforeLabel)
+        : null;
+    final afterError = _needsRowCondition
+        ? RowCondition.validate(_after.text, RowCondition.afterLabel)
+        : null;
+    final legacyNoteError =
+        _needsRowCondition && beforeError == null && afterError == null
+        ? RowCondition.validateTotal(
+            before: _before.text,
+            after: _after.text,
+            note: _notes.text,
+          )
+        : null;
     final quantity = int.tryParse(_quantity.text.trim());
     final quantityError =
         _needsQuantity && (quantity == null || quantity < 1 || quantity > 1000)
@@ -294,12 +345,18 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       _errors = errors;
       _locationError = locationError;
       _personnelError = personnelError;
+      _beforeError = beforeError;
+      _afterError = afterError;
+      _legacyNoteError = legacyNoteError;
       _quantityError = quantityError;
       _occurredError = occurredError;
     });
     if (errors.isNotEmpty ||
         location == null ||
         personnelError != null ||
+        beforeError != null ||
+        afterError != null ||
+        legacyNoteError != null ||
         quantityError != null ||
         occurredError != null) {
       return;
@@ -321,7 +378,13 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
           photos: controller.photos,
           occurredAt: occurredAt,
           installedQuantity: _needsQuantity ? quantity : null,
-          notes: _notes.text,
+          notes: _needsRowCondition
+              ? RowCondition.compose(
+                  before: _before.text,
+                  after: _after.text,
+                  note: _notes.text,
+                )
+              : _notes.text,
         ),
       );
     } on Object {
@@ -363,6 +426,8 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     _location?.dispose();
     _quantity.dispose();
     _notes.dispose();
+    _before.dispose();
+    _after.dispose();
     super.dispose();
   }
 
@@ -478,17 +543,77 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            _Section(
-              title: 'Catatan (opsional)',
-              child: TextField(
-                controller: _notes,
-                maxLines: 3,
-                maxLength: 2000,
-                decoration: const InputDecoration(
-                  hintText: 'Kondisi lapangan, kendala kecil, dsb.',
+            if (_needsRowCondition) ...[
+              // Draf versi lama hanya punya satu catatan: ditampilkan dan
+              // ikut dikirim, tidak dipecah otomatis menjadi kondisi.
+              if (_notes.text.trim().isNotEmpty) ...[
+                _Section(
+                  title: 'Catatan dari draf sebelumnya',
+                  errorText: _legacyNoteError,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        'Draf ini dibuat sebelum ada isian kondisi sebelum/'
+                        'sesudah. Catatan tetap disimpan dan ikut dikirim. '
+                        'Lengkapi kondisi di bawah sesuai keadaan lapangan.',
+                        style: AppText.caption,
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        key: const ValueKey('row_legacy_note'),
+                        controller: _notes,
+                        maxLines: 3,
+                        maxLength: RowCondition.notesMaxLength,
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              _Section(
+                title: '${RowCondition.beforeLabel} *',
+                errorText: _beforeError,
+                child: TextField(
+                  key: const ValueKey('row_condition_before'),
+                  controller: _before,
+                  maxLines: 3,
+                  maxLength: RowCondition.maxLength,
+                  decoration: const InputDecoration(
+                    hintText:
+                        'mis. dahan bambu menyentuh JTM, jarak ±0,5 m dari '
+                        'kawat.',
+                  ),
                 ),
               ),
-            ),
+              const SizedBox(height: 12),
+              _Section(
+                title: '${RowCondition.afterLabel} *',
+                errorText: _afterError,
+                child: TextField(
+                  key: const ValueKey('row_condition_after'),
+                  controller: _after,
+                  maxLines: 3,
+                  maxLength: RowCondition.maxLength,
+                  decoration: InputDecoration(
+                    hintText:
+                        'mis. dahan dipangkas, jarak aman ±2 m dari kawat. '
+                        '(Tindakan: ${widget.item.workTypeLabel})',
+                  ),
+                ),
+              ),
+            ] else
+              _Section(
+                title: 'Catatan (opsional)',
+                child: TextField(
+                  controller: _notes,
+                  maxLines: 3,
+                  maxLength: 2000,
+                  decoration: const InputDecoration(
+                    hintText: 'Kondisi lapangan, kendala kecil, dsb.',
+                  ),
+                ),
+              ),
             const SizedBox(height: 12),
             Row(
               crossAxisAlignment: CrossAxisAlignment.start,

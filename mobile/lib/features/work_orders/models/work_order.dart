@@ -30,9 +30,12 @@ class WorkOrderItem {
     this.poskoName,
     this.p0Code,
     this.p0SessionCode,
+    this.p0SourceType,
+    this.verification,
     this.cachedAt,
     this.requestRows = const {},
     this.teamType = '',
+    this.source,
   });
 
   factory WorkOrderItem.fromLive(LiveWorkOrder wo, {int? routeOrder}) =>
@@ -55,10 +58,12 @@ class WorkOrderItem {
         routeOrder: routeOrder,
         reportTypes: wo.reportTypes,
         teamType: wo.teamType,
+        source: wo.source,
         scheduledStartAt: parseApiTime(wo.scheduledStartAt),
         poskoName: wo.poskoName,
         p0Code: wo.p0Code,
         p0SessionCode: wo.p0SessionCode,
+        p0SourceType: wo.p0SourceType,
       );
 
   /// Melengkapi WO dari daftar dengan riwayat dari `GET /work-orders/{id}`.
@@ -75,6 +80,7 @@ class WorkOrderItem {
     return base.copyWith(
       lastInstalled: installed,
       history: buildHistory(base, detail),
+      verification: WoVerification.latest(detail.reports),
       requestRows: {
         'reschedules': detail.reschedules,
         'escalations': detail.escalations,
@@ -92,6 +98,9 @@ class WorkOrderItem {
 
   /// Tim pelaksana (`team_type`: POSKO, HARSUS, ROW).
   final String teamType;
+
+  /// `ADMIN_MANUAL` / `SYSTEM` / `ESCALATION`.
+  final String? source;
   final String targetLabel;
   final String feeder;
   final String section;
@@ -123,6 +132,16 @@ class WorkOrderItem {
   /// Khusus WO P0: kode P0 dan sesi PASILA asalnya.
   final String? p0Code;
   final String? p0SessionCode;
+
+  /// Khusus WO P0: `PASILA_FINDING` / `INSPECTION_FINDING`.
+  final String? p0SourceType;
+
+  /// Hasil verifikasi Admin atas laporan terakhir. Null sampai detail
+  /// dimuat atau bila belum ada laporan. Hanya dibaca; ACC/tolak dilakukan
+  /// Admin di Web.
+  final WoVerification? verification;
+
+  bool get isP0 => workType == 'P0';
 
   /// Terisi bila data ini dari cache HP (offline): waktu unduh terakhir.
   final DateTime? cachedAt;
@@ -163,12 +182,23 @@ class WorkOrderItem {
 
   String get title => isApkuk ? 'Tiang $targetLabel' : targetLabel;
 
-  String get workTypeLabel => switch (workType) {
-    'PEMASANGAN_APKUK' => 'Pemasangan APKUK',
-    'P0' => 'Pekerjaan P0',
-    'PEKERJAAN_KHUSUS' => 'Pekerjaan khusus',
-    _ => workType,
+  String get workTypeLabel => workTypeLabelOf(workType);
+
+  /// Asal WO (`source`): Admin, generator backend, atau limpahan.
+  String? get sourceLabel => switch (source) {
+    'ADMIN_MANUAL' => 'Ditetapkan Admin',
+    'SYSTEM' => 'Diterbitkan sistem (generator backend)',
+    'ESCALATION' => 'Limpahan dari tim lain (di-ACC Admin)',
+    null || '' => null,
+    _ => source,
   };
+
+  /// Label target ROW dari snapshot server, biasanya ID POHON dan nama pohon.
+  String get vegetationIdentity => isRow ? targetLabel : '';
+
+  bool get isRow =>
+      teamType == 'ROW' &&
+      const {'RABAS', 'PANGKAS', 'TEBANG'}.contains(workType);
 
   String? get shiftName => shiftCode == null ? null : 'Shift $shiftCode';
 
@@ -194,6 +224,7 @@ class WorkOrderItem {
     List<WoHistoryEntry>? history,
     DateTime? cachedAt,
     Map<String, List<Map<String, dynamic>>>? requestRows,
+    WoVerification? verification,
   }) => WorkOrderItem(
     id: id,
     code: code,
@@ -218,11 +249,79 @@ class WorkOrderItem {
     poskoName: poskoName,
     p0Code: p0Code,
     p0SessionCode: p0SessionCode,
+    p0SourceType: p0SourceType,
+    verification: verification ?? this.verification,
     cachedAt: cachedAt ?? this.cachedAt,
     requestRows: requestRows ?? this.requestRows,
     teamType: teamType,
+    source: source,
   );
 }
+
+/// Keputusan Admin atas satu laporan WO (`reports[].verification_status`).
+class WoVerification {
+  const WoVerification({
+    required this.status,
+    required this.reportType,
+    this.note,
+    this.occurredAt,
+    this.personnel = const [],
+  });
+
+  /// Laporan terbaru (urut `occurred_at`) yang perlu atau sudah diverifikasi.
+  /// Laporan `TIDAK_PERLU` diverifikasi dilewati.
+  static WoVerification? latest(List<Map<String, dynamic>> reports) {
+    final sorted = [...reports]
+      ..sort((a, b) => '${b['occurred_at']}'.compareTo('${a['occurred_at']}'));
+    for (final r in sorted) {
+      final status = r['verification_status']?.toString() ?? '';
+      if (status.isEmpty || status == 'TIDAK_PERLU') continue;
+      final note = r['verification_note']?.toString().trim() ?? '';
+      return WoVerification(
+        status: status,
+        reportType: r['report_type']?.toString() ?? '',
+        note: note.isEmpty ? null : note,
+        occurredAt: parseApiTime(r['occurred_at']?.toString()),
+        personnel: r['personnel'] is List
+            ? [for (final p in r['personnel'] as List) '$p']
+            : const [],
+      );
+    }
+    return null;
+  }
+
+  /// `MENUNGGU_VERIFIKASI` / `DISETUJUI` / `DITOLAK`.
+  final String status;
+  final String reportType;
+  final String? note;
+  final DateTime? occurredAt;
+  final List<String> personnel;
+
+  bool get pending => status == 'MENUNGGU_VERIFIKASI';
+  bool get approved => status == 'DISETUJUI';
+  bool get rejected => status == 'DITOLAK';
+
+  String get label => _verificationLabels[status] ?? status;
+}
+
+/// Label jenis pekerjaan (sama dengan `WorkOrder::WORK_TYPE_LABELS`).
+String workTypeLabelOf(String workType) => switch (workType) {
+  'PEMASANGAN_APKUK' => 'Pemasangan APKUK',
+  'P0' => 'Pekerjaan P0',
+  'PEKERJAAN_KHUSUS' => 'Pekerjaan khusus',
+  'RABAS' => 'Rabas',
+  'PANGKAS' => 'Pangkas',
+  'TEBANG' => 'Tebang',
+  _ => workType,
+};
+
+/// Label sumber masalah P0 (sama dengan `P0Item::SOURCE_LABELS`).
+String p0SourceLabel(String? sourceType) => switch (sourceType) {
+  'PASILA_FINDING' => 'Temuan PASILA',
+  'INSPECTION_FINDING' => 'Temuan inspeksi tervalidasi',
+  null || '' => 'Sumber tidak tercatat',
+  _ => sourceType,
+};
 
 class WoHistoryEntry {
   const WoHistoryEntry({
