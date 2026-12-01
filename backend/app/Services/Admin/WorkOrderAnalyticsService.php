@@ -13,7 +13,7 @@ use Illuminate\Support\Collection;
  * work_orders pada periode tanggal kerja (WIB) yang sama sehingga konsisten antar-tabel.
  *
  * Definisi:
- * - Selesai = SELESAI atau SELESAI_DITERUSKAN.
+ * - Selesai = pekerjaan fisik berstatus SELESAI; SELESAI_DITERUSKAN dihitung terpisah.
  * - Tepat waktu = selesai dengan completed_at <= due_at (WO tanpa due_at tidak dinilai).
  * - Terlambat aktif = WO aktif yang due_at-nya sudah lewat.
  * - Durasi = started_at (atau scheduled_start_at) sampai completed_at, dalam jam.
@@ -68,11 +68,11 @@ class WorkOrderAnalyticsService
     }
 
     /**
-     * @return array{total: int, active: int, completed: int, cancelled: int, on_time: int, late_completed: int, overdue_active: int, on_time_rate: ?float, avg_hours: ?float}
+     * @return array{total: int, active: int, completed: int, forwarded: int, cancelled: int, on_time: int, late_completed: int, overdue_active: int, on_time_rate: ?float, avg_hours: ?float}
      */
     public function metrics(Collection $rows, $now): array
     {
-        $completed = $rows->filter(fn (WorkOrder $wo) => in_array($wo->status, [WorkOrderStatus::Selesai, WorkOrderStatus::SelesaiDiteruskan], true));
+        $completed = $rows->where('status', WorkOrderStatus::Selesai);
         $judged = $completed->filter(fn (WorkOrder $wo) => $wo->due_at !== null && $wo->completed_at !== null);
         $onTime = $judged->filter(fn (WorkOrder $wo) => $wo->completed_at->lte($wo->due_at))->count();
         $durations = $completed->map(function (WorkOrder $wo) {
@@ -85,6 +85,7 @@ class WorkOrderAnalyticsService
             'total' => $rows->count(),
             'active' => $rows->filter(fn (WorkOrder $wo) => $wo->status->isActive())->count(),
             'completed' => $completed->count(),
+            'forwarded' => $rows->where('status', WorkOrderStatus::SelesaiDiteruskan)->count(),
             'cancelled' => $rows->where('status', WorkOrderStatus::Dibatalkan)->count(),
             'on_time' => $onTime,
             'late_completed' => $judged->count() - $onTime,
@@ -107,7 +108,7 @@ class WorkOrderAnalyticsService
         yield ['kode', 'tim', 'jenis_pekerjaan', 'sumber', 'status', 'posko', 'penyulang', 'section', 'target', 'tanggal_kerja', 'shift', 'batas_waktu_wib', 'mulai_wib', 'selesai_wib', 'tepat_waktu', 'terlambat_aktif', 'apkuk_target_bh', 'apkuk_terpasang_bh', 'dibuat_oleh', 'dibuat_wib'];
 
         foreach ($this->query($filters)->with(['posko', 'penyulang', 'apkukTarget', 'locationTarget', 'createdBy'])->orderBy('work_date')->orderBy('code')->lazy(500) as $wo) {
-            $judged = $wo->completed_at && $wo->due_at;
+            $judged = $wo->status === WorkOrderStatus::Selesai && $wo->completed_at && $wo->due_at;
             yield [
                 $wo->code,
                 $wo->team_type,

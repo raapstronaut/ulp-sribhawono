@@ -28,6 +28,7 @@ class P0Controller extends Controller
         P0Item::STAGE_AKTIF,
         P0Item::STAGE_MENUNGGU_VERIFIKASI,
         P0Item::STAGE_SELESAI,
+        P0Item::STAGE_SELESAI_DITERUSKAN,
         P0Item::STAGE_TIDAK_DILANJUTKAN,
     ];
 
@@ -70,7 +71,7 @@ class P0Controller extends Controller
         }
 
         $page = $listQuery
-            ->with(['session:id,code', 'workOrder', 'penyulang:id,kode_penyulang'])
+            ->with(['session:id,code', 'workOrder.escalations.childWorkOrder.fieldTeam', 'penyulang:id,kode_penyulang'])
             ->latest()
             ->orderByDesc('id')
             ->paginate(30);
@@ -210,7 +211,7 @@ class P0Controller extends Controller
     private function findScoped(Request $request, string $id): P0Item
     {
         $item = $this->scopedQuery($request)
-            ->with(['session:id,code', 'workOrder', 'penyulang:id,kode_penyulang'])
+            ->with(['session:id,code', 'workOrder.escalations.childWorkOrder.fieldTeam', 'penyulang:id,kode_penyulang'])
             ->whereKey($id)
             ->first();
 
@@ -250,9 +251,11 @@ class P0Controller extends Controller
             P0Item::STAGE_SELESAI => [
                 WorkOrderStatus::Selesai->value,
             ],
+            P0Item::STAGE_SELESAI_DITERUSKAN => [
+                WorkOrderStatus::SelesaiDiteruskan->value,
+            ],
             P0Item::STAGE_TIDAK_DILANJUTKAN => [
                 WorkOrderStatus::Dibatalkan->value,
-                WorkOrderStatus::SelesaiDiteruskan->value,
             ],
         };
 
@@ -297,12 +300,23 @@ class P0Controller extends Controller
             'cancelled' => $cancelled,
             'forwarded' => $forwarded,
             'execution_total' => $active + $awaiting + $completed,
+            'resolved_total' => $completed + $forwarded + $cancelled,
             'by_status' => $byStatus,
         ];
     }
 
     private function item(P0Item $item): array
     {
+        $monitoringStage = $item->stage();
+        // `stage` tetap memakai nilai legacy agar aplikasi Flutter lama tidak
+        // menghitung WO forwarded sebagai aktif. Konsumen baru memakai field aditif.
+        $legacyStage = $monitoringStage === P0Item::STAGE_SELESAI_DITERUSKAN
+            ? P0Item::STAGE_TIDAK_DILANJUTKAN
+            : $monitoringStage;
+        $forwarding = $item->workOrder->escalations
+            ->first(fn ($escalation) => $escalation->childWorkOrder !== null);
+        $receiver = $forwarding?->childWorkOrder;
+
         return [
             'id' => $item->getKey(),
             'code' => $item->code,
@@ -310,7 +324,8 @@ class P0Controller extends Controller
                 'id' => $item->pasila_session_id,
                 'code' => $item->session->code,
             ],
-            'stage' => $item->stage(),
+            'stage' => $legacyStage,
+            'monitoring_stage' => $monitoringStage,
             'source_type' => $item->source_type,
             'section' => $item->section_name,
             'penyulang' => $item->penyulang->kode_penyulang,
@@ -321,6 +336,18 @@ class P0Controller extends Controller
                 'status' => $item->workOrder->status->value,
                 'work_date' => $item->workOrder->work_date?->toDateString(),
                 'shift_code' => $item->workOrder->shift_code,
+            ],
+            'forwarding' => $receiver === null ? null : [
+                'work_order' => [
+                    'id' => $receiver->getKey(),
+                    'code' => $receiver->code,
+                    'status' => $receiver->status->value,
+                ],
+                'team' => [
+                    'type' => $receiver->team_type,
+                    'name' => $receiver->fieldTeam?->name,
+                    'is_active' => $receiver->fieldTeam?->is_active,
+                ],
             ],
         ];
     }
