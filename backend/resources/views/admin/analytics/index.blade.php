@@ -78,7 +78,7 @@
         @else
             @php $perf = $woStats['performance']; @endphp
             <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
-                <x-admin.stat-card label="WO dalam periode" :value="$perf['total']" :hint="$perf['active'].' aktif · '.$perf['cancelled'].' dibatalkan'" />
+                <x-admin.stat-card label="WO dalam periode" :value="$perf['total']" :hint="$perf['active'].' aktif · '.$perf['forwarded'].' diteruskan · '.$perf['cancelled'].' dibatalkan'" />
                 <x-admin.stat-card label="Selesai" :value="$perf['completed']" :hint="$perf['on_time'].' tepat waktu · '.$perf['late_completed'].' terlambat'" tone="emerald" />
                 <x-admin.stat-card label="Ketepatan waktu" :value="$perf['on_time_rate'] === null ? null : number_format($perf['on_time_rate'], 1, ',', '.').'%'" hint="Dari WO selesai yang punya batas waktu" unavailable-label="Belum ada WO selesai" />
                 <x-admin.stat-card label="Terlambat (masih aktif)" :value="$perf['overdue_active']" :tone="$perf['overdue_active'] > 0 ? 'red' : 'slate'" :hint="'Rata-rata durasi selesai '.($perf['avg_hours'] === null ? '—' : number_format($perf['avg_hours'], 1, ',', '.').' jam')" />
@@ -111,7 +111,7 @@
                                 <x-slot:head>
                                     <th class="px-4 py-3">{{ $key === 'by_period' ? 'Periode' : 'Kelompok' }}</th>
                                     <th class="px-4 py-3 text-right">Total</th><th class="px-4 py-3 text-right">Aktif</th>
-                                    <th class="px-4 py-3 text-right">Selesai</th><th class="px-4 py-3 text-right">Tepat waktu</th>
+                                    <th class="px-4 py-3 text-right">Selesai</th><th class="px-4 py-3 text-right">Diteruskan</th><th class="px-4 py-3 text-right">Tepat waktu</th>
                                     <th class="px-4 py-3 text-right">Terlambat aktif</th><th class="px-4 py-3 text-right">Ketepatan</th>
                                     <th class="px-4 py-3 text-right">Rata-rata jam</th>
                                 </x-slot:head>
@@ -121,6 +121,7 @@
                                         <td class="px-4 py-2 text-right text-xs">{{ $m['total'] }}</td>
                                         <td class="px-4 py-2 text-right text-xs">{{ $m['active'] }}</td>
                                         <td class="px-4 py-2 text-right text-xs">{{ $m['completed'] }}</td>
+                                        <td class="px-4 py-2 text-right text-xs">{{ $m['forwarded'] }}</td>
                                         <td class="px-4 py-2 text-right text-xs">{{ $m['on_time'] }}</td>
                                         <td class="px-4 py-2 text-right text-xs {{ $m['overdue_active'] > 0 ? 'text-red-600 font-semibold' : '' }}">{{ $m['overdue_active'] }}</td>
                                         <td class="px-4 py-2 text-right text-xs">{{ $m['on_time_rate'] === null ? '—' : number_format($m['on_time_rate'], 1, ',', '.').'%' }}</td>

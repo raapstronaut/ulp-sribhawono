@@ -14,6 +14,7 @@
         P0Item::STAGE_AKTIF => 'blue',
         P0Item::STAGE_MENUNGGU_VERIFIKASI => 'violet',
         P0Item::STAGE_SELESAI => 'emerald',
+        P0Item::STAGE_SELESAI_DITERUSKAN => 'violet',
         P0Item::STAGE_TIDAK_DILANJUTKAN => 'slate',
     ];
     $pendingAcc = $counts[P0Item::STAGE_MENUNGGU_ACC] ?? 0;
@@ -55,13 +56,15 @@
             </span>
         </div>
 
-        <div class="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-5">
+        <div class="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-7">
             @foreach ([
                 P0Item::STAGE_MENUNGGU_ACC => 'amber',
                 P0Item::STAGE_MENUNGGU_PENGGANTI => 'red',
                 P0Item::STAGE_AKTIF => 'blue',
                 P0Item::STAGE_MENUNGGU_VERIFIKASI => 'violet',
                 P0Item::STAGE_SELESAI => 'emerald',
+                P0Item::STAGE_SELESAI_DITERUSKAN => 'violet',
+                P0Item::STAGE_TIDAK_DILANJUTKAN => 'slate',
             ] as $key => $tone)
                 <x-admin.stat-card
                     :label="P0Item::STAGE_LABELS[$key]"
@@ -147,6 +150,13 @@
                                 @if ($item->workOrder)
                                     <a href="{{ route('admin.work-orders.show', $item->workOrder) }}" class="font-semibold text-blue-600 hover:text-blue-800">{{ $item->workOrder->code }}</a>
                                     <div class="mt-1 text-slate-500">{{ $item->workOrder->status->label() }}</div>
+                                    @php($receiver = $item->workOrder->escalations->first(fn ($escalation) => $escalation->childWorkOrder !== null)?->childWorkOrder)
+                                    @if ($receiver)
+                                        <div class="mt-1 text-[11px] text-violet-700">
+                                            Diteruskan ke <a href="{{ route('admin.work-orders.show', $receiver) }}" class="font-semibold hover:underline">{{ $receiver->code }}</a>
+                                            · {{ $receiver->teamLabel() }} · {{ $receiver->status->label() }}
+                                        </div>
+                                    @endif
                                 @else
                                     <span class="text-slate-500">Belum ada WO</span>
                                     <div class="mt-1 text-[11px] text-slate-400">Usulan belum menjadi pekerjaan</div>

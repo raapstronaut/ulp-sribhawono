@@ -31,7 +31,7 @@ class P0Controller extends Controller
         $stage = QueryInput::choice($request, 'stage', array_keys(P0Item::STAGE_LABELS));
         $poskoId = QueryInput::uuid($request, 'posko_id');
         $items = $load->attempt('items', fn () => P0Item::query()
-            ->with(['session.shiftInstance', 'posko', 'penyulang', 'workOrder', 'replacement:id,code,replaces_p0_item_id'])
+            ->with(['session.shiftInstance', 'posko', 'penyulang', 'workOrder.escalations.childWorkOrder.fieldTeam', 'replacement:id,code,replaces_p0_item_id'])
             ->when($poskoId !== '', fn ($q) => $q->where('posko_id', $poskoId))
             ->latest()
             ->limit(self::LIMIT)
@@ -51,7 +51,7 @@ class P0Controller extends Controller
 
     public function show(P0Item $p0Item, ShiftService $shifts, PoskoWorkOrderCrewReview $crewReview): View
     {
-        $p0Item->load(['session.shiftInstance', 'session.posko', 'posko', 'penyulang', 'workOrder', 'replaces', 'replacement', 'createdBy:id,name,username', 'reviewedBy:id,name,username']);
+        $p0Item->load(['session.shiftInstance', 'session.posko', 'posko', 'penyulang', 'workOrder.escalations.childWorkOrder.fieldTeam', 'replaces', 'replacement', 'createdBy:id,name,username', 'reviewedBy:id,name,username']);
 
         return view('admin.p0.show', [
             'crewAudit' => $p0Item->workOrder ? $crewReview->forWorkOrder($p0Item->workOrder) : null,

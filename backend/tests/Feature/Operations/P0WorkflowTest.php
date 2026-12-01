@@ -230,6 +230,12 @@ class P0WorkflowTest extends OperationsTestCase
         $adminWeb()->post(route('admin.reviews.reports.approve', $report), ['note' => 'Bukti lengkap'])->assertSessionHasNoErrors();
         $this->assertSame([WorkOrderStatus::Selesai, P0Item::STAGE_SELESAI], [$wo->refresh()->status, $item->refresh()->stage()]);
         $this->assertSame(['target' => 0, 'completed' => 1, 'fulfilled' => true], array_intersect_key($this->obligation(), ['target' => 0, 'completed' => 0, 'fulfilled' => 0]));
+        $api()->getJson('/api/v1/mobile/p0')->assertOk()
+            ->assertJsonPath('meta.summary.total', 1)
+            ->assertJsonPath('meta.summary.completed', 1)
+            ->assertJsonPath('meta.summary.forwarded', 0)
+            ->assertJsonPath('meta.summary.cancelled', 0)
+            ->assertJsonPath('meta.summary.resolved_total', 1);
         $adminWeb()->get(route('admin.pasila.index'))->assertOk()->assertSee('data-p0-obligation="TANPA_KUOTA"', false);
     }
 
@@ -413,8 +419,32 @@ class P0WorkflowTest extends OperationsTestCase
             $this->assertSame($targetTeam->id, $child->field_team_id);
             $this->assertSame($child->id, $escalation->child_work_order_id);
             $this->assertSame(WorkEscalation::STATUS_DISETUJUI, $escalation->status);
-            $this->assertSame(P0Item::STAGE_TIDAK_DILANJUTKAN, $item->stage());
+            $this->assertSame(P0Item::STAGE_SELESAI_DITERUSKAN, $item->stage());
             $this->assertSame(0, $this->obligation()['completed']);
+
+            $this->api($account)->getJson('/api/v1/mobile/p0?stage=SELESAI_DITERUSKAN')->assertOk()
+                ->assertJsonPath('meta.summary.total', $index + 1)
+                ->assertJsonPath('meta.summary.completed', 0)
+                ->assertJsonPath('meta.summary.forwarded', $index + 1)
+                ->assertJsonPath('meta.summary.cancelled', 0)
+                ->assertJsonPath('meta.summary.resolved_total', $index + 1)
+                ->assertJsonPath('data.0.stage', P0Item::STAGE_TIDAK_DILANJUTKAN)
+                ->assertJsonPath('data.0.monitoring_stage', P0Item::STAGE_SELESAI_DITERUSKAN)
+                ->assertJsonPath('data.0.forwarding.work_order.id', $child->id)
+                ->assertJsonPath('data.0.forwarding.work_order.status', WorkOrderStatus::Ditugaskan->value)
+                ->assertJsonPath('data.0.forwarding.team.type', $teamType)
+                ->assertJsonPath('data.0.forwarding.team.name', $targetTeam->name);
+            $this->api($account)->getJson('/api/v1/mobile/p0?stage=TIDAK_DILANJUTKAN')->assertOk()
+                ->assertJsonPath('data', []);
+
+            $this->flushHeaders();
+            $this->actingAs($this->admin)->get(route('admin.p0.show', $item))->assertOk()
+                ->assertSee('P0 asal diteruskan ke WO penerima')
+                ->assertSee($child->code)
+                ->assertSee(route('admin.work-orders.show', $child));
+            $this->actingAs($this->admin)->get(route('admin.p0.index', ['stage' => P0Item::STAGE_SELESAI_DITERUSKAN]))->assertOk()
+                ->assertSee($item->code)
+                ->assertSee($child->code);
 
             $this->assertSame(
                 1,
@@ -440,7 +470,38 @@ class P0WorkflowTest extends OperationsTestCase
             $this->api($receiver)->getJson(
                 "/api/v1/mobile/work-orders/{$source->id}"
             )->assertNotFound();
+
+            DB::table('work_orders')->where('id', $child->id)->update([
+                'status' => WorkOrderStatus::Selesai->value,
+                'completed_at' => now(),
+            ]);
+            $this->assertSame(P0Item::STAGE_SELESAI_DITERUSKAN, $item->refresh()->stage());
+            $this->api($account)->getJson("/api/v1/mobile/p0/{$item->id}")->assertOk()
+                ->assertJsonPath('data.stage', P0Item::STAGE_TIDAK_DILANJUTKAN)
+                ->assertJsonPath('data.monitoring_stage', P0Item::STAGE_SELESAI_DITERUSKAN)
+                ->assertJsonPath('data.forwarding.work_order.status', WorkOrderStatus::Selesai->value);
         }
+    }
+
+    public function test_cancelled_p0_legacy_status_has_a_distinct_stage_from_forwarded(): void
+    {
+        $this->manual($this->session, $this->finding($this->session, 'LBSM BEDANA'))->assertSessionHasNoErrors();
+        $item = P0Item::query()->sole();
+
+        DB::table('work_orders')->where('id', $item->work_order_id)->update([
+            'status' => WorkOrderStatus::Dibatalkan->value,
+            'cancelled_at' => now(),
+        ]);
+
+        $this->assertSame(P0Item::STAGE_TIDAK_DILANJUTKAN, $item->refresh()->stage());
+        $this->api($this->pugungAccount)->getJson('/api/v1/mobile/p0?stage=TIDAK_DILANJUTKAN')->assertOk()
+            ->assertJsonPath('meta.summary.total', 1)
+            ->assertJsonPath('meta.summary.completed', 0)
+            ->assertJsonPath('meta.summary.forwarded', 0)
+            ->assertJsonPath('meta.summary.cancelled', 1)
+            ->assertJsonPath('meta.summary.resolved_total', 1)
+            ->assertJsonPath('data.0.stage', P0Item::STAGE_TIDAK_DILANJUTKAN)
+            ->assertJsonPath('data.0.monitoring_stage', P0Item::STAGE_TIDAK_DILANJUTKAN);
     }
 
     public function test_rejected_p0_escalation_does_not_create_child(): void
