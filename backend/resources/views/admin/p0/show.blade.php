@@ -15,12 +15,14 @@
     ]);
     $snapshot = $item->source_snapshot ?? [];
     $isPending = $item->approval_status === P0Item::APPROVAL_MENUNGGU;
+    $receiver = $item->workOrder?->escalations->first(fn ($escalation) => $escalation->childWorkOrder !== null)?->childWorkOrder;
     $stageTone = match ($item->stage()) {
         P0Item::STAGE_MENUNGGU_ACC => 'amber',
         P0Item::STAGE_MENUNGGU_PENGGANTI => 'red',
         P0Item::STAGE_AKTIF => 'blue',
         P0Item::STAGE_MENUNGGU_VERIFIKASI => 'violet',
         P0Item::STAGE_SELESAI => 'emerald',
+        P0Item::STAGE_SELESAI_DITERUSKAN => 'violet',
         default => 'slate',
     };
 @endphp
@@ -93,6 +95,16 @@
             <p class="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">Usulan SYSTEM ini menunggu keputusan Admin. WO P0 hanya dibuat setelah ACC; menolak usulan akan membuka kewajiban P0 manual pengganti dari sesi PASILA yang sama.</p>
         @elseif ($item->replacement_status === P0Item::REPLACEMENT_WAJIB && ! $item->replacement)
             <p class="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-xs font-semibold text-red-800">P0 pengganti masih wajib dibuat. <a href="{{ $pasilaUrl }}#p0" class="underline hover:text-red-950">Buka sesi PASILA untuk memilih sumber yang sah.</a></p>
+        @endif
+        @if ($receiver)
+            <div class="mt-4 rounded-lg border border-violet-200 bg-violet-50 p-3 text-xs text-violet-900" data-p0-forwarded-to="{{ $receiver->id }}">
+                <strong>P0 asal diteruskan ke WO penerima:</strong>
+                <a href="{{ route('admin.work-orders.show', $receiver) }}" class="font-bold underline">{{ $receiver->code }}</a>
+                · {{ $receiver->teamLabel() }}
+                · {{ $receiver->fieldTeam?->name ?? 'Tim penerima belum tercatat' }}
+                ({{ $receiver->fieldTeam?->is_active ? 'tim aktif' : 'tim tidak aktif' }})
+                · {{ $receiver->status->label() }}.
+            </div>
         @endif
     </section>
 

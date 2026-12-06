@@ -358,12 +358,14 @@ void main() {
     await drive(tester, local.close);
   });
 
-  testWidgets('P0 tidak dapat dilimpahkan', (tester) async {
+  testWidgets('P0 dapat membuka form limpahan HARSUS atau ROW', (tester) async {
     await pumpDetail(tester, serverWo(4, status: 'DIKERJAKAN', workType: 'P0'));
     await tester.tap(find.text('Limpahkan'));
-    await tester.pump();
-    expect(find.textContaining('P0 adalah pekerjaan POSKO'), findsOneWidget);
-    expect(find.byType(WoRequestScreen), findsNothing);
+    await settle(tester);
+    expect(find.byType(WoRequestScreen), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'HARSUS'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'ROW'), findsOneWidget);
+    expect(find.widgetWithText(ChoiceChip, 'POSKO'), findsNothing);
     expect(server.log.where((l) => l.startsWith('POST')), isEmpty);
     await drive(tester, local.close);
   });
@@ -381,8 +383,10 @@ void main() {
       tester,
       until: () =>
           find.byType(WoRequestScreen).evaluate().isNotEmpty &&
-          find.textContaining('Alasan limpahan belum diisi Admin')
-              .evaluate().isNotEmpty,
+          find
+              .textContaining('Alasan limpahan belum diisi Admin')
+              .evaluate()
+              .isNotEmpty,
     );
     expect(
       find.textContaining('Alasan limpahan belum diisi Admin'),

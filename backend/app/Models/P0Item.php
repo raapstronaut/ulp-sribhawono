@@ -52,6 +52,8 @@ class P0Item extends Model
 
     public const STAGE_SELESAI = 'SELESAI';
 
+    public const STAGE_SELESAI_DITERUSKAN = 'SELESAI_DITERUSKAN';
+
     public const STAGE_TIDAK_DILANJUTKAN = 'TIDAK_DILANJUTKAN';
 
     public const ORIGIN_LABELS = [
@@ -71,7 +73,8 @@ class P0Item extends Model
         self::STAGE_AKTIF => 'Aktif (dikerjakan POSKO)',
         self::STAGE_MENUNGGU_VERIFIKASI => 'Selesai dilaporkan, menunggu verifikasi',
         self::STAGE_SELESAI => 'Selesai',
-        self::STAGE_TIDAK_DILANJUTKAN => 'WO dibatalkan/diteruskan',
+        self::STAGE_SELESAI_DITERUSKAN => 'Selesai diteruskan',
+        self::STAGE_TIDAK_DILANJUTKAN => 'WO dibatalkan',
     ];
 
     protected $fillable = [
@@ -175,8 +178,9 @@ class P0Item extends Model
 
         return match ($this->workOrder?->status) {
             WorkOrderStatus::Selesai => self::STAGE_SELESAI,
+            WorkOrderStatus::SelesaiDiteruskan => self::STAGE_SELESAI_DITERUSKAN,
             WorkOrderStatus::MenungguVerifikasi => self::STAGE_MENUNGGU_VERIFIKASI,
-            WorkOrderStatus::Dibatalkan, WorkOrderStatus::SelesaiDiteruskan => self::STAGE_TIDAK_DILANJUTKAN,
+            WorkOrderStatus::Dibatalkan => self::STAGE_TIDAK_DILANJUTKAN,
             default => self::STAGE_AKTIF,
         };
     }

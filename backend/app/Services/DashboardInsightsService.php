@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\WorkOrderStatus;
 use App\Models\Inspection;
 use App\Models\InspectionFinding;
 use App\Models\PasilaSession;
@@ -58,7 +59,7 @@ final class DashboardInsightsService
             $this->countInto($charts, $dateToIndex, $wo->team_type, 'first', $wo->created_at);
         }
         foreach (WorkOrder::query()->whereNotNull('completed_at')
-            ->whereIn('status', ['SELESAI', 'SELESAI_DITERUSKAN'])
+            ->where('status', WorkOrderStatus::Selesai->value)
             ->whereBetween('completed_at', [$fromUtc, $nowUtc])
             ->get(['team_type', 'completed_at']) as $wo) {
             $this->countInto($charts, $dateToIndex, $wo->team_type, 'second', $wo->completed_at);
@@ -252,7 +253,7 @@ final class DashboardInsightsService
                 ['label' => 'WO terlambat', 'value' => WorkOrder::query()->where('team_type', WorkOrder::TEAM_HARSUS)->overdue()->count()],
                 ['label' => 'WO selesai 30 hari', 'value' => WorkOrder::query()
                     ->where('team_type', WorkOrder::TEAM_HARSUS)
-                    ->whereIn('status', ['SELESAI', 'SELESAI_DITERUSKAN'])
+                    ->where('status', WorkOrderStatus::Selesai->value)
                     ->where('completed_at', '>=', CarbonImmutable::now(ShiftService::TIMEZONE)->subDays(29)->startOfDay()->utc())
                     ->count()],
             ],

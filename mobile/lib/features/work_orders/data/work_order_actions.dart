@@ -61,7 +61,7 @@ class WoPendingWork {
 /// | Mulai | `DITUGASKAN`, `DIJADWALKAN_ULANG` | |
 /// | Laporan | `DITUGASKAN`, `DIJADWALKAN_ULANG`, `DIKERJAKAN` | setelah mulai (alur M15) |
 /// | Reschedule | sama dengan laporan | WO → `RESCHEDULE_DIAJUKAN` di server |
-/// | Limpahan | sama dengan laporan | bukan P0; satu `MENUNGGU_ACC` per WO |
+/// | Limpahan | sama dengan laporan | P0 boleh ke HARSUS/ROW; satu `MENUNGGU_ACC` per WO |
 /// | Kendala | semua status non-terminal | |
 ///
 /// Kiriman yang masih di HP ikut dihitung agar tidak ada pengajuan ganda
@@ -109,9 +109,6 @@ class WoActions {
         status == WoStatus.dikerjakan || (startable && pending.start != null);
     final escalationBlocked = !workable
         ? null
-        : item.workType == 'P0'
-        ? 'P0 adalah pekerjaan POSKO dan tidak dapat dilimpahkan. '
-              'Gunakan reschedule atau laporkan kendala.'
         : item.hasPendingEscalation || pending.escalation != null
         ? 'WO ini sudah memiliki permintaan limpahan yang menunggu ACC.'
         : escalationTargets(item.teamType).isEmpty

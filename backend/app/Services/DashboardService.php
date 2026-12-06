@@ -35,7 +35,8 @@ class DashboardService
         'belum' => [WorkOrderStatus::Ditugaskan, WorkOrderStatus::DijadwalkanUlang],
         'dikerjakan' => [WorkOrderStatus::Dikerjakan],
         'menunggu' => [WorkOrderStatus::MenungguVerifikasi, WorkOrderStatus::RescheduleDiajukan],
-        'selesai' => [WorkOrderStatus::Selesai, WorkOrderStatus::SelesaiDiteruskan],
+        'selesai' => [WorkOrderStatus::Selesai],
+        'diteruskan' => [WorkOrderStatus::SelesaiDiteruskan],
         'batal' => [WorkOrderStatus::Dibatalkan],
     ];
 
@@ -44,6 +45,7 @@ class DashboardService
         'dikerjakan' => 'Sedang dikerjakan',
         'menunggu' => 'Menunggu keputusan',
         'selesai' => 'Selesai',
+        'diteruskan' => 'Selesai diteruskan',
         'batal' => 'Dibatalkan',
     ];
 
@@ -148,6 +150,8 @@ class DashboardService
             'menunggu' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['menunggu']))->count(),
             'selesai_periode' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['selesai']))
                 ->whereBetween('completed_at', [$from->utc(), $now->utc()])->count(),
+            'diteruskan_periode' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['diteruskan']))
+                ->whereBetween('completed_at', [$from->utc(), $now->utc()])->count(),
             'dibuat_periode' => WorkOrder::query()->whereBetween('created_at', [$from->utc(), $now->utc()])->count(),
             'terlambat' => WorkOrder::query()->overdue()->count(),
         ];
@@ -176,6 +180,8 @@ class DashboardService
         $overdue = WorkOrder::query()->overdue()->select('team_type', DB::raw('count(*) as total'))->groupBy('team_type')->pluck('total', 'team_type');
         $done = WorkOrder::query()->where('status', WorkOrderStatus::Selesai->value)->where('completed_at', '>=', $from->utc())
             ->select('team_type', DB::raw('count(*) as total'))->groupBy('team_type')->pluck('total', 'team_type');
+        $forwarded = WorkOrder::query()->where('status', WorkOrderStatus::SelesaiDiteruskan->value)->where('completed_at', '>=', $from->utc())
+            ->select('team_type', DB::raw('count(*) as total'))->groupBy('team_type')->pluck('total', 'team_type');
 
         $summaries = [];
         foreach (WorkOrder::TEAM_LABELS as $team => $label) {
@@ -188,6 +194,7 @@ class DashboardService
                 'waiting' => (int) $teamRows->whereIn('status', [WorkOrderStatus::MenungguVerifikasi->value, WorkOrderStatus::RescheduleDiajukan->value])->sum('total'),
                 'overdue' => (int) ($overdue[$team] ?? 0),
                 'completed_period' => (int) ($done[$team] ?? 0),
+                'forwarded_period' => (int) ($forwarded[$team] ?? 0),
                 'route' => match ($team) {
                     WorkOrder::TEAM_HARSUS => 'admin.harsus.index',
                     WorkOrder::TEAM_ROW => 'admin.row.index',
@@ -251,20 +258,22 @@ class DashboardService
     /**
      * WO dibuat vs diselesaikan per hari WIB, 14 hari terakhir.
      *
-     * @return array<int, array{date: string, label: string, created: int, completed: int}>
+     * @return array<int, array{date: string, label: string, created: int, completed: int, forwarded: int}>
      */
     private function trend(CarbonImmutable $now): array
     {
         $start = $now->subDays(13)->startOfDay();
         $created = WorkOrder::query()->where('created_at', '>=', $start->utc())->get(['created_at'])
             ->countBy(fn ($wo) => $wo->created_at->copy()->timezone(ShiftService::TIMEZONE)->toDateString());
-        $completed = WorkOrder::query()->whereNotNull('completed_at')->where('completed_at', '>=', $start->utc())->get(['completed_at'])
+        $completed = WorkOrder::query()->where('status', WorkOrderStatus::Selesai->value)->whereNotNull('completed_at')->where('completed_at', '>=', $start->utc())->get(['completed_at'])
+            ->countBy(fn ($wo) => $wo->completed_at->copy()->timezone(ShiftService::TIMEZONE)->toDateString());
+        $forwarded = WorkOrder::query()->where('status', WorkOrderStatus::SelesaiDiteruskan->value)->whereNotNull('completed_at')->where('completed_at', '>=', $start->utc())->get(['completed_at'])
             ->countBy(fn ($wo) => $wo->completed_at->copy()->timezone(ShiftService::TIMEZONE)->toDateString());
 
         $days = [];
         for ($day = $start; $day->lte($now); $day = $day->addDay()) {
             $key = $day->toDateString();
-            $days[] = ['date' => $key, 'label' => $day->format('d/m'), 'created' => (int) ($created[$key] ?? 0), 'completed' => (int) ($completed[$key] ?? 0)];
+            $days[] = ['date' => $key, 'label' => $day->format('d/m'), 'created' => (int) ($created[$key] ?? 0), 'completed' => (int) ($completed[$key] ?? 0), 'forwarded' => (int) ($forwarded[$key] ?? 0)];
         }
 
         return $days;

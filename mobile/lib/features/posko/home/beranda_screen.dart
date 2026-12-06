@@ -80,9 +80,10 @@ class _BerandaScreenState extends State<BerandaScreen> {
       widget.source ?? _services.workOrdersFor(widget.session);
   late final PoskoOpsSource _ops =
       widget.ops ?? _services.poskoOpsFor(widget.session.token);
-  late final CurrentShift? _shift = CurrentShift.fromBootstrap(
-    widget.session.bootstrap,
-  );
+
+  /// Shift dari bootstrap sesi terbaru (diperbarui RoleShell).
+  CurrentShift? get _shift =>
+      CurrentShift.fromBootstrap(widget.session.bootstrap);
 
   late BerandaData _data = BerandaData.identity(
     poskoName: _poskoName,
@@ -108,6 +109,24 @@ class _BerandaScreenState extends State<BerandaScreen> {
   DateTime _now() => (widget.clock ?? DateTime.now)();
 
   String get _poskoName => widget.session.poskoName ?? widget.session.teamName;
+
+  @override
+  void didUpdateWidget(BerandaScreen old) {
+    super.didUpdateWidget(old);
+    final before = CurrentShift.fromBootstrap(old.session.bootstrap)?.key;
+    if (before != _shift?.key) {
+      // Shift baru: angka shift lama tidak ditampilkan sebagai shift baru.
+      setState(() {
+        _data = BerandaData.identity(
+          poskoName: _poskoName,
+          teamName: widget.session.teamName,
+          shift: _shift,
+        );
+        _hasData = false;
+      });
+      _load();
+    }
+  }
 
   @override
   void initState() {

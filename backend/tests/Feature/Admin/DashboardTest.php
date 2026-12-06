@@ -143,6 +143,49 @@ class DashboardTest extends TestCase
             ->assertSee('<dialog', false);
     }
 
+    public function test_forwarded_work_is_separate_from_physical_completion_in_summaries_and_trends(): void
+    {
+        Carbon::setTestNow(Carbon::create(2026, 10, 28, 9, 0, 0, 'Asia/Jakarta'));
+
+        try {
+            $admin = User::factory()->admin()->create();
+            foreach ([
+                [WorkOrderStatus::Selesai, now()->subMinutes(30)],
+                [WorkOrderStatus::SelesaiDiteruskan, now()->subMinutes(20)],
+                [WorkOrderStatus::Dibatalkan, null],
+            ] as $index => [$status, $completedAt]) {
+                WorkOrder::query()->forceCreate([
+                    'code' => 'WO-P0-MON-'.$index,
+                    'team_type' => WorkOrder::TEAM_POSKO,
+                    'work_type' => WorkOrder::TYPE_P0,
+                    'source' => WorkOrder::SOURCE_ADMIN_MANUAL,
+                    'status' => $status,
+                    'work_date' => '2026-10-28',
+                    'shift_code' => 'A',
+                    'completed_at' => $completedAt,
+                ]);
+            }
+
+            $response = $this->actingAs($admin)->getJson('/admin/dashboard')->assertOk()
+                ->assertJsonPath('kpis.total', 3)
+                ->assertJsonPath('kpis.selesai_periode', 1)
+                ->assertJsonPath('kpis.diteruskan_periode', 1)
+                ->assertJsonPath('statusGroups.selesai', 1)
+                ->assertJsonPath('statusGroups.diteruskan', 1)
+                ->assertJsonPath('statusGroups.batal', 1)
+                ->assertJsonPath('insights.charts.POSKO.total_second', 1);
+
+            $today = collect($response->json('trend'))->firstWhere('date', '2026-10-28');
+            $this->assertSame(1, $today['completed']);
+            $this->assertSame(1, $today['forwarded']);
+            $posko = collect($response->json('teamSummaries'))->firstWhere('team', WorkOrder::TEAM_POSKO);
+            $this->assertSame(1, $posko['completed_period']);
+            $this->assertSame(1, $posko['forwarded_period']);
+        } finally {
+            Carbon::setTestNow();
+        }
+    }
+
     public function test_admin_layout_provides_resizable_sidebar_and_mobile_drawer(): void
     {
         $admin = User::factory()->admin()->create();
