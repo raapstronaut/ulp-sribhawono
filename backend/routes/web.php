@@ -17,6 +17,7 @@ use App\Http\Controllers\Admin\MasterDataManageController;
 use App\Http\Controllers\Admin\MediaController;
 use App\Http\Controllers\Admin\P0Controller;
 use App\Http\Controllers\Admin\PasilaController;
+use App\Http\Controllers\Admin\PriorityWorkOrderController;
 use App\Http\Controllers\Admin\ReviewController;
 use App\Http\Controllers\Admin\RowController;
 use App\Http\Controllers\Admin\RowPlanController;
@@ -111,6 +112,9 @@ Route::prefix('admin')
             ->name('apkuk-reconciliation.resolve-many');
 
         // Work Order
+        Route::get('/priority-work-orders', [PriorityWorkOrderController::class, 'index'])
+            ->name('priority-work-orders.index');
+
         Route::get('/work-orders', [WorkOrderController::class, 'index'])
             ->name('work-orders.index');
 
