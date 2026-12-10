@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\Validator;
  * client_request_id pada endpoint rekonsiliasi mobile (GET .../by-client-request-id/{key}).
  *
  * Aturannya sama dengan POST yang menyimpan kunci itu (required|string|max:64, setelah TrimStrings),
- * agar setiap kunci yang pernah diterima POST juga dapat dicari; GET tidak boleh lebih ketat
+ * agar GET tidak lebih ketat
  * daripada POST. Satu-satunya batas tambahan datang dari URL: kunci berisi "/" tidak dapat
  * dibawa sebagai satu segmen path. Format yang disarankan untuk aplikasi tetap UUID v4.
  */
@@ -30,6 +30,10 @@ final class ClientRequestId
         Validator::make(
             ['client_request_id' => $value],
             ['client_request_id' => ['required', 'string', 'max:64']],
+            [
+                'client_request_id.required' => 'client_request_id wajib diisi.',
+                'client_request_id.max' => 'client_request_id maksimal 64 karakter.',
+            ],
         )->validate();
 
         return $value;

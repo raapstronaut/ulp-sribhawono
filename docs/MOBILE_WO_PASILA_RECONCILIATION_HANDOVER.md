@@ -1,13 +1,13 @@
 # Handover Mobile — Rekonsiliasi Laporan WO dan Temuan PASILA
 
 Untuk: pengembang Flutter (outbox POSKO, ROW, HARSUS).
-Status: backend Sprint 04, **menunggu review Rafi** sebelum commit. Perubahan ini additive: endpoint lama tidak berubah.
+Status: backend Sprint 04, commit `6a0df3b`. Perubahan ini additive: endpoint lama tidak berubah. Ringkasan lengkap untuk aplikasi: `MOBILE_HANDOVER_SPRINT05.md`.
 
 Aturan umum rekonsiliasi sama dengan INSPEKSI (`MOBILE_INSPEKSI_HANDOVER.md` §2.3). Ringkasannya ada di §3 di bawah.
 
 Base: `{BASE}/api/v1/mobile`. Header `Authorization: Bearer <token>` dan `Accept: application/json`. Endpoint ini tanpa body, tanpa multipart, dan tanpa foto.
 
-Aturan `client_request_id` di URL **sama dengan POST** yang menyimpannya (`required|string|max:64`, spasi tepi dibuang), sehingga setiap kunci yang pernah diterima POST dapat dicari:
+Aturan `client_request_id` di URL **sama dengan POST** yang menyimpannya (`required|string|max:64`, spasi tepi dibuang), kecuali batas URL di bawah:
 - aplikasi memakai UUID v4 (format yang disarankan);
 - URL-encode nilainya; kunci berisi `/` tidak dapat dibawa di path;
 - kosong atau lebih dari 64 karakter → 422 `errors.client_request_id`.
@@ -32,11 +32,11 @@ Aturan `client_request_id` di URL **sama dengan POST** yang menyimpannya (`requi
     "report_id": "01a2xxxx-...",
     "report_type": "PEMASANGAN_SELESAI",
     "verification_status": "TIDAK_PERLU",
-    "received_at": "2026-12-11T10:05:12+07:00",
+    "received_at": "2026-12-11T03:05:12+00:00",
     "photo_counts": {"before": 2, "after": 2, "total": 4},
     "work_order": {"id": "01a2yyyy-...", "code": "WO-APKUK-20261211-0001", "status": "SELESAI", "status_label": "Selesai"}
   },
-  "meta": {"server_time": "2026-12-11T10:06:00+07:00"}
+  "meta": {"server_time": "2026-12-11T03:06:00+00:00"}
 }
 ```
 
@@ -80,15 +80,15 @@ Catatan field:
     "finding_id": "01a2zzzz-...",
     "sequence": 1,
     "finding_code": "POHON_DEKAT_JTM",
-    "occurred_at": "2026-12-11T08:45:00+07:00",
-    "received_at": "2026-12-11T08:47:30+07:00",
+    "occurred_at": "2026-12-11T01:45:00+00:00",
+    "received_at": "2026-12-11T01:47:30+00:00",
     "photo_count": 2,
     "status": "TERCATAT",
     "status_label": "Tercatat",
     "pasila_session": {"id": "01a2ssss-...", "code": "PSL-20261211-A-PUGUNG", "status": "DITUTUP"},
     "follow_ups": [{"p0_id": "01a2pppp-...", "p0_code": "P0-...", "stage": "AKTIF", "work_order_id": "01a2wwww-..."}]
   },
-  "meta": {"server_time": "2026-12-11T09:00:00+07:00"}
+  "meta": {"server_time": "2026-12-11T02:00:00+00:00"}
 }
 ```
 

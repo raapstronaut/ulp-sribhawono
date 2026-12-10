@@ -105,6 +105,43 @@ final class RetrospectiveExperimentPlanner
     }
 
     /**
+     * Indeks baris latih/uji per fold untuk menjalankan eksperimen dari rencana yang sudah ada.
+     * Dihitung ulang dari jendela fold dan dicocokkan dengan hash indeks di rencana: bila dataset
+     * atau rencana berbeda, ditolak (fail-closed).
+     *
+     * @param  array{manifest: array<string, mixed>, params: DatasetParameters, columns: array<int, string>, rows: array<int, array<string, mixed>>}  $dataset
+     * @param  array<string, mixed>  $plan
+     * @return array<int, array{train: array<int, int>, test: array<int, int>}>
+     */
+    public function splits(array $dataset, array $plan): array
+    {
+        if (($plan['identity']['dataset_content_sha256'] ?? null) !== $dataset['manifest']['content_sha256']) {
+            throw new InvalidDatasetException('Rencana eksperimen bukan untuk isi dataset ini.');
+        }
+        $rows = array_map(fn (array $r) => [
+            'as_of_date' => $r['as_of_date'],
+            'label_status' => $r['label_status'],
+            'feature_window_complete' => $r['feature_window_complete'] === '1',
+            'label' => $r['label'] === '' ? null : (int) $r['label'],
+        ], $dataset['rows']);
+        $out = [];
+        foreach ($plan['folds'] as $fold) {
+            $m = $this->materialize($fold, $rows, $dataset['params']);
+            if ($m['train_row_indices_sha256'] !== $fold['train_row_indices_sha256'] || $m['test_row_indices_sha256'] !== $fold['test_row_indices_sha256']) {
+                throw new InvalidDatasetException("Fold {$fold['fold']}: indeks baris tidak cocok dengan rencana.");
+            }
+            foreach ($m['_test'] as $i) {
+                if ($rows[$i]['label'] === null || $rows[$i]['label_status'] !== SectionWeekDatasetBuilder::LABEL_MATURE) {
+                    throw new InvalidDatasetException("Fold {$fold['fold']}: baris uji tanpa label matang.");
+                }
+            }
+            $out[$fold['fold']] = ['train' => $m['_train'], 'test' => $m['_test']];
+        }
+
+        return $out;
+    }
+
+    /**
      * @param  array<string, mixed>  $fold
      * @param  array<int, array<string, mixed>>  $rows
      * @return array<string, mixed>

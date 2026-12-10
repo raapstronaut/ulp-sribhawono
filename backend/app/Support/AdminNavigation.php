@@ -72,6 +72,7 @@ final class AdminNavigation
                 'items' => [
                     ['label' => 'User & Hak Akses', 'route' => 'admin.users.index', 'active' => 'admin.users.*', 'icon' => 'UA'],
                     ['label' => 'Audit Log', 'route' => 'admin.audit-logs.index', 'active' => 'admin.audit-logs.*', 'icon' => 'AL'],
+                    ['label' => 'Rekonsiliasi Kiriman', 'route' => 'admin.submission-reconciliation.index', 'active' => 'admin.submission-reconciliation.*', 'icon' => 'RK'],
                     [
                         'label' => 'Pengaturan Akun',
                         'route' => 'admin.account.edit',

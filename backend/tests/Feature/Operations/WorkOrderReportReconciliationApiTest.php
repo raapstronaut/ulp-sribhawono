@@ -208,8 +208,8 @@ class WorkOrderReportReconciliationApiTest extends OperationsTestCase
         $this->flushHeaders()->getJson($this->url($wo, 'rpt-auth'))->assertUnauthorized();
         $this->withToken('1|token-palsu')->getJson($this->url($wo, 'rpt-auth'))->assertUnauthorized();
 
-        foreach ([str_repeat('a', 65), '%20%20'] as $bad) {
-            $this->lookup($this->poskoAccount, $wo, $bad)->assertUnprocessable()->assertJsonValidationErrors('client_request_id');
+        foreach ([str_repeat('a', 65) => 'client_request_id maksimal 64 karakter.', '%20%20' => 'client_request_id wajib diisi.'] as $bad => $message) {
+            $this->lookup($this->poskoAccount, $wo, $bad)->assertUnprocessable()->assertJsonPath('errors.client_request_id.0', $message);
         }
 
         $this->poskoAccount->forceFill(['is_active' => false])->save();

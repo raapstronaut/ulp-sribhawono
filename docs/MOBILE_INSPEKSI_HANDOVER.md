@@ -19,7 +19,7 @@ Base: `{BASE}/api/v1/mobile`, header `Authorization: Bearer <token>`, `Accept: a
 Hanya akun INSPEKSI (lainnya 403). Paginasi 30, terbaru dulu.
 
 ```json
-{"data": [{"id": "uuid", "code": "INS-…", "visited_at": "2026-12-11T09:10:00+07:00", "has_finding": true, "finding_count": 2}],
+{"data": [{"id": "uuid", "code": "INS-…", "visited_at": "2026-12-11T02:10:00+00:00", "has_finding": true, "finding_count": 2}],
  "meta": {"page": 1, "last_page": 1, "server_time": "…"}}
 ```
 
@@ -77,7 +77,7 @@ Tanpa body, tanpa multipart, tanpa foto. Sebaiknya URL-encode nilainya (UUID tid
 
 **2. Format `client_request_id`**
 - Aplikasi membuat **UUID v4** sekali per kunjungan (sama dengan §2.2).
-- Sejak Sprint 05 aturan GET **sama dengan POST** (`required|string|max:64`, spasi tepi dibuang): setiap kunci yang diterima POST dapat dicari. Sebelumnya GET menolak karakter di luar huruf, angka, `.`, `_`, `:`, `-`; perubahan ini hanya melonggarkan, UUID v4 tidak terpengaruh.
+- Sejak commit `6a0df3b` aturan GET **sama dengan POST** (`required|string|max:64`, spasi tepi dibuang). Batas URL: kunci berisi `/` (juga `%2F`) tidak cocok dengan route dan tidak dapat dicari (terverifikasi). Kunci `.`/`..` dapat dinormalisasi oleh klien HTTP, jadi hindari. Format yang direkomendasikan untuk aplikasi: UUID v4. Sebelumnya GET menolak karakter di luar huruf, angka, `.`, `_`, `:`, `-`; perubahan ini hanya melonggarkan, UUID v4 tidak terpengaruh.
 - Kosong atau lebih dari 64 karakter → 422. Kunci berisi `/` tidak dapat dibawa di path URL.
 
 **3. Autentikasi dan cakupan**
@@ -97,8 +97,8 @@ Tanpa body, tanpa multipart, tanpa foto. Sebaiknya URL-encode nilainya (UUID tid
     "submission_status": "DITERIMA",
     "id": "01a1xxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
     "code": "INS-20261211-0001",
-    "visited_at": "2026-12-11T09:10:00+07:00",
-    "received_at": "2026-12-11T09:12:41+07:00",
+    "visited_at": "2026-12-11T02:10:00+00:00",
+    "received_at": "2026-12-11T02:12:41+00:00",
     "has_finding": true,
     "finding_count": 1,
     "findings_by_validation_status": {"MENUNGGU_VALIDASI": 1, "DISETUJUI": 0, "DITOLAK": 0},
@@ -106,7 +106,7 @@ Tanpa body, tanpa multipart, tanpa foto. Sebaiknya URL-encode nilainya (UUID tid
       {"id": "01a1yyyy-...", "finding_code": "POHON_DEKAT", "validation_status": "MENUNGGU_VALIDASI", "photo_count": 2}
     ]
   },
-  "meta": {"server_time": "2026-12-11T09:20:00+07:00"}
+  "meta": {"server_time": "2026-12-11T02:20:00+00:00"}
 }
 ```
 

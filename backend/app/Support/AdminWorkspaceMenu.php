@@ -71,6 +71,7 @@ final class AdminWorkspaceMenu
                         'admin.special-case.index',
                         'admin.users.index',
                         'admin.audit-logs.index',
+                        'admin.submission-reconciliation.index',
                         'admin.account.edit',
                     ]),
                 ],
