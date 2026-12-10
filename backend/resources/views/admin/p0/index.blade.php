@@ -30,7 +30,7 @@
     <x-admin.page-header
         section="Pekerjaan"
         title="P0 POSKO"
-        state="partial"
+        state="partial" state-note="P0 hanya muncul dari sumber masalah sah pada sesi PASILA; pembukaan sesi otomatis nonaktif."
         description="Pantau persetujuan, pekerjaan, dan penyelesaian P0 yang berasal dari sumber masalah sah pada sesi PASILA."
     >
         <x-slot:actions>

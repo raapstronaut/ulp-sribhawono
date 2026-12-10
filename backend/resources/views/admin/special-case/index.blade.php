@@ -13,7 +13,7 @@
     <x-admin.page-header
         section="Kontrol"
         title="Special Case"
-        state="partial"
+        state="partial" state-note="Analisis gangguan bergantung sinkron data gangguan PLN pusat."
         description="Keadaan khusus pelaksanaan pekerjaan (kendala, penjadwalan ulang, limpahan, keterlambatan) dan bahan analisis frekuensi gangguan dari data gangguan PLN pusat."
     />
 

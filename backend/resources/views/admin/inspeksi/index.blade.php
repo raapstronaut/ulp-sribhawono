@@ -13,7 +13,7 @@
     <x-admin.page-header
         section="Pekerjaan"
         title="INSPEKSI"
-        state="partial"
+        state="partial" state-note="Kunjungan dan temuan hanya sebanyak yang telah dicatat; aplikasi Android belum diuji di perangkat."
         description="Pantau kunjungan, temuan per titik, dan validasi Admin. Kunjungan tanpa temuan tetap dicatat."
     >
         <x-slot:actions>
@@ -124,6 +124,12 @@
                                 <x-admin.status-badge tone="blue">{{ $inspection->findings_count }} temuan</x-admin.status-badge>
                                 @if ($inspection->pending_count > 0)
                                     <x-admin.status-badge tone="amber">{{ $inspection->pending_count }} menunggu</x-admin.status-badge>
+                                @endif
+                                @if ($inspection->approved_without_wo_count > 0)
+                                    <x-admin.status-badge tone="amber">{{ $inspection->approved_without_wo_count }} disetujui, belum WO</x-admin.status-badge>
+                                @endif
+                                @if ($inspection->with_wo_count > 0)
+                                    <x-admin.status-badge tone="emerald">{{ $inspection->with_wo_count }} sudah WO</x-admin.status-badge>
                                 @endif
                             @else
                                 <x-admin.status-badge>Tidak ada temuan</x-admin.status-badge>

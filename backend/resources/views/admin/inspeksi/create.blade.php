@@ -5,7 +5,7 @@
 @section('content')
 <div class="mx-auto max-w-5xl space-y-6 pb-12">
     <x-admin.page-header section="Pekerjaan" parent="Inspeksi" :parent-url="route('admin.inspeksi.index')" title="Catat kunjungan INSPEKSI"
-        state="partial" description="Pilih tim dan lokasi kunjungan, catat petugas, lalu isi temuan hanya bila benar-benar ditemukan." />
+        state="partial" state-note="Aplikasi Android INSPEKSI belum diuji di perangkat; pencatatan Web dipakai sebagai jalur Admin." description="Pilih tim dan lokasi kunjungan, catat petugas, lalu isi temuan hanya bila benar-benar ditemukan." />
 
     <section class="rounded-xl border border-blue-200 bg-blue-50/50 p-4 shadow-sm sm:p-5">
         <div class="mb-3 flex flex-wrap gap-2 text-[10px] font-bold uppercase tracking-wide">

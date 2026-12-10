@@ -240,7 +240,8 @@
                 request()->routeIs('admin.inspeksi.index') => 'INSPEKSI',
                 request()->routeIs('admin.inspeksi.queue') => 'Antrean Temuan ACC',
                 request()->routeIs('admin.aset.index', 'admin.aset.show') => 'Data Aset',
-                default => trim($__env->yieldContent('title', 'Halaman Admin')),
+                // yieldContent sudah ter-escape; decode agar {{ }} di bawah tidak menampilkan "&amp;".
+                default => html_entity_decode(trim($__env->yieldContent('title', 'Halaman Admin')), ENT_QUOTES | ENT_HTML5, 'UTF-8'),
             };
             $workspaceCurrentUrl = request()->fullUrl();
             $workspaceDashboardUrl = route('admin.dashboard');

@@ -6,6 +6,8 @@
     'description' => null,
     // live = data asli tersedia, partial = sebagian data asli, skeleton = domain belum dibangun
     'state' => null,
+    // Penjelasan singkat mengapa data belum lengkap; ditampilkan di samping badge.
+    'stateNote' => null,
 ])
 @php
     $states = [
@@ -33,7 +35,10 @@
         <div class="flex flex-wrap items-center gap-2">
             <h1 class="text-2xl font-bold leading-tight text-slate-900">{{ $title }}</h1>
             @if ($stateInfo)
-                <span class="rounded-md border px-2 py-0.5 text-[10px] font-bold {{ $stateInfo['class'] }}">{{ $stateInfo['label'] }}</span>
+                <span class="rounded-md border px-2 py-0.5 text-[10px] font-bold {{ $stateInfo['class'] }}" @if($stateNote) title="{{ $stateNote }}" @endif>{{ $stateInfo['label'] }}</span>
+                @if ($stateNote)
+                    <span class="text-[10px] text-amber-800" data-state-note>{{ $stateNote }}</span>
+                @endif
             @endif
         </div>
         @if ($description)

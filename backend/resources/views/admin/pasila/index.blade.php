@@ -21,7 +21,7 @@
     <x-admin.page-header
         section="Pekerjaan"
         title="PASILA Monitor"
-        state="partial"
+        state="partial" state-note="Pembukaan sesi otomatis nonaktif; sesi dibuka manual oleh Admin."
         description="Pantau sesi survei area enam POSKO, laporan patroli, serta WO P0 khusus Admin bila ada."
     >
         <x-slot:actions>
@@ -52,7 +52,7 @@
                 </div>
                 <h2 class="mt-3 text-lg font-extrabold tracking-tight text-slate-900 sm:text-xl">
                     Shift {{ $context['shift']['code'] }} · {{ $context['shift']['name'] }}
-                    <span class="font-medium text-slate-500">/ {{ \Illuminate\Support\Carbon::parse($context['work_date'])->format('d M Y') }}</span>
+                    <span class="font-medium text-slate-500">/ {{ \Illuminate\Support\Carbon::parse($context['work_date'])->locale('id')->translatedFormat('d M Y') }}</span>
                 </h2>
                 <p class="mt-1 text-xs leading-relaxed text-slate-600">
                     {{ $fmt($context['window']['start']) }} – {{ $fmt($context['window']['end']) }}.
@@ -160,7 +160,11 @@
                                     <div class="mt-1 text-[11px] text-amber-800">{{ $session->holdReasonLabel() }}</div>
                                 @endif
                             @else
-                                <span class="text-xs text-slate-400">—</span>
+                                @php $ownedCount = $verifiedByPosko->get($row['posko']->id, collect())->count(); @endphp
+                                <div class="text-[11px] {{ $ownedCount ? 'text-slate-600' : 'text-amber-800' }}" data-owned-sections="{{ $ownedCount }}">
+                                    {{ $ownedCount ? 'Wilayah: '.$ownedCount.' section terverifikasi' : 'Belum ada section terverifikasi' }}
+                                </div>
+                                <a href="#section-posko" onclick="document.getElementById('section-posko').open = true" class="text-[10px] font-semibold text-blue-700 hover:underline">Lihat daftar section</a>
                             @endif
                         </td>
                         <td class="px-4 py-4" data-patrol-status="{{ $session?->patrolStatus() ?? '' }}">
@@ -265,7 +269,7 @@
     </x-admin.panel>
             </div>
         </details>
-        <details class="group min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm">
+        <details id="section-posko" class="group min-w-0 scroll-mt-5 rounded-xl border border-slate-200 bg-white shadow-sm">
             <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 font-semibold text-slate-800 marker:hidden">
                 <span>Referensi Section & kualitas data <span class="ml-1 text-xs font-normal text-slate-500">{{ $heldEntries->count() }} ditahan</span></span>
                 <span class="text-xs text-blue-600 group-open:hidden">Buka +</span><span class="hidden text-xs text-blue-600 group-open:inline">Tutup −</span>

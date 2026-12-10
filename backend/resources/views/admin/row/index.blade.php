@@ -14,7 +14,7 @@
     <x-admin.page-header
         section="Pekerjaan"
         title="ROW"
-        state="partial"
+        state="partial" state-note="Semantik data vegetasi SPS belum dikonfirmasi PLN; prioritas vegetasi bersifat saran."
         description="Pantau WO RABAS, PANGKAS, dan TEBANG, termasuk pelaksanaan, keterlambatan, dan hasil kerja tim ROW."
     >
         <x-slot:actions>

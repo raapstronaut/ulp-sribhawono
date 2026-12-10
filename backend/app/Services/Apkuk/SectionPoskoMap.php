@@ -3,6 +3,7 @@
 namespace App\Services\Apkuk;
 
 use App\Models\Penyulang;
+use App\Services\ApkukCandidate;
 use App\Services\Topology\PoskoIdentityResolver;
 use App\Support\PenyulangName;
 use App\Support\PoskoIdentity;
@@ -253,6 +254,51 @@ final class SectionPoskoMap
         }
 
         return ['posko' => $posko, 'reason' => null, 'section' => $this->sections[$section]['value'], 'alias' => $alias];
+    }
+
+    /**
+     * Posko penanggung jawab kandidat APKUK: Section efektif (koreksi Admin B1) atau nilai sumber
+     * bila kosong/DUMMY, agar alasan tertahan tetap menyebut nilai sumber. Dipakai generator dan
+     * rekomendasi WO manual sehingga aturan kepemilikan wilayah hanya ada di satu tempat.
+     *
+     * @return array{posko: ?Posko, reason: ?string, section: ?string, alias?: ?string}
+     */
+    public function resolveCandidate(ApkukCandidate $candidate): array
+    {
+        return $this->resolve(
+            PenyulangName::canonical($candidate->penyulang?->kode_penyulang),
+            $candidate->sectionName ?? $candidate->apkuk->section,
+        );
+    }
+
+    /**
+     * Kepemilikan wilayah untuk kandidat APKUK yang valid: per kandidat (kunci = id APKUK) dan
+     * ringkasannya. Kandidat tidak valid diabaikan; validitas data dan kepemilikan wilayah adalah
+     * dua pemeriksaan berbeda.
+     *
+     * @param  iterable<int, ApkukCandidate>  $candidates
+     * @return array{by_candidate: array<int, array{posko: ?Posko, reason: ?string, section: ?string, alias?: ?string}>, mapped: int, held: int, mapped_by_posko: array<string, int>, held_by_reason: array<string, int>}
+     */
+    public function summarizeCandidates(iterable $candidates): array
+    {
+        $out = ['by_candidate' => [], 'mapped' => 0, 'held' => 0, 'mapped_by_posko' => [], 'held_by_reason' => []];
+        foreach ($candidates as $candidate) {
+            if (! $candidate->isEligible()) {
+                continue;
+            }
+            $resolved = $this->resolveCandidate($candidate);
+            $out['by_candidate'][$candidate->apkuk->id] = $resolved;
+            if ($resolved['posko'] !== null) {
+                $out['mapped']++;
+                $out['mapped_by_posko'][$resolved['posko']->id] = ($out['mapped_by_posko'][$resolved['posko']->id] ?? 0) + 1;
+            } else {
+                $out['held']++;
+                $out['held_by_reason'][$resolved['reason']] = ($out['held_by_reason'][$resolved['reason']] ?? 0) + 1;
+            }
+        }
+        arsort($out['held_by_reason']);
+
+        return $out;
     }
 
     private static function poskoKey(?string $value): string

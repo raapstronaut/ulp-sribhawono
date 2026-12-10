@@ -213,7 +213,7 @@ class DashboardTest extends TestCase
             $this->actingAs($admin)->getJson('/admin/dashboard')
                 ->assertOk()
                 ->assertJsonPath('context.updated_at', '2026-10-08T09:15:00+07:00')
-                ->assertJsonPath('context.updated_at_label', '08-10-2026 09:15 WIB')
+                ->assertJsonPath('context.updated_at_label', '08/10/2026 09:15 WIB')
                 ->assertJsonPath('shiftData.code', 'A')
                 ->assertJsonPath('shiftData.time', '08:00–16:00 WIB');
         } finally {

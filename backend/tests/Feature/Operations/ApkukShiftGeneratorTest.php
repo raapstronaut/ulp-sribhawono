@@ -611,6 +611,52 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
         $this->assertSame(0, WorkOrder::query()->count());
     }
 
+    public function test_manual_form_recommends_verified_posko_and_keeps_cross_region_assignment_allowed(): void
+    {
+        $mapped = $this->apkuk(['section' => 'SEC PUGUNG', 'kurang_bh' => 12, 'no_tiang' => 'F.REOG.610001']);
+        $held = $this->apkuk(['section' => 'SEC TIDAK ADA', 'kurang_bh' => 4, 'no_tiang' => 'F.REOG.610002']);
+
+        $page = $this->actingAs($this->admin)->get(route('admin.work-orders.create', ['apkuk_id' => $mapped]))->assertOk();
+        $page->assertSee('PUGUNG (rekomendasi wilayah)')->assertSee('data-cross-region-warning', false)
+            ->assertSee('Penugasan lintas wilayah diperbolehkan untuk WO manual');
+        $this->assertSame($this->posko->id, $page->viewData('recommendation')['posko']->id);
+        $this->assertSame(1, $page->viewData('summary')['mapped']);
+        $this->assertSame(1, $page->viewData('summary')['held']);
+        $this->assertSame([SectionPoskoMap::REASON_SECTION_TIDAK_DIKENAL => 1], $page->viewData('summary')['held_reasons']);
+
+        $this->actingAs($this->admin)->get(route('admin.work-orders.create', ['apkuk_id' => $held]))->assertOk()
+            ->assertSee('Wilayah POSKO belum dapat ditentukan')
+            ->assertSee(SectionPoskoMap::LABELS[SectionPoskoMap::REASON_SECTION_TIDAK_DIKENAL])
+            ->assertDontSee('(rekomendasi wilayah)');
+
+        // Kontrak WO manual tidak berubah: Admin tetap boleh memilih POSKO lain, alasannya tersimpan di catatan WO.
+        $this->actingAs($this->admin)->post(route('admin.work-orders.store'), [
+            'apkuk_id' => $mapped, 'posko_id' => $this->wayJepara->id, 'work_date' => self::DATE, 'shift_code' => self::SHIFT,
+            'notes' => 'Lintas wilayah: tim PUGUNG sedang padam terencana',
+        ])->assertSessionHasNoErrors();
+        $wo = WorkOrder::query()->whereHas('apkukTarget', fn ($q) => $q->where('apkuk_id', $mapped))->sole();
+        $this->assertSame($this->wayJepara->id, $wo->posko_id);
+        $this->assertSame('Lintas wilayah: tim PUGUNG sedang padam terencana', $wo->notes);
+    }
+
+    public function test_quota_page_separates_available_held_planned_and_issued_with_reason_per_posko(): void
+    {
+        $this->candidates(2, 'SEC PUGUNG');
+        $this->apkuk(['section' => 'DUMMY', 'kurang_bh' => 3, 'no_tiang' => 'F.REOG.620001']);
+        $query = ['operational_date' => self::DATE, 'shift_code' => self::SHIFT];
+
+        $page = $this->actingAs($this->admin)->get(route('admin.shift-quota.index', $query))->assertOk();
+        $page->assertSee('1 · Kandidat tersedia')->assertSee('2 · Kandidat tertahan')->assertSee('3 · Rencana distribusi')->assertSee('4 · WO diterbitkan')
+            ->assertSee('1 kandidat tertahan karena wilayah Section–POSKO belum terbukti');
+        $this->assertSame(2, $page->viewData('territory')['mapped']);
+        $this->assertSame(1, $page->viewData('territory')['held']);
+        $rows = $page->viewData('rows');
+        $this->assertSame('Kandidat terpetakan hanya 2, kurang dari sisa slot 6. Generator otomatis nonaktif.', $rows->firstWhere('posko.nama_posko', 'PUGUNG')['quota_reason']);
+        $this->assertSame('Tidak ada kandidat APKUK valid yang terpetakan ke POSKO ini.', $rows->firstWhere('posko.nama_posko', 'WAY JEPARA')['quota_reason']);
+        $this->assertSame(0, WorkOrder::query()->count());
+        $this->assertSame(0, ApkukGenerationRun::query()->count());
+    }
+
     public function test_command_previews_by_default_and_scheduler_is_not_registered_while_disabled(): void
     {
         $this->candidates(1, 'SEC PUGUNG');

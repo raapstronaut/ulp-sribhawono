@@ -23,7 +23,7 @@
         parent="PASILA"
         :parent-url="route('admin.pasila.index', $filters)"
         :title="$posko->nama_posko"
-        state="partial"
+        state="partial" state-note="Pembukaan sesi otomatis nonaktif; laporan lapangan bergantung aplikasi Android."
         :description="'Shift '.$context['shift']['code'].' ('.$context['shift']['name'].', '.$context['shift']['time'].') hari operasional '.$workDateLabel.'. Status sesi PASILA, status WO APKUK, dan kewajiban P0 ditampilkan terpisah.'"
     >
         <x-slot:actions>
