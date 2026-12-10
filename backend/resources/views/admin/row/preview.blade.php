@@ -46,13 +46,14 @@
 
     <div class="overflow-x-auto rounded-xl border bg-white p-4">
         <h2 class="font-bold text-slate-900">Kuota dan kelayakan per tim ROW</h2>
+        <p class="mt-1 text-xs text-slate-600">Kuota {{ $report['target_per_team'] }} WO SYSTEM per tim per hari adalah batas maksimum, bukan kewajiban. WO manual tidak memotong kuota SYSTEM.</p>
         <table class="mt-3 w-full min-w-[620px] text-sm">
-            <thead class="border-b bg-slate-50 text-left"><tr><th class="p-2">Tim ROW</th><th class="p-2">SYSTEM tercatat</th><th class="p-2">Manual</th><th class="p-2">Calon SYSTEM</th><th class="p-2">Kekurangan kandidat valid</th></tr></thead>
+            <thead class="border-b bg-slate-50 text-left"><tr><th class="p-2">Tim ROW</th><th class="p-2">SYSTEM tercatat</th><th class="p-2">Manual</th><th class="p-2">Calon SYSTEM</th><th class="p-2">Kekurangan kandidat valid</th><th class="p-2">Alasan kuota belum tercapai</th></tr></thead>
             <tbody>
                 @forelse ($report['rows'] as $row)
-                    <tr class="border-b"><td class="p-2 font-semibold">{{ $row['team_code'] }}</td><td class="p-2">{{ $row['system_existing'] }} / {{ $row['target'] }}</td><td class="p-2">{{ $row['manual'] }}</td><td class="p-2">{{ $row['new'] }}</td><td class="p-2">{{ $row['shortfall'] }}</td></tr>
+                    <tr class="border-b"><td class="p-2 font-semibold">{{ $row['team_code'] }}</td><td class="p-2">{{ $row['system_existing'] }} / {{ $row['target'] }}</td><td class="p-2">{{ $row['manual'] }}</td><td class="p-2">{{ $row['new'] }}</td><td class="p-2">{{ $row['shortfall'] }}</td><td class="p-2 text-xs" data-shortfall-reason="{{ $row['shortfall_reason'] }}">{{ $row['shortfall_reason_label'] }}</td></tr>
                 @empty
-                    <tr><td colspan="5" class="p-3 text-slate-500">Belum ada tim ROW aktif.</td></tr>
+                    <tr><td colspan="6" class="p-3 text-slate-500">Belum ada tim ROW aktif.</td></tr>
                 @endforelse
             </tbody>
         </table>
@@ -111,6 +112,9 @@
                 <span class="rounded border border-slate-200 bg-slate-50 px-2 py-1">Perlu review: <strong>{{ $veg['summary']['requires_review'] }}</strong></span>
                 <span class="rounded border border-slate-200 bg-slate-50 px-2 py-1">Semantik jarak kabel: <strong>{{ $veg['provenance']['semantics']['cable_distance']['status'] }}</strong></span>
             </div>
+            <p class="mt-2 text-xs text-slate-600" data-sps-kondisi-raw>Kondisi mentah SPS (belum diverifikasi, tidak dipakai untuk kategori/ranking):
+                @foreach ($veg['summary']['by_sps_kondisi_raw'] as $kondisi => $count){{ $kondisi }} {{ $count }}@if (! $loop->last) · @endif @endforeach.
+                Section SPS terisi: {{ $veg['summary']['section_raw_present'] }} · kosong: {{ $veg['summary']['section_raw_missing'] }}.</p>
             @if ($veg['ranking']['items'] !== [])
                 <table class="mt-3 w-full min-w-[620px] text-sm">
                     <thead class="border-b bg-slate-50 text-left"><tr><th class="p-2">#</th><th class="p-2">ID POHON</th><th class="p-2">Kategori aktual</th><th class="p-2">Proyeksi hipotetis</th><th class="p-2">Petunjuk prioritas (saran)</th></tr></thead>

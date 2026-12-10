@@ -10,6 +10,7 @@ use App\Models\WorkOrder;
 use App\Services\Row\RowDailyGeneratorPilot;
 use App\Services\Row\RowInspectionPlanService;
 use App\Services\Row\RowPlanningReadOnlyPreview;
+use App\Services\Work\QuotaShortfallReason;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
@@ -47,6 +48,7 @@ final class RowPlanningReadOnlyPreviewTest extends OperationsTestCase
         $this->assertSame(1, $report['persisted_admin_assignments']);
         $this->assertSame(1, $this->row($report)['new']);
         $this->assertSame(9, $this->row($report)['shortfall']);
+        $this->assertSame(QuotaShortfallReason::FEWER_THAN_SLOTS, $this->row($report)['shortfall_reason']);
         $this->assertSame(0, DB::table('work_orders')->count());
         $this->assertSame(1, DB::table('row_inspection_plan_logs')->count());
         $this->assertSame(0, DB::table('work_order_location_targets')->count());
@@ -62,6 +64,7 @@ final class RowPlanningReadOnlyPreviewTest extends OperationsTestCase
         $this->assertSame(1, $report['approved_row_findings']);
         $this->assertSame(0, $this->row($report)['new']);
         $this->assertSame(1, $report['held_by_reason']['BUTUH_JENIS_DAN_TIM_ROW']);
+        $this->assertSame(QuotaShortfallReason::ALL_HELD, $this->row($report)['shortfall_reason']);
         $this->assertSame(0, DB::table('work_orders')->count());
     }
 
@@ -86,8 +89,10 @@ final class RowPlanningReadOnlyPreviewTest extends OperationsTestCase
         $this->assertSame(1, $this->row($report)['manual']);
         $this->assertSame(8, $this->row($report)['new']);
         $this->assertSame(0, $this->row($report)['shortfall']);
+        $this->assertSame(QuotaShortfallReason::MET, $this->row($report)['shortfall_reason']);
         $this->assertSame(4, $report['held_by_reason']['KUOTA_HARIAN_PENUH']);
         $this->assertSame(1, $this->row($report, $second->getKey())['new']);
+        $this->assertSame(QuotaShortfallReason::FEWER_THAN_SLOTS, $this->row($report, $second->getKey())['shortfall_reason']);
         $this->assertSame(3, DB::table('work_orders')->count());
     }
 
@@ -184,6 +189,7 @@ final class RowPlanningReadOnlyPreviewTest extends OperationsTestCase
             'source' => Inspection::SOURCE_ADMIN,
             'inspection_type' => Inspection::TYPE_REGULAR,
         ]);
+
         return InspectionFinding::create(array_merge([
             'inspection_id' => $inspection->getKey(),
             'finding_code' => 'POHON_DEKAT',

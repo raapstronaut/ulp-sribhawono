@@ -6,6 +6,7 @@ use App\Models\Inspection;
 use App\Models\InspectionFinding;
 use App\Models\WorkOrder;
 use App\Services\ShiftService;
+use App\Services\Work\QuotaShortfallReason;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 
@@ -57,6 +58,7 @@ class InspectionFullQuotaPreviewTest extends OperationsTestCase
             ->assertSee('F.PREVIEW.001')
             ->assertSee('Pratinjau kandidat INSPEKSI')
             ->assertSee('1 / 6')
+            ->assertSee('data-shortfall-reason="'.QuotaShortfallReason::FEWER_THAN_SLOTS.'"', false)
             ->assertDontSee('Seluruh shift ditahan.');
 
         $this->assertSame(0, WorkOrder::query()->count());
@@ -70,6 +72,7 @@ class InspectionFullQuotaPreviewTest extends OperationsTestCase
         $this->actingAs($this->admin)->get(route('admin.shift-quota.inspection-full'))
             ->assertOk()
             ->assertSee('Tidak ada kandidat yang masuk rencana pada shift ini.')
+            ->assertSee('data-shortfall-reason="'.QuotaShortfallReason::NO_SOURCE.'"', false)
             ->assertDontSee('Seluruh shift ditahan.');
         $this->assertSame(0, WorkOrder::query()->count());
         $this->assertSame(0, DB::table('apkuk_generation_runs')->count());

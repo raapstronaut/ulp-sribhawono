@@ -48,23 +48,7 @@ final class DatasetSourceReader
      */
     public function read(SectionPoskoMap $map): array
     {
-        $sections = [];
-        $index = [];
-        $held = [];
-        $heldByReason = [];
-        foreach ($map->entries() as $entry) {
-            if ($entry['reason'] !== null) {
-                $held[$entry['key']] = true;
-                $heldByReason[$entry['reason']] = ($heldByReason[$entry['reason']] ?? 0) + 1;
-
-                continue;
-            }
-            $id = $entry['key'].'|'.$entry['penyulang'];
-            $sections[$id] = ['section_id' => $id, 'section_key' => $entry['key'], 'penyulang' => $entry['penyulang']];
-            $index[$entry['key']][$entry['penyulang']] = $id;
-        }
-        ksort($sections);
-        ksort($heldByReason);
+        ['sections' => $sections, 'index' => $index, 'held' => $held, 'held_by_reason' => $heldByReason] = self::sectionIndex($map);
 
         $raw = DB::table('gangguans')
             ->orderBy('id_gangguan')
@@ -90,18 +74,7 @@ final class DatasetSourceReader
 
             $penyulang = PenyulangName::canonical($r->penyulang);
             $cause = self::causeClass($r->penyebab);
-            $key = ApkukSectionService::normalize($r->keypoint_pusat);
-            if ($key === '') {
-                [$sectionId, $how] = [null, self::EMPTY_KEYPOINT];
-            } elseif (isset($held[$key]) && ! isset($index[$key][$penyulang])) {
-                [$sectionId, $how] = [null, self::SECTION_NOT_VERIFIED];
-            } elseif (! isset($index[$key])) {
-                [$sectionId, $how] = [null, self::UNKNOWN_SECTION];
-            } elseif (! isset($index[$key][$penyulang])) {
-                [$sectionId, $how] = [null, self::PENYULANG_MISMATCH];
-            } else {
-                [$sectionId, $how] = [$index[$key][$penyulang], self::RESOLVED];
-            }
+            [$sectionId, $how] = self::resolveSection($index, $held, $r->keypoint_pusat, $penyulang);
 
             $date = substr((string) $r->tanggal_kejadian, 0, 10);
             $recorded = $r->created_at !== null ? substr((string) $r->created_at, 0, 10) : null;
@@ -169,6 +142,55 @@ final class DatasetSourceReader
                 'pole_level' => $this->poleLevelProfile($events),
             ],
         ];
+    }
+
+    /**
+     * Referensi Section sah (entri SectionPoskoMap tanpa alasan ditahan) dan indeksnya. Dipakai
+     * bersama oleh dataset ML-01 dan capture point-in-time agar aturan resolusinya satu.
+     *
+     * @return array{sections: array<string, array{section_id: string, section_key: string, penyulang: string}>, index: array<string, array<string, string>>, held: array<string, true>, held_by_reason: array<string, int>}
+     */
+    public static function sectionIndex(SectionPoskoMap $map): array
+    {
+        $sections = [];
+        $index = [];
+        $held = [];
+        $heldByReason = [];
+        foreach ($map->entries() as $entry) {
+            if ($entry['reason'] !== null) {
+                $held[$entry['key']] = true;
+                $heldByReason[$entry['reason']] = ($heldByReason[$entry['reason']] ?? 0) + 1;
+
+                continue;
+            }
+            $id = $entry['key'].'|'.$entry['penyulang'];
+            $sections[$id] = ['section_id' => $id, 'section_key' => $entry['key'], 'penyulang' => $entry['penyulang']];
+            $index[$entry['key']][$entry['penyulang']] = $id;
+        }
+        ksort($sections);
+        ksort($heldByReason);
+
+        return ['sections' => $sections, 'index' => $index, 'held' => $held, 'held_by_reason' => $heldByReason];
+    }
+
+    /**
+     * Section kejadian dari keypoint_pusat pada penyulang canonical yang sama.
+     *
+     * @param  array<string, array<string, string>>  $index
+     * @param  array<string, true>  $held
+     * @return array{0: ?string, 1: string} [section_id, metode resolusi]
+     */
+    public static function resolveSection(array $index, array $held, ?string $keypoint, ?string $penyulang): array
+    {
+        $key = ApkukSectionService::normalize($keypoint);
+
+        return match (true) {
+            $key === '' => [null, self::EMPTY_KEYPOINT],
+            isset($held[$key]) && ! isset($index[$key][$penyulang]) => [null, self::SECTION_NOT_VERIFIED],
+            ! isset($index[$key]) => [null, self::UNKNOWN_SECTION],
+            ! isset($index[$key][$penyulang]) => [null, self::PENYULANG_MISMATCH],
+            default => [$index[$key][$penyulang], self::RESOLVED],
+        };
     }
 
     public static function causeClass(?string $penyebab): string

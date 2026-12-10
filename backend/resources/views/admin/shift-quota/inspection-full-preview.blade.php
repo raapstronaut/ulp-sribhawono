@@ -39,7 +39,7 @@
             <thead class="border-b bg-slate-50 text-xs uppercase text-slate-600"><tr>
                 <th class="p-2">POSKO</th><th class="p-2">Sistem sudah dibuat</th>
                 <th class="p-2">WO lain / manual / limpahan</th><th class="p-2">Rencana baru</th>
-                <th class="p-2">Sistem setelah rencana</th><th class="p-2">Kekurangan</th>
+                <th class="p-2">Sistem setelah rencana</th><th class="p-2">Kekurangan</th><th class="p-2">Alasan</th>
             </tr></thead>
             <tbody>
                 @foreach ($preview['rows'] as $row)
@@ -50,12 +50,13 @@
                         <td class="p-2 font-semibold text-blue-700">{{ $row['new'] }}</td>
                         <td class="p-2">{{ $row['system_after'] }} / 6</td>
                         <td class="p-2">{{ $row['shortfall'] }}</td>
+                        <td class="p-2 text-xs" data-shortfall-reason="{{ $row['shortfall_reason'] }}">{{ $row['shortfall_reason_label'] }}</td>
                     </tr>
                     @if ($row['legacy_system_conflict'])
-                        <tr><td colspan="6" class="px-2 pb-3 text-xs text-red-700">Ditahan: ada WO SYSTEM SPS legacy pada shift asal ini; kandidat tidak direncanakan.</td></tr>
+                        <tr><td colspan="7" class="px-2 pb-3 text-xs text-red-700">Ditahan: ada WO SYSTEM SPS legacy pada shift asal ini; kandidat tidak direncanakan.</td></tr>
                     @endif
                     @if ($row['legacy_allocation_conflict'])
-                        <tr><td colspan="6" class="px-2 pb-3 text-xs text-red-700">Ditahan: alokasi shift dari generator SPS lama sudah tercatat, bahkan jika jumlah WO nol. Alokasi lama tidak akan ditimpa.</td></tr>
+                        <tr><td colspan="7" class="px-2 pb-3 text-xs text-red-700">Ditahan: alokasi shift dari generator SPS lama sudah tercatat, bahkan jika jumlah WO nol. Alokasi lama tidak akan ditimpa.</td></tr>
                     @endif
                 @endforeach
             </tbody>

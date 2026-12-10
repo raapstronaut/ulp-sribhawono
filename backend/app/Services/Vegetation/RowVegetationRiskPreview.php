@@ -156,6 +156,10 @@ final class RowVegetationRiskPreview
                 'requires_review' => 0, 'by_cable_category' => [], 'by_priority_hint' => [],
                 'by_issue' => [], 'by_follow_up' => [], 'by_ranking_block' => [],
                 'active_row_conflicts' => 0, 'rankable' => 0,
+                // Observasi mentah SPS (semantik belum diverifikasi): tidak dipakai untuk status,
+                // kategori, ranking, maupun dispatch. Hanya agar Admin melihat apa yang belum terpakai.
+                'by_sps_kondisi_raw' => [],
+                'section_raw_present' => 0, 'section_raw_missing' => 0,
             ],
             'top' => [], 'unknown' => [], 'review' => [], 'conflict' => [], 'rejected' => [],
         ];
@@ -193,7 +197,7 @@ final class RowVegetationRiskPreview
         }
 
         $summary = $state['summary'];
-        foreach (['by_cable_category', 'by_priority_hint', 'by_issue', 'rejected_by_reason', 'by_follow_up', 'by_ranking_block'] as $key) {
+        foreach (['by_cable_category', 'by_priority_hint', 'by_issue', 'rejected_by_reason', 'by_follow_up', 'by_ranking_block', 'by_sps_kondisi_raw'] as $key) {
             ksort($summary[$key], SORT_STRING);
         }
 
@@ -380,6 +384,9 @@ final class RowVegetationRiskPreview
         $s['by_follow_up'][$primary] = ($s['by_follow_up'][$primary] ?? 0) + 1;
         $block = $item['checks']['ranking_block_reason'] ?? 'NONE';
         $s['by_ranking_block'][$block] = ($s['by_ranking_block'][$block] ?? 0) + 1;
+        $kondisi = (string) ($item['actual_condition']['sps_kondisi_raw'] ?? '(kosong)');
+        $s['by_sps_kondisi_raw'][$kondisi] = ($s['by_sps_kondisi_raw'][$kondisi] ?? 0) + 1;
+        $s[trim((string) $item['section']) === '' ? 'section_raw_missing' : 'section_raw_present']++;
 
         if ($item['operational_guard']['active_row_conflict'] !== null) {
             $s['active_row_conflicts']++;

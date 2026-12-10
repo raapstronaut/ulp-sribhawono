@@ -93,6 +93,36 @@ final class LogisticRegressionModel
         return self::sigmoid(self::dot($this->weights, $this->design($row)));
     }
 
+    /**
+     * Parameter yang dipelajari (standarisasi + bobot) untuk artefak model riset.
+     *
+     * @return array{mean: array<int, float>, scale: array<int, float>, weights: array<int, float>, iterations: int, converged: bool}
+     */
+    public function export(): array
+    {
+        return ['mean' => $this->mean, 'scale' => $this->scale, 'weights' => $this->weights, 'iterations' => $this->iterations, 'converged' => $this->converged];
+    }
+
+    /** @param  array{mean: array<int, float|int>, scale: array<int, float|int>, weights: array<int, float|int>}  $state */
+    public static function fromExport(array $state): self
+    {
+        $d = count($state['mean']);
+        if ($d === 0 || count($state['scale']) !== $d || count($state['weights']) !== $d + 1) {
+            throw new InvalidDatasetException('Parameter regresi logistik tidak lengkap.');
+        }
+        $model = new self;
+        $model->mean = array_map('floatval', array_values($state['mean']));
+        $model->scale = array_map('floatval', array_values($state['scale']));
+        $model->weights = array_map('floatval', array_values($state['weights']));
+        foreach ($model->scale as $scale) {
+            if (! is_finite($scale) || $scale <= 0) {
+                throw new InvalidDatasetException('Skala standarisasi tidak sah.');
+            }
+        }
+
+        return $model;
+    }
+
     /** @return array<int, float> */
     public function weights(): array
     {

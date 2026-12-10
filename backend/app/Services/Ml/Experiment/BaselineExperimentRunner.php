@@ -23,8 +23,8 @@ final class BaselineExperimentRunner
 
     public const PRECISION_AT_K = 5;
 
-    /** Batas atas days_since_last_binatang (hari) untuk baris tanpa kejadian sebelumnya. */
-    public const DAYS_CAP = 365;
+    /** @deprecated Gunakan FeatureTransform::DAYS_CAP. */
+    public const DAYS_CAP = FeatureTransform::DAYS_CAP;
 
     public const STATUS = 'EXPERIMENTAL — NOT APPROVED FOR OPERATIONS';
 
@@ -39,9 +39,9 @@ final class BaselineExperimentRunner
     public function run(array $dataset, array $plan, array $codeIdentity): array
     {
         $features = $plan['identity']['features'];
-        $ruleFeature = $this->ruleFeature($features);
+        $ruleFeature = FeatureTransform::ruleFeature($features);
         $splits = $this->planner->splits($dataset, $plan);
-        [$names, $vectors] = $this->transform($dataset['rows'], $features);
+        [$names, $vectors] = FeatureTransform::apply($dataset['rows'], $features);
         $labels = array_map(fn (array $r) => $r['label'] === '' ? null : (int) $r['label'], $dataset['rows']);
         $weeks = array_map(fn (array $r) => (string) $r['as_of_date'], $dataset['rows']);
         $ruleValues = array_map(fn (array $r) => (int) $r[$ruleFeature], $dataset['rows']);
@@ -56,7 +56,7 @@ final class BaselineExperimentRunner
             'runner_version' => self::RUNNER_VERSION,
             'feature_transform' => [
                 'month' => 'sin/cos(2π·month/12), tetap (tanpa fitting)',
-                'days_since_last_binatang' => 'has_prior_binatang (0/1) + log1p(min(hari, '.self::DAYS_CAP.')); kosong → log1p('.self::DAYS_CAP.')',
+                'days_since_last_binatang' => 'has_prior_binatang (0/1) + log1p(min(hari, '.FeatureTransform::DAYS_CAP.')); kosong → log1p('.FeatureTransform::DAYS_CAP.')',
                 'counts' => 'log1p(jumlah)',
                 'standardization' => 'mean/simpangan baku dari latih fold saja (regresi logistik)',
             ],
@@ -194,63 +194,5 @@ final class BaselineExperimentRunner
             'models' => $models,
             'comparison' => $comparison,
         ];
-    }
-
-    /** @param  array<int, string>  $features */
-    private function ruleFeature(array $features): string
-    {
-        $windows = [];
-        foreach ($features as $feature) {
-            if (preg_match('/^binatang_(\d+)d$/', $feature, $m) === 1) {
-                $windows[] = (int) $m[1];
-            }
-        }
-        if ($windows === []) {
-            throw new InvalidDatasetException('Baseline frekuensi membutuhkan fitur binatang_<N>d di allowlist rencana.');
-        }
-
-        return 'binatang_'.max($windows).'d';
-    }
-
-    /**
-     * Transformasi tetap (tanpa fitting) dari fitur allowlist ke vektor numerik.
-     *
-     * @param  array<int, array<string, mixed>>  $rows
-     * @param  array<int, string>  $features
-     * @return array{0: array<int, string>, 1: array<int, array<int, float>>}
-     */
-    private function transform(array $rows, array $features): array
-    {
-        $names = [];
-        foreach ($features as $feature) {
-            match (true) {
-                $feature === 'month' => array_push($names, 'month_sin', 'month_cos'),
-                $feature === 'days_since_last_binatang' => array_push($names, 'has_prior_binatang', 'log_days_since_last_binatang'),
-                default => $names[] = 'log1p_'.$feature,
-            };
-        }
-
-        $vectors = [];
-        foreach ($rows as $i => $row) {
-            $v = [];
-            foreach ($features as $feature) {
-                $raw = (string) $row[$feature];
-                if ($feature === 'month') {
-                    $angle = 2 * M_PI * (int) $raw / 12;
-                    array_push($v, sin($angle), cos($angle));
-                } elseif ($feature === 'days_since_last_binatang') {
-                    $has = $raw !== '';
-                    array_push($v, $has ? 1.0 : 0.0, log1p($has ? min((float) $raw, self::DAYS_CAP) : self::DAYS_CAP));
-                } else {
-                    if ($raw === '' || ! is_numeric($raw) || (float) $raw < 0) {
-                        throw new InvalidDatasetException("Fitur {$feature} baris {$i} tidak numerik non-negatif.");
-                    }
-                    $v[] = log1p((float) $raw);
-                }
-            }
-            $vectors[$i] = $v;
-        }
-
-        return [$names, $vectors];
     }
 }
