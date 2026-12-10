@@ -7,9 +7,9 @@ use App\Models\Inspection;
 use App\Models\InspectionFinding;
 use App\Services\Inspection\InspectionService;
 use App\Services\Work\MediaStore;
+use App\Support\ClientRequestId;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Validator;
 
 /**
  * Kunjungan inspeksi dari akun tim INSPEKSI: dengan temuan atau "Tidak Ada Temuan".
@@ -36,12 +36,8 @@ class InspectionController extends Controller
         ]);
     }
 
-    /**
-     * Format client_request_id yang dapat dicari lewat URL: 1–64 karakter huruf, angka, ".", "_",
-     * ":" atau "-" (UUID v4 yang dibuat aplikasi termasuk). Batas panjang sama dengan kolom dan
-     * validasi POST /inspections.
-     */
-    public const CLIENT_REQUEST_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/';
+    /** @deprecated Gunakan ClientRequestId::RECOMMENDED_PATTERN (format saran, bukan validasi). */
+    public const CLIENT_REQUEST_ID_PATTERN = ClientRequestId::RECOMMENDED_PATTERN;
 
     /**
      * Rekonsiliasi kiriman INSPEKSI setelah timeout/jaringan putus. Hanya membaca: tidak membuat,
@@ -52,11 +48,7 @@ class InspectionController extends Controller
     public function showByClientRequestId(Request $request, string $clientRequestId): JsonResponse
     {
         $this->ensureInspector($request);
-        Validator::make(
-            ['client_request_id' => $clientRequestId],
-            ['client_request_id' => ['required', 'string', 'max:64', 'regex:'.self::CLIENT_REQUEST_ID_PATTERN]],
-            ['client_request_id.regex' => 'Format client_request_id tidak valid (1–64 karakter: huruf, angka, ".", "_", ":" atau "-").'],
-        )->validate();
+        $clientRequestId = ClientRequestId::fromPath($clientRequestId);
 
         $inspection = Inspection::query()
             ->where('client_request_id', $clientRequestId)

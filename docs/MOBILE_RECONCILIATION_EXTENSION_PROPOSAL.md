@@ -1,6 +1,6 @@
 # Usulan Perluasan Rekonsiliasi `client_request_id` (Sprint 03)
 
-Status: **usulan, belum diimplementasikan.** Hanya INSPEKSI yang sudah punya endpoint rekonsiliasi (`MOBILE_INSPEKSI_HANDOVER.md` §2.3). Modul lain menunggu keputusan scope dan kontrak.
+Status: tahap 1 (laporan WO dan temuan PASILA) **disetujui Rafi 11 Des 2026** dan diimplementasikan di Sprint 04, menunggu review (`MOBILE_WO_PASILA_RECONCILIATION_HANDOVER.md`). Endpoint generik lintas modul tidak dibuat. Status awal usulan: Hanya INSPEKSI yang sudah punya endpoint rekonsiliasi (`MOBILE_INSPEKSI_HANDOVER.md` §2.3). Modul lain menunggu keputusan scope dan kontrak.
 
 ## Kondisi saat ini
 

@@ -14,7 +14,7 @@ use Throwable;
  */
 final class CodeIdentity
 {
-    /** Berkas yang menentukan isi dataset, relatif terhadap base_path(). */
+    /** Berkas yang menentukan isi dataset dan rencana eksperimen, relatif terhadap base_path(). */
     public const SOURCE_FILES = [
         'app/Console/Commands/BuildMlDatasetSnapshot.php',
         'app/Services/Ml/Dataset/CodeIdentity.php',
@@ -24,6 +24,9 @@ final class CodeIdentity
         'app/Services/Ml/Dataset/MlDatasetEnvironment.php',
         'app/Services/Ml/Dataset/SectionWeekDatasetBuilder.php',
         'app/Services/Ml/Dataset/TemporalEvaluationContract.php',
+        'app/Console/Commands/PlanMlExperiment.php',
+        'app/Services/Ml/Experiment/DatasetArtifactValidator.php',
+        'app/Services/Ml/Experiment/RetrospectiveExperimentPlanner.php',
         'app/Services/Apkuk/SectionPoskoMap.php',
         'app/Services/Apkuk/ApkukSectionService.php',
         'app/Services/Apkuk/SectionAliasRegistry.php',

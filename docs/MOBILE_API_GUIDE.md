@@ -426,6 +426,12 @@ Hanya P0 yang **sudah menjadi pekerjaan** (punya WO P0) milik Posko tim. Usulan 
 | 409 penutupan "belum ada laporan patroli" | Tunggu | kirim laporan sesi itu lebih dulu |
 | 422 | Perlu perbaikan | tampilkan `errors` per field |
 
+### Rekonsiliasi hasil yang tidak pasti
+
+Kiriman yang timeout tidak dianggap gagal. Kirim ulang dengan kunci dan isi identik bila payload utuh. Bila payload rusak, pakai endpoint `.../by-client-request-id/{key}` (INSPEKSI, laporan WO, temuan PASILA). 404 berulang bukan bukti gagal: draf dan kunci tetap disimpan. Rincian ada di `MOBILE_INSPEKSI_HANDOVER.md` §2.3 dan `MOBILE_WO_PASILA_RECONCILIATION_HANDOVER.md` §3.
+
+Aturan kunci di URL sama dengan POST (`required|string|max:64`, spasi tepi dibuang; kunci berisi `/` tidak dapat dicari). Ketiga endpoint tidak mengubah data bisnis, tetapi tetap memperbarui `last_used_at` token dan memakai kuota `throttle:120,1`. Temuan PASILA mengembalikan `follow_ups` (daftar, bisa kosong), bukan satu objek.
+
 ### Kasus yang perlu diketahui
 
 - **Dua HP satu akun:** server hanya mencegah duplikat dengan kunci yang sama. Dua HP dengan kunci berbeda membuat dua temuan. Penutupan dari HP kedua mendapat 409 "sudah ditutup".
@@ -459,6 +465,7 @@ Hanya P0 yang **sudah menjadi pekerjaan** (punya WO P0) milik Posko tim. Usulan 
 
 | Versi | Perubahan |
 |---|---|
+| S04 | Tambahan (additive, menunggu review): `GET /work-orders/{id}/reports/by-client-request-id/{key}` dan `GET /pasila/{id}/findings/by-client-request-id/{key}`. Read-only, cakupan sama dengan GET detail masing-masing. Lihat `MOBILE_WO_PASILA_RECONCILIATION_HANDOVER.md`. |
 | S03 | Tambahan (additive): `GET /inspections/by-client-request-id/{client_request_id}` untuk rekonsiliasi kiriman INSPEKSI setelah timeout. Read-only; 404 juga untuk kunci tim lain. Endpoint lain tidak berubah. |
 | B3.5 | (1) `GET/POST /pasila/{id}...` untuk sesi yang **tidak ada** kini membalas 404 `"Sesi PASILA tidak ditemukan untuk Posko tim ini."`, sama dengan sesi Posko lain. Sebelumnya `"No query results for model [App\\Models\\PasilaSession] ..."`. Akun non-POSKO kini selalu 403 lebih dulu, termasuk untuk ID sesi yang tidak ada (sebelumnya 404). (2) `meta.warnings` pada penutupan selalu objek; tanpa peringatan `{}` (sebelumnya array kosong `[]`). |
 | B3.4 | `POST /pasila/{id}/close`; blok `closure` di ringkasan sesi. |

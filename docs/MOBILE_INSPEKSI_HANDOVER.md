@@ -77,8 +77,8 @@ Tanpa body, tanpa multipart, tanpa foto. Sebaiknya URL-encode nilainya (UUID tid
 
 **2. Format `client_request_id`**
 - Aplikasi membuat **UUID v4** sekali per kunjungan (sama dengan §2.2).
-- Endpoint menerima 1–64 karakter: huruf, angka, `.`, `_`, `:`, `-`, dan karakter pertama harus huruf/angka.
-- Nilai di luar format itu → 422.
+- Sejak Sprint 05 aturan GET **sama dengan POST** (`required|string|max:64`, spasi tepi dibuang): setiap kunci yang diterima POST dapat dicari. Sebelumnya GET menolak karakter di luar huruf, angka, `.`, `_`, `:`, `-`; perubahan ini hanya melonggarkan, UUID v4 tidak terpengaruh.
+- Kosong atau lebih dari 64 karakter → 422. Kunci berisi `/` tidak dapat dibawa di path URL.
 
 **3. Autentikasi dan cakupan**
 - Header `Authorization: Bearer <token>`, `Accept: application/json`, dengan token Sanctum dari `POST /auth/login`.
@@ -125,7 +125,7 @@ Arti field:
 | 403 | Akun bukan INSPEKSI (POSKO/ROW/HARSUS) | `{"message": "Hanya akun tim INSPEKSI yang dapat mencatat inspeksi."}` |
 | 403 | Akun atau tim dinonaktifkan | `{"message": "...", "errors": {"auth": ["..."]}}` |
 | 404 | Tidak ada dalam cakupan tim (belum ada, masih diproses, atau milik tim lain) | `{"message": "Kiriman dengan client_request_id ini tidak ditemukan untuk tim Anda."}` |
-| 422 | Format ID salah | `{"message": "...", "errors": {"client_request_id": ["Format client_request_id tidak valid ..."]}}` |
+| 422 | ID kosong atau > 64 karakter | `{"message": "...", "errors": {"client_request_id": ["..."]}}` |
 | 429 | Terlalu sering | backoff |
 
 **6. Strategi rekonsiliasi setelah timeout**

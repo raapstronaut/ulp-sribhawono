@@ -118,3 +118,37 @@ Jendela label mingguan 30 hari saling tumpang tindih. Karena itu:
 - `COVERAGE_UNVERIFIED`
 
 Angka per snapshot (baris, positif, fold) hanya ada di artefak privat dan tidak dicatat di Git.
+
+## Kontrak eksperimen retrospektif (Sprint 04)
+
+```powershell
+& $php artisan ml:experiment-plan <dataset_version>            # validasi + rencana, tanpa menulis
+& $php artisan ml:experiment-plan <dataset_version> --write    # simpan plan.json ke storage/app/private/ml-experiments/
+& $php artisan ml:experiment-plan <dataset_version> --features=month,binatang_30d
+```
+
+Perintah ini hanya membaca artefak dataset, tanpa database. Ia tidak melatih model, tidak menghitung metrik, dan tidak pernah mengubah `training_ready`.
+
+**Validasi dataset fail-closed** (`DatasetArtifactValidator`). Dataset ditolak, tanpa perbaikan otomatis, bila:
+- ada file yang hilang;
+- `manifest.json` tidak cocok dengan `manifest.sha256`, atau hash file tidak cocok dengan manifest;
+- nama folder berbeda dengan `dataset_version`;
+- schema bukan `ml01.section_week.v2` (artefak v1 lama otomatis ditolak);
+- dataset bukan `RETROSPECTIVE_RESEARCH`/`point_in_time_valid=false`, atau `training_ready` bukan `false`;
+- header `rows.csv` tidak cocok dengan parameter;
+- label terisi pada baris yang bukan `MATURE`, atau label `MATURE` bukan 0/1.
+
+**Fitur (allowlist eksplisit):**
+- Diizinkan: `month`, `days_since_last_binatang`, `binatang_{d}d`, `all_causes_{d}d`.
+- Selalu ditolak: `label`, `label_event_count`, `label_status`, serta kolom identitas/waktu (`section_id`, `section_key`, `penyulang`, `as_of_date`, `iso_week`) dan filter `feature_window_complete`.
+
+**Split:**
+- Rolling origin dari `evaluation_contract.json`: blok uji 4 minggu, minimal 8 minggu latih, maksimal 3 fold.
+- Purge sebesar horizon.
+- Indeks baris dimaterialisasi lalu diperiksa: tidak ada baris di latih dan uji sekaligus, tidak ada jendela label latih yang menembus blok uji, blok uji antar fold tidak tumpang tindih, dan tidak ada fold kosong.
+
+**Reproduksibilitas:**
+- `experiment_id` = hash dari versi kontrak, `dataset_version`, `content_sha256`, daftar fitur, dan parameter split.
+- `plan.json` mencatat hash indeks latih/uji per fold dan `code_identity`.
+
+Hasil eksperimen apa pun kelak hanya boleh dilaporkan sebagai riset retrospektif, bukan validasi point-in-time dan bukan dasar keputusan operasional.

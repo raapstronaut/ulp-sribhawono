@@ -37,6 +37,9 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
         Route::post('/work-orders/{workOrder}/reschedules', [WorkOrderController::class, 'reschedule'])->name('work-orders.reschedules');
         Route::post('/work-orders/{workOrder}/escalations', [WorkOrderController::class, 'escalate'])->name('work-orders.escalations');
         Route::post('/work-orders/{workOrder}/issues', [WorkOrderController::class, 'issue'])->name('work-orders.issues');
+        // Rekonsiliasi laporan WO (APKUK, ROW, HARSUS, P0): read-only, cakupan WO yang sama dengan GET /work-orders/{id}.
+        Route::get('/work-orders/{workOrder}/reports/by-client-request-id/{clientRequestId}', [WorkOrderController::class, 'reportByClientRequestId'])
+            ->name('work-orders.reports.by-client-request-id');
 
         Route::get('/inspections', [InspectionController::class, 'index'])->name('inspections.index');
         Route::post('/inspections', [InspectionController::class, 'store'])->name('inspections.store');
@@ -51,6 +54,10 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
         Route::post('/pasila/{pasilaSession}/findings', [PasilaController::class, 'storeFinding'])->whereUuid('pasilaSession')->name('pasila.findings.store');
         Route::post('/pasila/{pasilaSession}/nil-report', [PasilaController::class, 'storeNilReport'])->whereUuid('pasilaSession')->name('pasila.nil-report.store');
         Route::post('/pasila/{pasilaSession}/close', [PasilaController::class, 'close'])->whereUuid('pasilaSession')->name('pasila.close');
+        // Rekonsiliasi temuan PASILA: read-only, cakupan sesi Posko tim.
+        Route::get('/pasila/{pasilaSession}/findings/by-client-request-id/{clientRequestId}', [PasilaController::class, 'findingByClientRequestId'])
+            ->whereUuid('pasilaSession')
+            ->name('pasila.findings.by-client-request-id');
 
         // P0 POSKO yang sudah menjadi pekerjaan; pelaksanaan lewat endpoint work-orders.
         Route::get('/p0', [P0Controller::class, 'index'])->name('p0.index');

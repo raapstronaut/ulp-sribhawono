@@ -203,12 +203,20 @@ class InspectionReconciliationApiTest extends OperationsTestCase
         $this->withToken('1|token-palsu-tidak-valid')->getJson(self::URL.'ins-token')->assertUnauthorized();
     }
 
-    public function test_invalid_client_request_id_format_is_422(): void
+    public function test_get_accepts_every_key_that_post_accepts_and_rejects_the_rest_with_422(): void
     {
-        foreach (['bad*id', 'spasi%20di%20tengah', '-mulai-tanda', str_repeat('a', 65)] as $bad) {
+        // Aturan GET = aturan POST (required|string|max:64): kunci di luar format saran tetap dapat dicari.
+        foreach (['kunci*bintang', '-mulai-tanda', 'spasi di tengah'] as $key) {
+            $this->submit($key)->assertCreated();
+            $this->lookup(rawurlencode($key))->assertOk()->assertJsonPath('data.client_request_id', $key);
+        }
+        // Spasi tepi dinormalkan seperti TrimStrings pada body POST.
+        $this->lookup('%20kunci*bintang%20')->assertOk()->assertJsonPath('data.client_request_id', 'kunci*bintang');
+
+        foreach ([str_repeat('a', 65), '%20%20'] as $bad) {
             $this->lookup($bad)->assertUnprocessable()->assertJsonValidationErrors('client_request_id');
         }
-        $this->lookup(str_repeat('a', 64))->assertNotFound(); // panjang maksimum masih format sah
+        $this->lookup(str_repeat('a', 64))->assertNotFound(); // panjang maksimum masih sah
     }
 
     public function test_repeated_lookups_create_or_change_nothing(): void
