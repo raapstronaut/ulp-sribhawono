@@ -9,6 +9,7 @@ use App\Services\Inspection\InspectionService;
 use App\Services\Work\MediaStore;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Validator;
 
 /**
  * Kunjungan inspeksi dari akun tim INSPEKSI: dengan temuan atau "Tidak Ada Temuan".
@@ -32,6 +33,63 @@ class InspectionController extends Controller
                 'finding_count' => $i->findings_count,
             ])->all(),
             'meta' => ['page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'server_time' => now()->toIso8601String()],
+        ]);
+    }
+
+    /**
+     * Format client_request_id yang dapat dicari lewat URL: 1–64 karakter huruf, angka, ".", "_",
+     * ":" atau "-" (UUID v4 yang dibuat aplikasi termasuk). Batas panjang sama dengan kolom dan
+     * validasi POST /inspections.
+     */
+    public const CLIENT_REQUEST_ID_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/';
+
+    /**
+     * Rekonsiliasi kiriman INSPEKSI setelah timeout/jaringan putus. Hanya membaca: tidak membuat,
+     * mengubah, atau menjalankan ulang submit. 200 = kunjungan sudah ter-commit di server
+     * (DITERIMA, belum tentu divalidasi Admin). 404 = tidak ada dalam cakupan tim ini, termasuk
+     * kunci milik tim lain (tidak membocorkan keberadaannya) dan kiriman yang masih berjalan.
+     */
+    public function showByClientRequestId(Request $request, string $clientRequestId): JsonResponse
+    {
+        $this->ensureInspector($request);
+        Validator::make(
+            ['client_request_id' => $clientRequestId],
+            ['client_request_id' => ['required', 'string', 'max:64', 'regex:'.self::CLIENT_REQUEST_ID_PATTERN]],
+            ['client_request_id.regex' => 'Format client_request_id tidak valid (1–64 karakter: huruf, angka, ".", "_", ":" atau "-").'],
+        )->validate();
+
+        $inspection = Inspection::query()
+            ->where('client_request_id', $clientRequestId)
+            ->where('field_team_id', $request->user()->field_team_id)
+            ->with(['findings' => fn ($query) => $query->withCount('media')])
+            ->first();
+        abort_if($inspection === null, 404, 'Kiriman dengan client_request_id ini tidak ditemukan untuk tim Anda.');
+
+        $findings = $inspection->findings;
+        $byStatus = array_fill_keys([InspectionFinding::VALIDATION_MENUNGGU, InspectionFinding::VALIDATION_DISETUJUI, InspectionFinding::VALIDATION_DITOLAK], 0);
+        foreach ($findings as $finding) {
+            $byStatus[$finding->validation_status] = ($byStatus[$finding->validation_status] ?? 0) + 1;
+        }
+
+        return response()->json([
+            'data' => [
+                'client_request_id' => $inspection->client_request_id,
+                'submission_status' => 'DITERIMA',
+                'id' => $inspection->getKey(),
+                'code' => $inspection->code,
+                'visited_at' => $inspection->visited_at?->toIso8601String(),
+                'received_at' => $inspection->created_at?->toIso8601String(),
+                'has_finding' => $inspection->has_finding,
+                'finding_count' => $findings->count(),
+                'findings_by_validation_status' => $byStatus,
+                'findings' => $findings->map(fn (InspectionFinding $f) => [
+                    'id' => $f->getKey(),
+                    'finding_code' => $f->finding_code,
+                    'validation_status' => $f->validation_status,
+                    'photo_count' => (int) $f->media_count,
+                ])->all(),
+            ],
+            'meta' => ['server_time' => now()->toIso8601String()],
         ]);
     }
 

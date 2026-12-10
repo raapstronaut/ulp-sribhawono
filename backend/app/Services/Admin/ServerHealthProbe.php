@@ -81,7 +81,7 @@ class ServerHealthProbe
 
             return ['ok' => $written, 'disk' => $disk, 'driver' => $driver, 'error' => $written ? null : 'Disk menolak penulisan.'];
         } catch (Throwable $e) {
-            return ['ok' => false, 'disk' => $disk, 'driver' => $driver, 'error' => self::safeError('media', $e)];
+            return ['ok' => false, 'disk' => $disk, 'driver' => $driver, 'error' => self::safeError('media', $e, ['disk' => $disk, 'driver' => $driver])];
         } finally {
             if ($written) {
                 // File probe tidak boleh tertinggal walau penghapusan pertama gagal di tengah jalan.
@@ -118,15 +118,43 @@ class ServerHealthProbe
         return $configured !== '' ? $configured : sys_get_temp_dir();
     }
 
+    /** Kunci konteks diagnostik yang boleh dicatat (nilai konfigurasi non-rahasia). */
+    private const LOG_CONTEXT_ALLOWLIST = ['disk', 'driver'];
+
     /**
-     * Pesan exception TIDAK ditampilkan di Dashboard: QueryException memuat host, port, nama
-     * database, dan SQL; exception storage bisa memuat endpoint. Pesan lengkap hanya ke log server.
+     * Pesan exception TIDAK ditampilkan di Dashboard dan TIDAK dicatat ke log: QueryException memuat
+     * host, port, nama database, dan SQL; exception storage/koneksi dapat memuat endpoint atau
+     * kredensial. Log hanya berisi kode pemeriksaan, kelas exception, kode galat (mis. SQLSTATE),
+     * lokasi lempar, kelas exception sebelumnya, dan konteks yang ada di allowlist.
+     *
+     * @param  array<string, mixed>  $context
      */
-    private static function safeError(string $check, Throwable $e): string
+    private static function safeError(string $check, Throwable $e, array $context = []): string
     {
-        Log::warning("readiness.{$check}_probe_failed", ['exception' => $e::class, 'message' => $e->getMessage()]);
+        $allowed = array_intersect_key($context, array_flip(self::LOG_CONTEXT_ALLOWLIST));
+        Log::warning("readiness.{$check}_probe_failed", self::diagnostics($check, $e) + array_map(
+            fn (mixed $v) => is_scalar($v) || $v === null ? $v : get_debug_type($v),
+            $allowed,
+        ));
 
         return class_basename($e).' (rincian di log server)';
+    }
+
+    /**
+     * @return array{check: string, exception: string, code: string, at: string, previous: ?string}
+     */
+    public static function diagnostics(string $check, Throwable $e): array
+    {
+        $code = (string) $e->getCode();
+
+        return [
+            'check' => $check,
+            'exception' => $e::class,
+            // Kode galat hanya bila berbentuk kode pendek (angka/SQLSTATE), bukan teks bebas.
+            'code' => preg_match('/^[A-Z0-9]{1,10}$/i', $code) ? $code : '-',
+            'at' => basename($e->getFile()).':'.$e->getLine(),
+            'previous' => $e->getPrevious() !== null ? $e->getPrevious()::class : null,
+        ];
     }
 
     protected function ini(string $key): string

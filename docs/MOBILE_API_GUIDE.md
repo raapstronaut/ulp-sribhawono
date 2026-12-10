@@ -453,12 +453,13 @@ Hanya P0 yang **sudah menjadi pekerjaan** (punya WO P0) milik Posko tim. Usulan 
 | `POST /api/v1/admin/...` | Tidak ada API Admin; Admin memakai Web |
 | Notifikasi push, batas perangkat, logout otomatis | Belum ada (TBD) |
 
-`GET /inspections` dan `POST /inspections` ada, tetapi hanya untuk akun INSPEKSI.
+`GET /inspections`, `POST /inspections`, dan `GET /inspections/by-client-request-id/{id}` (rekonsiliasi, lihat `MOBILE_INSPEKSI_HANDOVER.md` §2.3) ada, tetapi hanya untuk akun INSPEKSI.
 
 ## 11. Perubahan kontrak
 
 | Versi | Perubahan |
 |---|---|
+| S03 | Tambahan (additive): `GET /inspections/by-client-request-id/{client_request_id}` untuk rekonsiliasi kiriman INSPEKSI setelah timeout. Read-only; 404 juga untuk kunci tim lain. Endpoint lain tidak berubah. |
 | B3.5 | (1) `GET/POST /pasila/{id}...` untuk sesi yang **tidak ada** kini membalas 404 `"Sesi PASILA tidak ditemukan untuk Posko tim ini."`, sama dengan sesi Posko lain. Sebelumnya `"No query results for model [App\\Models\\PasilaSession] ..."`. Akun non-POSKO kini selalu 403 lebih dulu, termasuk untuk ID sesi yang tidak ada (sebelumnya 404). (2) `meta.warnings` pada penutupan selalu objek; tanpa peringatan `{}` (sebelumnya array kosong `[]`). |
 | B3.4 | `POST /pasila/{id}/close`; blok `closure` di ringkasan sesi. |
 | B3.3 | `GET /p0`; WO P0 di work feed. |

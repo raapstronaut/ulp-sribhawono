@@ -40,6 +40,10 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
 
         Route::get('/inspections', [InspectionController::class, 'index'])->name('inspections.index');
         Route::post('/inspections', [InspectionController::class, 'store'])->name('inspections.store');
+        // Rekonsiliasi setelah timeout: hanya membaca kunjungan tim sendiri yang sudah ter-commit.
+        // Segmen statis "by-client-request-id" tidak bentrok dengan rute detail {inspection} (UUID).
+        Route::get('/inspections/by-client-request-id/{clientRequestId}', [InspectionController::class, 'showByClientRequestId'])
+            ->name('inspections.by-client-request-id');
 
         // PASILA POSKO: sesi dibuat server; temuan per titik (satu per request) dan laporan nihil.
         Route::get('/pasila', [PasilaController::class, 'index'])->name('pasila.index');

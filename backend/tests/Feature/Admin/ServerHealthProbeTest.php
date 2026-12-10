@@ -7,6 +7,7 @@ use App\Services\Admin\OperationalReadiness;
 use App\Services\Admin\ServerHealthProbe;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use RuntimeException;
 use Tests\TestCase;
@@ -148,6 +149,7 @@ class ServerHealthProbeTest extends TestCase
             }
         });
 
+        Log::spy();
         $probe = new ServerHealthProbe;
         $this->assertSame('RuntimeException (rincian di log server)', $probe->mediaStorage()['error']);
         $this->assertSame(['ok' => false, 'pending' => [], 'error' => 'RuntimeException (rincian di log server)'], $probe->migrations());
@@ -156,6 +158,35 @@ class ServerHealthProbeTest extends TestCase
             ->assertSee('data-readiness-item="server.media_storage" data-readiness-ok="0"', false)
             ->assertSee('data-readiness-item="server.migrations" data-readiness-ok="0"', false)
             ->assertDontSee('10.9.8.7')->assertDontSee('rahasia_prod')->assertDontSee('bocor');
+
+        // Log server tidak memuat pesan exception sama sekali: hanya konteks allowlist.
+        Log::shouldHaveReceived('warning')->withArgs(function (string $event, array $context): bool {
+            if (! str_ends_with($event, '_probe_failed')) {
+                return false;
+            }
+            $this->assertSame([], array_diff(array_keys($context), ['check', 'exception', 'code', 'at', 'previous', 'disk', 'driver']));
+            foreach (['bocor', 'rahasia_prod', '10.9.8.7', 'password'] as $leak) {
+                $this->assertStringNotContainsString($leak, json_encode($context));
+            }
+
+            return true;
+        })->atLeast()->times(2);
+    }
+
+    public function test_diagnostics_keep_only_short_error_codes_never_free_text(): void
+    {
+        $sqlState = ServerHealthProbe::diagnostics('migrations', new \PDOException('x', 0));
+        $this->assertSame('0', $sqlState['code']);
+        $withText = new class('host=db password=bocor') extends RuntimeException
+        {
+            public function __construct(string $m)
+            {
+                parent::__construct($m);
+                $this->code = 'password=bocor';
+            }
+        };
+        $this->assertSame('-', ServerHealthProbe::diagnostics('media', $withText)['code']);
+        $this->assertStringNotContainsString('bocor', json_encode(ServerHealthProbe::diagnostics('media', $withText)));
     }
 
     public function test_pending_migration_is_named_on_the_dashboard(): void
