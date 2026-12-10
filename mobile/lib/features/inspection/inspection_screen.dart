@@ -1,4 +1,4 @@
-import 'dart:math';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 
@@ -6,9 +6,14 @@ import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/api/api_client.dart';
 import 'package:mobile/core/location/location_service.dart';
-import 'package:mobile/core/media/photo_capture.dart';
+import 'package:mobile/core/media/photo_attachment_controller.dart';
+import 'package:mobile/core/media/photo_compressor.dart';
+import 'package:mobile/core/media/photo_group.dart';
+import 'package:mobile/core/media/photo_store.dart';
+import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/inspection/inspection_api.dart';
+import 'package:mobile/features/inspection/data/inspection_draft_store.dart';
 
 /// Pencatatan kunjungan inspeksi dan histori dari API mobile.
 class InspectionScreen extends StatefulWidget {
@@ -25,8 +30,12 @@ class InspectionScreen extends StatefulWidget {
   State<InspectionScreen> createState() => _InspectionScreenState();
 }
 
-class _InspectionScreenState extends State<InspectionScreen> {
+class _InspectionScreenState extends State<InspectionScreen>
+    with WidgetsBindingObserver {
   bool _busy = false;
+  bool _draftLoading = true;
+  bool _draftBlocked = false;
+  bool _retryLocked = false;
   String? _message;
   List<Map<String, dynamic>> _history = [];
   final _section = TextEditingController();
@@ -35,14 +44,19 @@ class _InspectionScreenState extends State<InspectionScreen> {
   final Set<String> _personnel = {};
   double? _lat, _lon, _accuracy;
   DateTime _visitedAt = DateTime.now();
-  late String _pendingRequestId = _requestId();
+  String _pendingRequestId = newClientRequestId();
   final List<_InspectionFindingDraft> _findings = [];
+  late final InspectionDraftStore _draftStore;
+  late final PhotoAttachmentController _photoAttachments;
+  Future<void> _saveQueue = Future<void>.value();
 
   Map<String, dynamic> get _bootstrap => widget.session.bootstrap;
   List<Map<String, dynamic>> get _feeders => _maps(_bootstrap['penyulangs']);
   List<Map<String, dynamic>> get _members => _maps(_bootstrap['personnel']);
   List<Map<String, dynamic>> get _codes =>
       _maps((_bootstrap['reference_codes'] as Map?)?['INSPECTION_FINDING']);
+  bool get _canEdit =>
+      !_busy && !_retryLocked && !_draftLoading && !_draftBlocked;
 
   static List<Map<String, dynamic>> _maps(Object? value) => value is List
       ? value.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
@@ -51,19 +65,198 @@ class _InspectionScreenState extends State<InspectionScreen> {
   @override
   void initState() {
     super.initState();
+    final services = AppScope.of(context);
+    final role = widget.session.role ?? FieldRole.inspeksi;
+    _draftStore = InspectionDraftStore(
+      local: services.local,
+      photos: services.photos,
+      ownerKey: widget.session.accountKey,
+      role: role,
+    );
+    _photoAttachments = PhotoAttachmentController(
+      store: services.photos,
+      capture: services.camera,
+      ownerKey: widget.session.accountKey,
+      draftKey: _draftStore.draftKey,
+      maxPhotosPerGroup: 30,
+    );
+    WidgetsBinding.instance.addObserver(this);
     if (widget.history) {
+      _draftLoading = false;
       _loadHistory();
+    } else {
+      unawaited(_restoreDraft());
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!widget.history &&
+        (state == AppLifecycleState.inactive ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.detached)) {
+      unawaited(_flushDraft());
     }
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    if (!widget.history && !_draftBlocked && !_draftLoading) {
+      unawaited(_flushDraft());
+    }
+    _photoAttachments.dispose();
     _section.dispose();
     _summary.dispose();
     for (final finding in _findings) {
       finding.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _restoreDraft() async {
+    try {
+      await _photoAttachments.load();
+      final draft = await _draftStore.load();
+      if (!mounted) return;
+      if (draft?.serverAccepted == true) {
+        await _draftStore.clearAfterServerAccepted();
+        if (!mounted) return;
+        setState(() {
+          _message = 'Kunjungan sebelumnya sudah diterima server.';
+          _draftLoading = false;
+        });
+        return;
+      }
+      if (draft != null) {
+        final fields = draft.fields;
+        _pendingRequestId = draft.clientRequestId;
+        _retryLocked = draft.retryLocked;
+        _feeder = fields['penyulang_id']?.toString();
+        _section.text = fields['section_name']?.toString() ?? '';
+        _summary.text = fields['summary']?.toString() ?? '';
+        _lat = (fields['latitude'] as num?)?.toDouble();
+        _lon = (fields['longitude'] as num?)?.toDouble();
+        _accuracy = (fields['gps_accuracy_m'] as num?)?.toDouble();
+        _visitedAt =
+            DateTime.tryParse(fields['visited_at']?.toString() ?? '')
+                ?.toLocal() ??
+            DateTime.now();
+        _personnel.addAll(
+          (fields['personnel_ids'] as List? ?? const []).map(
+            (value) => value.toString(),
+          ),
+        );
+        final savedFindings = fields['findings'];
+        if (savedFindings is List) {
+          final photos = _photoAttachments.of(PhotoGroup.finding);
+          final usedPhotoIds = <String>{};
+          for (final value in savedFindings.whereType<Map>()) {
+            final item = Map<String, dynamic>.from(value);
+            var photoId = item['photo_id']?.toString();
+            if (photoId == null || !photos.any((p) => p.id == photoId)) {
+              photoId = photos
+                  .where((p) => !usedPhotoIds.contains(p.id))
+                  .firstOrNull
+                  ?.id;
+            }
+            if (photoId != null) usedPhotoIds.add(photoId);
+            _findings.add(
+              _InspectionFindingDraft(
+                id: item['local_id']?.toString() ?? newClientRequestId(),
+                code: item['finding_code']?.toString(),
+                description: item['description']?.toString() ?? '',
+                suggestedTeam: item['suggested_team_type']?.toString(),
+                latitude: (item['latitude'] as num?)?.toDouble(),
+                longitude: (item['longitude'] as num?)?.toDouble(),
+                photoId: photoId,
+              ),
+            );
+          }
+        }
+        _message = _retryLocked
+            ? 'Respons kiriman belum pasti. Kirim ulang dengan data yang sama untuk mencegah duplikasi.'
+            : 'Draft kunjungan dipulihkan dari perangkat.';
+      }
+      setState(() => _draftLoading = false);
+      if (draft != null) {
+        _scheduleDraftSave();
+      }
+    } on UnsupportedInspectionDraftException {
+      if (!mounted) return;
+      setState(() {
+        _draftBlocked = true;
+        _draftLoading = false;
+        _message = 'Draft dibuat oleh versi aplikasi lain. Data dipertahankan dan tidak ditimpa.';
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _draftBlocked = true;
+        _draftLoading = false;
+        _message = 'Draft tidak dapat dibaca dan tidak ditimpa: $error';
+      });
+    }
+  }
+
+  InspectionVisitDraft _snapshot({
+    bool? retryLocked,
+    bool serverAccepted = false,
+  }) => InspectionVisitDraft(
+    clientRequestId: _pendingRequestId,
+    retryLocked: retryLocked ?? _retryLocked,
+    serverAccepted: serverAccepted,
+    fields: {
+      'penyulang_id': _feeder,
+      'section_name': _section.text,
+      'visited_at': _visitedAt.toIso8601String(),
+      'summary': _summary.text,
+      'latitude': _lat,
+      'longitude': _lon,
+      'gps_accuracy_m': _accuracy,
+      'personnel_ids': _personnel.toList(),
+      'findings': [
+        for (final finding in _findings)
+          {
+            'local_id': finding.id,
+            'finding_code': finding.code,
+            'description': finding.description.text,
+            'suggested_team_type': finding.suggestedTeam,
+            'latitude': finding.latitude,
+            'longitude': finding.longitude,
+            'photo_id': finding.photoId,
+          },
+      ],
+    },
+  );
+
+  void _scheduleDraftSave() {
+    if (!_draftLoading && !_draftBlocked && !widget.history) {
+      final snapshot = _snapshot();
+      _saveQueue = _saveQueue
+          .catchError((Object _) {})
+          .then((_) => _draftStore.save(snapshot))
+          .catchError((Object error) {
+            if (mounted) {
+              setState(() => _message = 'Draft gagal disimpan: $error');
+            }
+          });
+    }
+  }
+
+  Future<void> _flushDraft({bool? retryLocked}) async {
+    if (_draftLoading || _draftBlocked || widget.history) return;
+    final snapshot = _snapshot(retryLocked: retryLocked);
+    await _saveQueue.catchError((Object _) {});
+    await _draftStore.save(snapshot);
+  }
+
+  void _edit(VoidCallback update) {
+    if (_busy || _retryLocked || _draftLoading || _draftBlocked) return;
+    setState(() {
+      update();
+    });
+    _scheduleDraftSave();
   }
 
   Future<void> _loadHistory() async {
@@ -95,10 +288,11 @@ class _InspectionScreenState extends State<InspectionScreen> {
   }
 
   Future<void> _captureLocation() async {
+    if (_busy || _retryLocked || _draftBlocked || _draftLoading) return;
     final result = await AppScope.of(context).location.current();
     if (!mounted) return;
     if (result is LocationFound) {
-      setState(() {
+      _edit(() {
         _lat = result.location.point.latitude;
         _lon = result.location.point.longitude;
         _accuracy = result.location.accuracyM;
@@ -118,16 +312,9 @@ class _InspectionScreenState extends State<InspectionScreen> {
     return true;
   }
 
-  String _requestId() {
-    final random = Random.secure();
-    final bytes = List<int>.generate(16, (_) => random.nextInt(256));
-    bytes[6] = (bytes[6] & 0x0f) | 0x40;
-    bytes[8] = (bytes[8] & 0x3f) | 0x80;
-    final hex = bytes.map((v) => v.toRadixString(16).padLeft(2, '0')).join();
-    return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
-  }
-
   Future<void> _submit() async {
+    if (_busy || _draftLoading || _draftBlocked) return;
+    final fieldApi = AppScope.of(context).fieldApi;
     if (_feeder == null || _personnel.isEmpty || _lat == null || _lon == null) {
       setState(
         () => _message = 'Pilih penyulang, petugas, dan ambil GPS kunjungan.',
@@ -142,7 +329,7 @@ class _InspectionScreenState extends State<InspectionScreen> {
       (f) =>
           f.code == null ||
           f.description.text.trim().length < 5 ||
-          f.photo == null ||
+          _photoFor(f) == null ||
           f.latitude == null ||
           f.longitude == null,
     )) {
@@ -151,11 +338,37 @@ class _InspectionScreenState extends State<InspectionScreen> {
       );
       return;
     }
+    for (final finding in _findings) {
+      final photo = _photoFor(finding);
+      if (photo == null || !await photo.file.exists()) {
+        setState(
+          () => _message =
+              'Foto temuan tidak tersedia. Ambil ulang foto sebelum mengirim.',
+        );
+        return;
+      }
+    }
+    final totalPhotoBytes = _findings.fold<int>(
+      0,
+      (sum, finding) => sum + (_photoFor(finding)?.sizeBytes ?? 0),
+    );
+    if (totalPhotoBytes > PhotoLimits.maxBytesPerRequest) {
+      setState(
+        () => _message = 'Total ukuran foto melebihi batas satu kiriman. Kurangi jumlah foto sebelum mengirim.',
+      );
+      return;
+    }
+    var requestStarted = false;
+    var serverAccepted = false;
+    final retryingFrozenRequest = _retryLocked;
     setState(() {
       _busy = true;
+      _retryLocked = true;
       _message = null;
     });
     try {
+      // Persist the exact payload and stable id before making the request.
+      await _flushDraft(retryLocked: true);
       final fields = <String, Object?>{
         'client_request_id': _pendingRequestId,
         'penyulang_id': _feeder,
@@ -171,31 +384,38 @@ class _InspectionScreenState extends State<InspectionScreen> {
       final files = <ApiUploadFile>[];
       for (var i = 0; i < _findings.length; i++) {
         final f = _findings[i];
+        final photo = _photoFor(f)!;
         fields['findings[$i][finding_code]'] = f.code;
         fields['findings[$i][description]'] = f.description.text.trim();
         fields['findings[$i][latitude]'] = f.latitude;
         fields['findings[$i][longitude]'] = f.longitude;
         fields['findings[$i][suggested_team_type]'] = f.suggestedTeam;
         files.add(
-          ApiUploadFile.bytes(
+          ApiUploadFile.path(
             'findings[$i][photos][0]',
-            f.photo!,
-            filename: 'inspeksi_$i.jpg',
+            photo.path,
+            filename: photo.path.split(RegExp(r'[\\/]')).last,
           ),
         );
       }
+      requestStarted = true;
       await InspectionApi(
-        api: AppScope.of(context).fieldApi,
+        api: fieldApi,
         token: widget.session.token,
       ).submit(fields: fields, files: files);
+      serverAccepted = true;
       if (!mounted) return;
+      await _draftStore.save(
+        _snapshot(retryLocked: true, serverAccepted: true),
+      );
+      await _draftStore.clearAfterServerAccepted();
       setState(
         () => _message =
             'Kunjungan berhasil dikirim. Temuan menunggu validasi Admin.',
       );
       _section.clear();
       _summary.clear();
-      _pendingRequestId = _requestId();
+      _pendingRequestId = newClientRequestId();
       for (final f in _findings) {
         f.dispose();
       }
@@ -206,43 +426,138 @@ class _InspectionScreenState extends State<InspectionScreen> {
         _accuracy = null;
         _feeder = null;
         _personnel.clear();
+        _retryLocked = false;
       });
     } on ApiHttpException catch (e) {
-      if (!await _endIfSessionInvalid(e) && mounted) {
-        setState(() => _message = e.firstError);
+      if (!mounted) return;
+      final ambiguous =
+          e.kind == ApiErrorKind.server ||
+          e.kind == ApiErrorKind.tooManyRequests;
+      final retainRequestId = ambiguous || retryingFrozenRequest;
+      setState(() {
+        _retryLocked = retainRequestId;
+        if (!retainRequestId) _pendingRequestId = newClientRequestId();
+        _message = retainRequestId
+            ? '${e.message} Data dan ID kiriman dipertahankan; kirim ulang hanya dengan request yang sama.'
+            : e.firstError;
+      });
+      await _flushDraft(retryLocked: retainRequestId);
+      if (e.kind == ApiErrorKind.unauthorized ||
+          e.kind == ApiErrorKind.accountDisabled) {
+        if (!mounted) return;
+        await _endIfSessionInvalid(e);
       }
     } on ApiException catch (e) {
       if (mounted) {
-        setState(
-          () => _message =
-              '${e.message} Pengiriman ulang harus memakai request yang sama.',
-        );
+        final retainRequestId =
+            requestStarted &&
+            (retryingFrozenRequest ||
+                e is ApiTimeoutException ||
+                e is ApiConnectionException ||
+                e is ApiFormatException);
+        setState(() {
+          _retryLocked = retainRequestId;
+          _message = _retryLocked
+              ? '${e.message} Data dan ID kiriman dipertahankan; kirim ulang hanya dengan request yang sama.'
+              : e.message;
+        });
+        if (!retainRequestId && !retryingFrozenRequest) {
+          _pendingRequestId = newClientRequestId();
+        }
+        await _flushDraft(retryLocked: retainRequestId);
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() {
+          // A local error after the request may have reached the server is
+          // treated as ambiguous; only retry the same frozen request.
+          _retryLocked =
+              serverAccepted || requestStarted || retryingFrozenRequest;
+          _message = serverAccepted
+              ? 'Server telah menerima kunjungan; data lokal akan dibersihkan saat aplikasi dibuka kembali.'
+              : requestStarted
+              ? 'Hasil kiriman belum dapat dipastikan. Data dipertahankan; kirim ulang dengan ID yang sama. ($error)'
+              : 'Draft gagal disimpan. Kunjungan belum dikirim. ($error)';
+        });
+        if (requestStarted && !serverAccepted) {
+          await _flushDraft(retryLocked: true);
+        }
       }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+        });
+      }
     }
   }
 
   Future<void> _addFinding() async {
+    if (_busy || _retryLocked || _draftBlocked || _draftLoading) return;
     if (_codes.isEmpty) {
       setState(() => _message = 'Kode jenis temuan belum diatur Admin.');
       return;
     }
-    final result = await AppScope.of(context).camera.take();
-    if (!mounted) return;
-    if (result is Captured) {
-      setState(
-        () => _findings.add(_InspectionFindingDraft(photo: result.bytes)),
-      );
+    final finding = _InspectionFindingDraft(id: newClientRequestId());
+    _edit(() => _findings.add(finding));
+    try {
+      await _flushDraft();
+    } on Object {
+      if (mounted) {
+        setState(
+          () => _message = 'Draft belum tersimpan; kamera tidak dibuka.',
+        );
+      }
+      return;
     }
-    if (result is CaptureFailed) setState(() => _message = result.message);
+    await _captureFindingPhoto(finding);
+  }
+
+  StoredPhoto? _photoFor(_InspectionFindingDraft finding) {
+    final photoId = finding.photoId;
+    if (photoId == null) return null;
+    return _photoAttachments.photos.where((p) => p.id == photoId).firstOrNull;
+  }
+
+  Future<void> _captureFindingPhoto(_InspectionFindingDraft finding) async {
+    if (_busy || _retryLocked || !_findings.contains(finding)) return;
+    final previous = _photoFor(finding);
+    final oldIds = _photoAttachments.photos.map((p) => p.id).toSet();
+    try {
+      await _photoAttachments.take(PhotoGroup.finding, replace: previous);
+    } on Object catch (error) {
+      if (mounted) setState(() => _message = 'Foto gagal disimpan: $error');
+      return;
+    }
+    if (!mounted) return;
+    final next = _photoAttachments
+        .of(PhotoGroup.finding)
+        .where((photo) => !oldIds.contains(photo.id))
+        .firstOrNull;
+    setState(() {
+      if (next != null) finding.photoId = next.id;
+      _message = _photoAttachments.message;
+    });
+    _scheduleDraftSave();
+  }
+
+  Future<void> _removeFinding(_InspectionFindingDraft finding) async {
+    if (_busy || _retryLocked || !_findings.contains(finding)) return;
+    final photo = _photoFor(finding);
+    if (photo != null) await _photoAttachments.remove(photo);
+    if (!mounted) return;
+    _edit(() {
+      _findings.remove(finding);
+      finding.dispose();
+    });
   }
 
   Future<void> _captureFindingLocation(_InspectionFindingDraft finding) async {
+    if (_busy || _retryLocked || !_findings.contains(finding)) return;
     final result = await AppScope.of(context).location.current();
     if (!mounted || !_findings.contains(finding)) return;
     if (result is LocationFound) {
-      setState(() {
+      _edit(() {
         finding.latitude = result.location.point.latitude;
         finding.longitude = result.location.point.longitude;
       });
@@ -271,10 +586,12 @@ class _InspectionScreenState extends State<InspectionScreen> {
                 child: Text('${f['name'] ?? f['code'] ?? f['id']}'),
               ),
           ],
-          onChanged: (v) => setState(() => _feeder = v),
+          onChanged: _canEdit ? (v) => _edit(() => _feeder = v) : null,
         ),
         TextField(
           controller: _section,
+          enabled: _canEdit,
+          onChanged: (_) => _edit(() {}),
           decoration: const InputDecoration(labelText: 'Section'),
         ),
         const SizedBox(height: 12),
@@ -285,16 +602,18 @@ class _InspectionScreenState extends State<InspectionScreen> {
               FilterChip(
                 label: Text('${p['name'] ?? p['full_name'] ?? 'Petugas'}'),
                 selected: _personnel.contains('${p['id']}'),
-                onSelected: (yes) => setState(
-                  () => yes
-                      ? _personnel.add('${p['id']}')
-                      : _personnel.remove('${p['id']}'),
-                ),
+                onSelected: _canEdit
+                    ? (yes) => _edit(
+                        () => yes
+                            ? _personnel.add('${p['id']}')
+                            : _personnel.remove('${p['id']}'),
+                      )
+                    : null,
               ),
           ],
         ),
         OutlinedButton.icon(
-          onPressed: _busy ? null : _captureLocation,
+          onPressed: _canEdit ? _captureLocation : null,
           icon: const Icon(Icons.my_location),
           label: Text(
             _lat == null
@@ -305,6 +624,8 @@ class _InspectionScreenState extends State<InspectionScreen> {
         Text('Waktu: ${_visitedAt.toLocal()}'),
         TextField(
           controller: _summary,
+          enabled: _canEdit,
+          onChanged: (_) => _edit(() {}),
           maxLines: 3,
           decoration: const InputDecoration(
             labelText: 'Catatan / area yang diperiksa',
@@ -313,7 +634,7 @@ class _InspectionScreenState extends State<InspectionScreen> {
         const SizedBox(height: 12),
         for (var i = 0; i < _findings.length; i++) _findingCard(i),
         OutlinedButton.icon(
-          onPressed: _busy ? null : _addFinding,
+          onPressed: _canEdit ? _addFinding : null,
           icon: const Icon(Icons.add_a_photo),
           label: const Text('Tambah temuan (ambil foto)'),
         ),
@@ -323,9 +644,15 @@ class _InspectionScreenState extends State<InspectionScreen> {
           ),
         const SizedBox(height: 12),
         FilledButton.icon(
-          onPressed: _busy ? null : _submit,
+          onPressed: _busy || _draftLoading || _draftBlocked ? null : _submit,
           icon: const Icon(Icons.cloud_upload),
-          label: Text(_busy ? 'Mengirim…' : 'Kirim kunjungan'),
+          label: Text(
+            _busy
+                ? 'Mengirim…'
+                : _retryLocked
+                ? 'Kirim ulang request yang sama'
+                : 'Kirim kunjungan',
+          ),
         ),
       ],
     ),
@@ -347,8 +674,7 @@ class _InspectionScreenState extends State<InspectionScreen> {
                 ),
                 const Spacer(),
                 IconButton(
-                  onPressed: () =>
-                      setState(() => _findings.removeAt(index).dispose()),
+                  onPressed: _canEdit ? () => _removeFinding(f) : null,
                   icon: const Icon(Icons.delete_outline),
                 ),
               ],
@@ -363,10 +689,12 @@ class _InspectionScreenState extends State<InspectionScreen> {
                     child: Text('${c['label'] ?? c['name'] ?? c['code']}'),
                   ),
               ],
-              onChanged: (v) => setState(() => f.code = v),
+              onChanged: _canEdit ? (v) => _edit(() => f.code = v) : null,
             ),
             TextField(
               controller: f.description,
+              enabled: _canEdit,
+              onChanged: (_) => _edit(() {}),
               maxLines: 2,
               decoration: const InputDecoration(labelText: 'Deskripsi'),
             ),
@@ -381,10 +709,24 @@ class _InspectionScreenState extends State<InspectionScreen> {
                 DropdownMenuItem(value: 'HARSUS', child: Text('HARSUS')),
                 DropdownMenuItem(value: 'ROW', child: Text('ROW')),
               ],
-              onChanged: (v) => setState(() => f.suggestedTeam = v),
+              onChanged: _canEdit
+                  ? (v) => _edit(() => f.suggestedTeam = v)
+                  : null,
             ),
             OutlinedButton.icon(
-              onPressed: _busy ? null : () => _captureFindingLocation(f),
+              onPressed: _canEdit ? () => _captureFindingPhoto(f) : null,
+              icon: const Icon(Icons.photo_camera_outlined),
+              label: Text(
+                _photoFor(f) == null ? 'Ambil foto temuan' : 'Ambil ulang foto',
+              ),
+            ),
+            Text(
+              _photoFor(f) == null
+                  ? 'Foto belum ada'
+                  : 'Foto tersimpan di perangkat',
+            ),
+            OutlinedButton.icon(
+              onPressed: _canEdit ? () => _captureFindingLocation(f) : null,
               icon: const Icon(Icons.my_location),
               label: Text(
                 f.latitude == null || f.longitude == null
@@ -392,7 +734,6 @@ class _InspectionScreenState extends State<InspectionScreen> {
                     : 'GPS temuan: ${f.latitude!.toStringAsFixed(5)}, ${f.longitude!.toStringAsFixed(5)}',
               ),
             ),
-            Text(f.photo == null ? 'Foto belum ada' : 'Foto bukti terlampir'),
           ],
         ),
       ),
@@ -446,12 +787,22 @@ class _InspectionScreenState extends State<InspectionScreen> {
 }
 
 class _InspectionFindingDraft {
-  _InspectionFindingDraft({this.photo});
-  final TextEditingController description = TextEditingController();
+  _InspectionFindingDraft({
+    required this.id,
+    this.code,
+    String description = '',
+    this.suggestedTeam,
+    this.latitude,
+    this.longitude,
+    this.photoId,
+  }) : description = TextEditingController(text: description);
+
+  final String id;
+  final TextEditingController description;
   String? code;
   String? suggestedTeam;
   double? latitude;
   double? longitude;
-  final List<int>? photo;
+  String? photoId;
   void dispose() => description.dispose();
 }

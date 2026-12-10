@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/app/app.dart';
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/role_menu.dart';
 import 'package:mobile/app/role_shell.dart';
+import 'package:mobile/core/media/photo_store.dart';
+import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/session_store.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
@@ -17,6 +21,8 @@ import 'package:mobile/shared/widgets/app_bottom_nav.dart';
 
 import '../support/fake_posko_auth.dart';
 import '../support/fake_work_orders.dart';
+
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Menu yang diminta (tabel kebutuhan), urut kiri ke kanan.
 const _expectedMenus = {
@@ -35,13 +41,30 @@ Future<FakeWorkOrderSource> _pumpShell(
   tester.view.physicalSize = size;
   addTearDown(tester.view.reset);
   final source = FakeWorkOrderSource();
+  final root = Directory.systemTemp.createTempSync('role_shell_');
+  addTearDown(() => root.deleteSync(recursive: true));
+  final local = LocalDatabase(
+    dbFactory: databaseFactoryFfi,
+    dbPath: '${root.path}${Platform.pathSeparator}test.db',
+  );
+  addTearDown(local.close);
+  final services = AppServices(
+    auth: FakePoskoAuth(role: role),
+    sessions: MemorySessionStore(),
+    workOrdersFor: (_) => source,
+    local: local,
+    photos: PhotoStore(rootDir: () async => root),
+  );
   await tester.pumpWidget(
     MaterialApp(
       theme: AppTheme.light(),
-      home: RoleShell(
-        session: fakeSession(role: role),
-        auth: FakePoskoAuth(role: role),
-        source: source,
+      home: AppScope(
+        services: services,
+        child: RoleShell(
+          session: fakeSession(role: role),
+          auth: FakePoskoAuth(role: role),
+          source: source,
+        ),
       ),
     ),
   );
@@ -65,6 +88,8 @@ Future<void> _tapTab(WidgetTester tester, String label) async {
 }
 
 void main() {
+  setUpAll(sqfliteFfiInit);
+
   group('menuFor (sumber hak menu)', () {
     for (final role in FieldRole.values) {
       test('${role.apiValue}: menu sesuai tabel', () {
@@ -283,6 +308,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Kunjungan inspeksi'), findsOneWidget);
       expect(find.text('Ambil GPS kunjungan'), findsOneWidget);
+      // The submit button is below the initial viewport in the scrollable
+      // form; scroll as a user would before asserting it is available.
+      await tester.drag(find.byType(ListView), const Offset(0, -1000));
+      await tester.pumpAndSettle();
       expect(find.text('Kirim kunjungan'), findsOneWidget);
     });
   });

@@ -276,12 +276,14 @@ class PhotoStore {
     );
   }
 
-  /// Ambil lalu hapus penanda kamera terbuka.
-  Future<PendingCapture?> takePendingCapture(String ownerKey) async {
+  /// Read the marker without removing it so recovery can persist the photo
+  /// before acknowledging that the pending capture has been handled.
+  Future<PendingCapture?> peekPendingCapture(String ownerKey) async {
     final file = await _pendingFile(ownerKey);
     if (!await file.exists()) return null;
     try {
       final json = jsonDecode(await file.readAsString());
+      if (json is! Map) return null;
       final group = PhotoGroup.fromCode(json['group']?.toString());
       final draft = json['draft'];
       if (group == null || draft is! String) return null;
@@ -292,8 +294,17 @@ class PhotoStore {
       );
     } on FormatException {
       return null;
-    } finally {
-      await _deleteFile(file);
     }
+  }
+
+  Future<void> clearPendingCapture(String ownerKey) async {
+    await _deleteFile(await _pendingFile(ownerKey));
+  }
+
+  /// Ambil lalu hapus penanda kamera terbuka.
+  Future<PendingCapture?> takePendingCapture(String ownerKey) async {
+    final pending = await peekPendingCapture(ownerKey);
+    await clearPendingCapture(ownerKey);
+    return pending;
   }
 }
