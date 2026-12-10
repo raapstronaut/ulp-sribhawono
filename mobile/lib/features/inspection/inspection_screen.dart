@@ -3,10 +3,12 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 
 import 'package:mobile/app/app_scope.dart';
+import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/api/api_client.dart';
 import 'package:mobile/core/location/location_service.dart';
 import 'package:mobile/core/media/photo_capture.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
+import 'package:mobile/features/inspection/inspection_api.dart';
 
 /// Pencatatan kunjungan inspeksi dan histori dari API mobile.
 class InspectionScreen extends StatefulWidget {
@@ -70,13 +72,10 @@ class _InspectionScreenState extends State<InspectionScreen> {
       _message = null;
     });
     try {
-      final api = AppScope.of(context).fieldApi;
-      final result = await api.get(
-        'inspections',
+      final result = await InspectionApi(
+        api: AppScope.of(context).fieldApi,
         token: widget.session.token,
-        query: const {'page': '1'},
-        parse: asJsonList,
-      );
+      ).history();
       if (!mounted) return;
       setState(
         () => _history = result.data
@@ -84,6 +83,10 @@ class _InspectionScreenState extends State<InspectionScreen> {
             .map((e) => Map<String, dynamic>.from(e))
             .toList(),
       );
+    } on ApiHttpException catch (e) {
+      if (!await _endIfSessionInvalid(e) && mounted) {
+        setState(() => _message = e.message);
+      }
     } on ApiException catch (e) {
       if (mounted) setState(() => _message = e.message);
     } finally {
@@ -104,6 +107,15 @@ class _InspectionScreenState extends State<InspectionScreen> {
     } else if (result is LocationFailure) {
       setState(() => _message = result.message);
     }
+  }
+
+  Future<bool> _endIfSessionInvalid(ApiHttpException error) async {
+    if (error.kind != ApiErrorKind.unauthorized &&
+        error.kind != ApiErrorKind.accountDisabled) {
+      return false;
+    }
+    await endSessionAndShowLogin(context, error.message);
+    return true;
   }
 
   String _requestId() {
@@ -130,10 +142,12 @@ class _InspectionScreenState extends State<InspectionScreen> {
       (f) =>
           f.code == null ||
           f.description.text.trim().length < 5 ||
-          f.photo == null,
+          f.photo == null ||
+          f.latitude == null ||
+          f.longitude == null,
     )) {
       setState(
-        () => _message = 'Setiap temuan memerlukan jenis, uraian minimal 5 karakter, dan foto.',
+        () => _message = 'Setiap temuan memerlukan jenis, uraian minimal 5 karakter, GPS, dan foto.',
       );
       return;
     }
@@ -146,7 +160,8 @@ class _InspectionScreenState extends State<InspectionScreen> {
         'client_request_id': _pendingRequestId,
         'penyulang_id': _feeder,
         'section_name': _section.text.trim(),
-        'visited_at': _visitedAt.toIso8601String(),
+        // ISO-8601 with timezone offset (UTC/Z) is required by the API.
+        'visited_at': _visitedAt.toUtc().toIso8601String(),
         'summary': _summary.text.trim(),
         'latitude': _lat,
         'longitude': _lon,
@@ -158,8 +173,8 @@ class _InspectionScreenState extends State<InspectionScreen> {
         final f = _findings[i];
         fields['findings[$i][finding_code]'] = f.code;
         fields['findings[$i][description]'] = f.description.text.trim();
-        fields['findings[$i][latitude]'] = _lat;
-        fields['findings[$i][longitude]'] = _lon;
+        fields['findings[$i][latitude]'] = f.latitude;
+        fields['findings[$i][longitude]'] = f.longitude;
         fields['findings[$i][suggested_team_type]'] = f.suggestedTeam;
         files.add(
           ApiUploadFile.bytes(
@@ -169,13 +184,10 @@ class _InspectionScreenState extends State<InspectionScreen> {
           ),
         );
       }
-      await AppScope.of(context).fieldApi.upload(
-        'inspections',
+      await InspectionApi(
+        api: AppScope.of(context).fieldApi,
         token: widget.session.token,
-        fields: fields,
-        files: files,
-        parse: asJsonObject,
-      );
+      ).submit(fields: fields, files: files);
       if (!mounted) return;
       setState(
         () => _message =
@@ -196,7 +208,9 @@ class _InspectionScreenState extends State<InspectionScreen> {
         _personnel.clear();
       });
     } on ApiHttpException catch (e) {
-      if (mounted) setState(() => _message = e.firstError);
+      if (!await _endIfSessionInvalid(e) && mounted) {
+        setState(() => _message = e.firstError);
+      }
     } on ApiException catch (e) {
       if (mounted) {
         setState(
@@ -222,6 +236,19 @@ class _InspectionScreenState extends State<InspectionScreen> {
       );
     }
     if (result is CaptureFailed) setState(() => _message = result.message);
+  }
+
+  Future<void> _captureFindingLocation(_InspectionFindingDraft finding) async {
+    final result = await AppScope.of(context).location.current();
+    if (!mounted || !_findings.contains(finding)) return;
+    if (result is LocationFound) {
+      setState(() {
+        finding.latitude = result.location.point.latitude;
+        finding.longitude = result.location.point.longitude;
+      });
+    } else if (result is LocationFailure) {
+      setState(() => _message = result.message);
+    }
   }
 
   @override
@@ -356,6 +383,15 @@ class _InspectionScreenState extends State<InspectionScreen> {
               ],
               onChanged: (v) => setState(() => f.suggestedTeam = v),
             ),
+            OutlinedButton.icon(
+              onPressed: _busy ? null : () => _captureFindingLocation(f),
+              icon: const Icon(Icons.my_location),
+              label: Text(
+                f.latitude == null || f.longitude == null
+                    ? 'Ambil GPS temuan'
+                    : 'GPS temuan: ${f.latitude!.toStringAsFixed(5)}, ${f.longitude!.toStringAsFixed(5)}',
+              ),
+            ),
             Text(f.photo == null ? 'Foto belum ada' : 'Foto bukti terlampir'),
           ],
         ),
@@ -414,6 +450,8 @@ class _InspectionFindingDraft {
   final TextEditingController description = TextEditingController();
   String? code;
   String? suggestedTeam;
+  double? latitude;
+  double? longitude;
   final List<int>? photo;
   void dispose() => description.dispose();
 }
