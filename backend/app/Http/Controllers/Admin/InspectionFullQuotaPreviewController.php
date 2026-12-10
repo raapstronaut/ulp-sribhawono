@@ -55,6 +55,9 @@ final class InspectionFullQuotaPreviewController extends Controller
                 && ($db['driver'] ?? null) === 'sqlite'
                 && ($db['database'] ?? null) === ':memory:';
         }
+        if (\App\Support\DemoEnvironment::isIsolated()) {
+            return true; // isolated operational demo SQLite file only
+        }
         return $env === 'local'
             && $connection === 'pgsql'
             && ($db['driver'] ?? null) === 'pgsql'

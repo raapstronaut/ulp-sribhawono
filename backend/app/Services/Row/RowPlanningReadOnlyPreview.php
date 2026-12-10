@@ -2,6 +2,7 @@
 
 namespace App\Services\Row;
 
+use App\Services\Vegetation\RowVegetationRiskPreview;
 use Illuminate\Support\Facades\DB;
 use RuntimeException;
 
@@ -11,6 +12,7 @@ final class RowPlanningReadOnlyPreview
     public function __construct(
         private readonly RowInspectionPlanService $plans,
         private readonly RowDailyPreviewPlanner $planner,
+        private readonly RowVegetationRiskPreview $vegetation,
     ) {}
 
     /** @return array<string, mixed> */
@@ -43,6 +45,12 @@ final class RowPlanningReadOnlyPreview
             $report['persisted_admin_assignments'] = count($assignments);
             $report['strategy'] = 'ROW_INSPEKSI_V12_ADMIN_READONLY';
             $report['generation_enabled'] = false;
+            // Advisory only, separate from rows/held: it never reorders or feeds the generator.
+            $report['vegetation_advisory'] = config('vegetation.row_preview_advisory.enabled', false)
+                ? $this->vegetation->preview(
+                    (int) config('vegetation.row_preview_advisory.projection_days', 30),
+                    (int) config('vegetation.row_preview_advisory.detail_limit', 10),
+                ) : null;
 
             return $report;
         } finally {
@@ -64,6 +72,9 @@ final class RowPlanningReadOnlyPreview
             && ($db['driver'] ?? null) === 'sqlite'
             && ($db['database'] ?? null) === ':memory:') {
             return 'sqlite';
+        }
+        if (\App\Support\DemoEnvironment::isIsolated()) {
+            return 'sqlite'; // isolated operational demo file; still rolled back
         }
         if ($env === 'local' && $conn === 'pgsql'
             && ($db['driver'] ?? null) === 'pgsql'

@@ -23,6 +23,8 @@
         <ini name="memory_limit" value="512M"/>
         <env name="APP_ENV" value="testing"/>
         <env name="PASILA_OPENER_ENABLED" value="false" force="true"/>
+        <env name="PASILA_MANUAL_OPENER_ENABLED" value="false" force="true"/>
+        <env name="ML_WEB_ADMIN_PRIORITY_PREVIEW" value="false" force="true"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>

@@ -6,6 +6,7 @@ use App\Models\Apkuk;
 use App\Models\Penyulang;
 use App\Models\Posko;
 use App\Services\Apkuk\ApkukSectionService;
+use App\Services\Apkuk\SectionAliasRegistry;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\ApkukCandidateService;
 use Illuminate\Support\Facades\DB;
@@ -109,5 +110,52 @@ class SectionPoskoMapTest extends OperationsTestCase
         $this->assertSame(SectionPoskoMap::REASON_POSKO_PIC_KOSONG, $map->resolve('REOG', 'LBSM TANPA PIC')['reason']);
         $this->assertSame(SectionPoskoMap::REASON_POSKO_AMBIGU, $map->resolve('REOG', 'LBSM AMBIGU')['reason']);
         $this->assertSame(SectionPoskoMap::REASON_PENYULANG_TIDAK_DIKENAL, $map->resolve('', 'REC BRAJA DEWA')['reason']);
+    }
+
+    public function test_section_alias_is_used_only_when_verified_with_approval_and_scoped_to_its_penyulang(): void
+    {
+        $approval = ['by' => 'Supervisor PLN', 'at' => '2026-12-11', 'reference' => 'Nota 01/2026'];
+        $alias = fn (array $over = []) => $over + ['penyulang' => 'REOG', 'alias' => 'RCL BRAJA DEWA', 'canonical' => 'REC BRAJA DEWA', 'status' => 'USULAN', 'provenance' => ['uji'], 'approval' => null];
+
+        config(['section_aliases.aliases' => [$alias()]]);
+        $map = SectionPoskoMap::load();
+        $this->assertSame(SectionPoskoMap::REASON_SECTION_TIDAK_DIKENAL, $map->resolve('REOG', 'rcl braja dewa')['reason'], 'USULAN tidak dipakai.');
+        $this->assertSame(SectionAliasRegistry::STATE_USULAN, $map->aliasEntries()[0]['state']);
+
+        app()->instance(SectionAliasRegistry::class, SectionAliasRegistry::simulating());
+        $simulated = SectionPoskoMap::load()->resolve('REOG', 'RCL BRAJA DEWA');
+        $this->assertSame(['WAY JEPARA', 'REC BRAJA DEWA', 'RCL BRAJA DEWA'], [$simulated['posko']?->nama_posko, $simulated['section'], $simulated['alias']]);
+        app()->forgetInstance(SectionAliasRegistry::class);
+
+        config(['section_aliases.aliases' => [$alias(['status' => 'VERIFIED'])]]);
+        $map = SectionPoskoMap::load();
+        $this->assertSame(SectionAliasRegistry::STATE_TIDAK_SAH, $map->aliasEntries()[0]['state'], 'VERIFIED tanpa approval ditolak.');
+        $this->assertNull($map->resolve('REOG', 'RCL BRAJA DEWA')['posko']);
+
+        config(['section_aliases.aliases' => [$alias(['status' => 'VERIFIED', 'approval' => $approval])]]);
+        $map = SectionPoskoMap::load();
+        $this->assertSame('WAY JEPARA', $map->resolve('REOG', 'RCL BRAJA DEWA')['posko']?->nama_posko);
+        $this->assertSame(SectionPoskoMap::REASON_SECTION_TIDAK_DIKENAL, $map->resolve('BEDANA', 'RCL BRAJA DEWA')['reason'], 'Alias dibatasi penyulangnya.');
+        $this->assertSame('REC BRAJA DEWA', $map->resolve('REOG', 'REC BRAJA DEWA')['section'], 'Nama sah tetap dipakai apa adanya.');
+    }
+
+    public function test_ambiguous_conflicting_or_foreign_aliases_are_held(): void
+    {
+        $approval = ['by' => 'Supervisor PLN', 'at' => '2026-12-11', 'reference' => 'Nota 01/2026'];
+        $verified = fn (string $alias, string $canonical, string $penyulang = 'REOG') => ['penyulang' => $penyulang, 'alias' => $alias, 'canonical' => $canonical, 'status' => 'VERIFIED', 'approval' => $approval];
+        config(['section_aliases.aliases' => [
+            $verified('RCL X', 'REC BRAJA DEWA'),
+            $verified('RCL X', 'LBSM GUNUNG MAS'),
+            $verified('LBSM GUNUNG MAS', 'REC BRAJA DEWA'),
+            $verified('RCL Y', 'LBSM BEDANA'),
+        ]]);
+
+        $map = SectionPoskoMap::load();
+        $states = collect($map->aliasEntries())->pluck('state')->all();
+
+        $this->assertSame([SectionAliasRegistry::STATE_AMBIGU, SectionAliasRegistry::STATE_AMBIGU, SectionAliasRegistry::STATE_KONFLIK, SectionAliasRegistry::STATE_TIDAK_SAH], $states);
+        $this->assertNull($map->resolve('REOG', 'RCL X')['posko']);
+        $this->assertSame('PUGUNG', $map->resolve('REOG', 'LBSM GUNUNG MAS')['posko']?->nama_posko, 'Section sah tidak pernah dialihkan alias.');
+        $this->assertNull($map->resolve('REOG', 'RCL Y')['posko'], 'Target pada penyulang lain ditolak.');
     }
 }

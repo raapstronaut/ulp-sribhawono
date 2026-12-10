@@ -55,6 +55,10 @@ final class AdminNavigation
                     ['label' => 'Peta Jaringan', 'route' => 'admin.maps.index', 'active' => 'admin.maps.*', 'icon' => 'PJ'],
                     ['label' => 'Review & Validasi', 'route' => 'admin.reviews.index', 'active' => 'admin.reviews.*', 'icon' => 'RV'],
                     ['label' => 'Special Case', 'route' => 'admin.special-case.index', 'active' => 'admin.special-case.*', 'icon' => 'SC'],
+                    // Read-only priority & distribution preview; shown only when its flag is on (otherwise the route is 404).
+                    ...(self::priorityPreviewEnabled()
+                        ? [['label' => 'Prioritas & Distribusi WO', 'route' => 'admin.priority-work-orders.index', 'active' => 'admin.priority-work-orders.*', 'icon' => 'PD']]
+                        : []),
                 ],
             ],
             [
@@ -80,6 +84,12 @@ final class AdminNavigation
                 ],
             ],
         ];
+    }
+
+    private static function priorityPreviewEnabled(): bool
+    {
+        // Unit tests may build the menu without a booted application.
+        return app()->bound('config') && (bool) config('ml.web_admin.priority_preview', false);
     }
 
     /** @return array<int, string> */

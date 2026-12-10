@@ -44,6 +44,24 @@ return [
             'report' => false,
         ],
 
+        // Isolated media for the OPERATIONAL DEMO environment (MEDIA_DISK=demo in .env.demo only).
+        'demo' => [
+            'driver' => 'local',
+            'root' => storage_path('app/demo'),
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
+        // Isolated media for the REHEARSAL (gladi bersih) environment (MEDIA_DISK=gladi in .env.gladi only).
+        'gladi' => [
+            'driver' => 'local',
+            'root' => storage_path('app/gladi'),
+            'serve' => false,
+            'throw' => false,
+            'report' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

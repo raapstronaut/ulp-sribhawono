@@ -57,6 +57,8 @@ final class AdminWorkspaceMenu
                 'nodes' => [
                     $item('admin.reviews.index'),
                     $item('admin.analytics.index'),
+                    // Hanya bila flag preview prioritas aktif (lihat AdminNavigation).
+                    ...($items->has('admin.priority-work-orders.index') ? [$item('admin.priority-work-orders.index')] : []),
                 ],
             ],
             [

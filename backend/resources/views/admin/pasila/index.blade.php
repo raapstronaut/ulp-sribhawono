@@ -70,7 +70,7 @@
         <summary class="flex cursor-pointer list-none flex-wrap items-center justify-between gap-2 font-semibold marker:hidden">
             <span>Catatan kesiapan dan batasan data PASILA</span>
             <span class="text-[11px] font-medium text-amber-800 group-open:hidden">Lihat detail +</span>
-            <span class="hidden text-[11px] font-medium text-amber-800 group-open:inline">Tutup âˆ’</span>
+            <span class="hidden text-[11px] font-medium text-amber-800 group-open:inline">Tutup −</span>
         </summary>
         <div class="mt-3 space-y-2 border-t border-amber-200 pt-3 leading-relaxed text-amber-900">
             <p>Pembukaan sesi {{ $blockedReason ? 'nonaktif di lingkungan ini' : 'diizinkan oleh konfigurasi' }}. Pembukaan otomatis tetap memerlukan scheduler yang berjalan; status scheduler tidak disimpulkan dari konfigurasi ini.</p>
@@ -214,10 +214,10 @@
         <details class="group min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm" @if ($load->failed('unclosed') || $unclosed['total'] > 0) open @endif>
             <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 font-semibold text-slate-800 marker:hidden">
                 <span>Sesi lewat shift belum ditutup <span class="ml-1 rounded-md bg-amber-50 px-2 py-0.5 text-xs text-amber-700">{{ $load->failed('unclosed') ? '!' : $unclosed['total'] }}</span></span>
-                <span class="text-xs text-blue-600 group-open:hidden">Buka +</span><span class="hidden text-xs text-blue-600 group-open:inline">Tutup âˆ’</span>
+                <span class="text-xs text-blue-600 group-open:hidden">Buka +</span><span class="hidden text-xs text-blue-600 group-open:inline">Tutup −</span>
             </summary>
             <div class="border-t border-slate-100">
-    <x-admin.panel flush :title="'Belum ditutup setelah shift berakhir ('.($load->failed('unclosed') ? '-' : $unclosed['total']).')'" description="Semua tanggal, terlama lebih dulu. Status sesi tetap Dibuka; sistem tidak menutup sesi otomatis. Penutupan dari HP yang masih offline tetap diterima dan ditandai “Ditutup setelah shift berakhir”.">
+    <x-admin.panel flush :title="'Belum ditutup setelah shift berakhir ('.($load->failed('unclosed') ? '-' : $unclosed['total']).')'" description="Sesi historis, semua tanggal, terlama lebih dulu. Dibiarkan apa adanya: status tetap Dibuka dan sistem tidak membuat penutupan, laporan nihil, atau pembatalan. Penutupan dari HP yang masih offline tetap diterima dan ditandai “Ditutup setelah shift berakhir”.">
         <div data-unclosed-panel="{{ $load->failed('unclosed') ? 'GAGAL' : $unclosed['total'] }}">
         @if ($load->failed('unclosed'))
             <x-admin.error-state />
@@ -268,7 +268,7 @@
         <details class="group min-w-0 rounded-xl border border-slate-200 bg-white shadow-sm">
             <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-4 font-semibold text-slate-800 marker:hidden">
                 <span>Referensi Section & kualitas data <span class="ml-1 text-xs font-normal text-slate-500">{{ $heldEntries->count() }} ditahan</span></span>
-                <span class="text-xs text-blue-600 group-open:hidden">Buka +</span><span class="hidden text-xs text-blue-600 group-open:inline">Tutup âˆ’</span>
+                <span class="text-xs text-blue-600 group-open:hidden">Buka +</span><span class="hidden text-xs text-blue-600 group-open:inline">Tutup −</span>
             </summary>
             <div class="border-t border-slate-100">
     <x-admin.panel flush title="Referensi Section per Posko" description="Sumber: SECTION_PIC_RAW (PENYULANG, PEMUTUS, POSKO PIC). Satu Posko dapat memegang banyak Section di banyak Penyulang; Penyulang tidak menentukan Posko. Kepemilikan tetap; yang berganti tiap shift hanya rekomendasi Section yang dipatroli.">

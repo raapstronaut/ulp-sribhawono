@@ -10,10 +10,12 @@ use App\Models\ShiftInstance;
 use App\Services\Apkuk\Generation\ApkukShiftGenerator;
 use App\Services\Apkuk\Generation\ApkukShiftQuota;
 use App\Services\ShiftService;
+use App\Services\Vegetation\ReadOnlySnapshot;
 use App\Support\DataLoader;
 use App\Support\QueryInput;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -62,6 +64,26 @@ class ShiftQuotaController extends Controller
 
         $runs = $instance ? $load->attempt('runs', fn () => ApkukGenerationRun::query()->where('shift_instance_id', $instance->id)->with('triggeredBy:id,name,username')->latest('id')->limit(10)->get(), collect()) : collect();
 
+        // Pratinjau baca-saja atas permintaan Admin: tidak menyimpan run/alokasi/WO; transaksi READ ONLY.
+        $dryRun = null;
+        if ($request->query('pratinjau') === 'baca') {
+            $result = $load->attempt('dry_run', fn () => ReadOnlySnapshot::run(DB::connection(), fn () => $generator->dryRun($date, $code)));
+            if (is_array($result)) {
+                $dryRun = (new ApkukGenerationRun)->forceFill([
+                    'mode' => ApkukGenerationRun::MODE_PREVIEW,
+                    'status' => ApkukGenerationRun::STATUS_COMPLETED,
+                    'strategy' => $generator->ranking()->name(),
+                    'strategy_version' => $generator->ranking()->version(),
+                    'is_machine_learning' => $generator->ranking()->isMachineLearning(),
+                    'summary' => $result['summary'],
+                    'held' => $result['held'],
+                    'breakdown' => $result['breakdown'],
+                    'started_at' => now(),
+                    'finished_at' => now(),
+                ]);
+            }
+        }
+
         return view('admin.shift-quota.index', [
             'date' => $date,
             'code' => $code,
@@ -71,7 +93,8 @@ class ShiftQuotaController extends Controller
             'shiftOptions' => collect($shifts->codes())->mapWithKeys(fn ($c) => [$c => 'Shift '.$c.' ('.$shifts->describe($c)['time'].')'])->all(),
             'rows' => $rows,
             'target' => ApkukShiftQuota::TARGET_PER_SHIFT,
-            'latestPreview' => $runs->firstWhere('mode', ApkukGenerationRun::MODE_PREVIEW),
+            'latestPreview' => $dryRun ?? $runs->firstWhere('mode', ApkukGenerationRun::MODE_PREVIEW),
+            'isDryRun' => $dryRun !== null,
             'latestGenerate' => $runs->firstWhere('mode', ApkukGenerationRun::MODE_GENERATE),
             'runs' => $runs,
             'ranking' => $generator->ranking(),

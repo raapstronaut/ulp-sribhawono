@@ -23,6 +23,22 @@ class PriorityWorkOrderDashboardTest extends TestCase
             ->assertNotFound();
     }
 
+    public function test_menu_entry_follows_the_flag_and_page_writes_nothing(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $this->actingAs($admin)->get(route('admin.dashboard'))->assertOk()->assertDontSee('Prioritas &amp; Distribusi WO', false);
+
+        config()->set('ml.web_admin.priority_preview', true);
+        $tables = ['work_orders', 'audit_logs', 'shift_instances', 'apkuk_generation_runs'];
+        $before = collect($tables)->mapWithKeys(fn ($t) => [$t => \DB::table($t)->count()])->all();
+
+        $this->actingAs($admin)->get(route('admin.dashboard'))->assertOk()
+            ->assertSee(route('admin.priority-work-orders.index'), false)->assertSee('Prioritas &amp; Distribusi WO', false);
+        $this->actingAs($admin)->get(route('admin.priority-work-orders.index'))->assertOk()->assertSee('Preview only');
+
+        $this->assertSame($before, collect($tables)->mapWithKeys(fn ($t) => [$t => \DB::table($t)->count()])->all());
+    }
+
     public function test_non_admin_is_rejected_before_dashboard_service_runs(): void
     {
         config()->set('ml.web_admin.priority_preview', true);

@@ -106,6 +106,9 @@ final class RowPlanController extends Controller
             return $connection === 'sqlite' && ($db['driver'] ?? null) === 'sqlite'
                 && ($db['database'] ?? null) === ':memory:';
         }
+        if (\App\Support\DemoEnvironment::isIsolated()) {
+            return true; // isolated operational demo SQLite file only
+        }
         return $env === 'local' && $connection === 'pgsql' && ($db['driver'] ?? null) === 'pgsql'
             && in_array((string) ($db['host'] ?? ''), ['127.0.0.1', 'localhost', '::1'], true)
             && (string) ($db['port'] ?? '') === '5432'

@@ -57,8 +57,16 @@ final class SectionPoskoMap
      * @param  array<string, array{value: string, feeders: array<string, array<string, true>>}>  $sections  section ternormalisasi
      * @param  array<string, Posko>  $poskos  nama Posko ternormalisasi
      * @param  array<string, Penyulang>  $penyulangs  nama penyulang canonical master aktif
+     * @param  array<string, string>  $aliases  alias aktif "PENYULANG|ALIAS" → kunci Section (SectionAliasRegistry)
+     * @param  array<int, array<string, mixed>>  $aliasEntries  seluruh alias terdaftar beserta statusnya
      */
-    private function __construct(private readonly array $sections, private readonly array $poskos, private readonly array $penyulangs) {}
+    private function __construct(
+        private readonly array $sections,
+        private readonly array $poskos,
+        private readonly array $penyulangs,
+        private readonly array $aliases = [],
+        private readonly array $aliasEntries = [],
+    ) {}
 
     public static function load(): self
     {
@@ -97,7 +105,9 @@ final class SectionPoskoMap
             }
         }
 
-        return new self($sections, $poskos, $penyulangs);
+        $aliases = app(SectionAliasRegistry::class)->evaluate($sections);
+
+        return new self($sections, $poskos, $penyulangs, $aliases['active'], $aliases['entries']);
     }
 
     /**
@@ -176,6 +186,16 @@ final class SectionPoskoMap
         return $result;
     }
 
+    /**
+     * Alias Section terdaftar beserta status (AKTIF/USULAN/SIMULASI/TIDAK_SAH/AMBIGU/KONFLIK).
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function aliasEntries(): array
+    {
+        return $this->aliasEntries;
+    }
+
     public function knows(?string $section): bool
     {
         return isset($this->sections[ApkukSectionService::normalize($section)]);
@@ -184,7 +204,7 @@ final class SectionPoskoMap
     /**
      * Posko penanggung jawab untuk Section efektif pada penyulang canonical (sudah cocok master).
      *
-     * @return array{posko: ?Posko, reason: ?string, section: ?string}
+     * @return array{posko: ?Posko, reason: ?string, section: ?string, alias?: ?string}
      */
     public function resolve(?string $canonicalPenyulang, ?string $effectiveSection): array
     {
@@ -199,6 +219,14 @@ final class SectionPoskoMap
         }
         if (ApkukSectionService::isPlaceholder($section)) {
             return $fail(self::REASON_SECTION_DUMMY);
+        }
+
+        // Alias hanya dipakai bila nama sumber tidak dikenal, terverifikasi (AKTIF), dan khusus
+        // penyulang ini; target tetap melalui seluruh pemeriksaan di bawah.
+        $alias = null;
+        if (! isset($this->sections[$section]) && isset($this->aliases[$canonicalPenyulang.'|'.$section])) {
+            $alias = $effectiveSection;
+            $section = $this->aliases[$canonicalPenyulang.'|'.$section];
         }
 
         $feeders = $this->sections[$section]['feeders'] ?? null;
@@ -224,7 +252,7 @@ final class SectionPoskoMap
             return $fail(self::REASON_POSKO_TIDAK_DIKENAL);
         }
 
-        return ['posko' => $posko, 'reason' => null, 'section' => $this->sections[$section]['value']];
+        return ['posko' => $posko, 'reason' => null, 'section' => $this->sections[$section]['value'], 'alias' => $alias];
     }
 
     private static function poskoKey(?string $value): string

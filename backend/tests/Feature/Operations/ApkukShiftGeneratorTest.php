@@ -199,6 +199,46 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
         $this->assertSame($planned, collect($this->summaryFor($generated, 'PUGUNG')['created'])->pluck('apkuk_id')->all());
     }
 
+    public function test_read_only_dry_run_matches_preview_plan_and_persists_nothing(): void
+    {
+        $this->candidates(8, 'SEC PUGUNG');
+        $this->apkuk(['section' => 'DUMMY', 'kurang_bh' => 3, 'no_tiang' => 'F.REOG.990002']);
+        $before = [ShiftInstance::query()->count(), ApkukGenerationRun::query()->count()];
+
+        $dry = app(ApkukShiftGenerator::class)->dryRun(self::DATE, self::SHIFT);
+
+        $this->assertSame($before, [ShiftInstance::query()->count(), ApkukGenerationRun::query()->count()]);
+        $this->assertSame(0, WorkOrder::query()->count());
+        $this->assertSame(0, ApkukShiftAllocation::query()->count());
+        $pugung = collect($dry['summary'])->firstWhere('posko', 'PUGUNG');
+        $this->assertCount(ApkukShiftQuota::TARGET_PER_SHIFT, $pugung['planned'], 'Maksimal enam WO SYSTEM per Posko per shift.');
+        $this->assertSame(['F.REOG.990002'], collect($dry['held'])->pluck('no_tiang')->all());
+        $this->assertSame(8, $dry['breakdown']['eligible_mapped']);
+
+        $preview = $this->preview();
+        $this->assertSame(
+            collect($this->summaryFor($preview, 'PUGUNG')['planned'])->pluck('apkuk_id')->all(),
+            collect($pugung['planned'])->pluck('apkuk_id')->all(),
+        );
+    }
+
+    public function test_admin_read_only_distribution_preview_page_shows_plan_without_writing(): void
+    {
+        $this->candidates(3, 'SEC PUGUNG');
+        $query = ['operational_date' => self::DATE, 'shift_code' => self::SHIFT];
+
+        $this->actingAs($this->admin)->get(route('admin.shift-quota.index', $query))->assertOk()
+            ->assertSee('Pratinjau baseline APKUK SPS (historis, baca-saja)')->assertDontSee('data-quota-dry-run', false);
+
+        $page = $this->actingAs($this->admin)->get(route('admin.shift-quota.index', $query + ['pratinjau' => 'baca']))->assertOk();
+        $page->assertSee('data-quota-dry-run', false)->assertSee('bukan generator INSPEKSI')->assertSee('Rencana baseline per POSKO (APKUK SPS historis, baca-saja)')
+            ->assertSee('BASELINE_KEBUTUHAN_TERTUA')->assertSee('F.REOG.5', false)->assertSee('Buat WO APKUK Manual');
+        $this->assertTrue($page->viewData('isDryRun'));
+        $this->assertSame(0, ApkukGenerationRun::query()->count());
+        $this->assertSame(0, ShiftInstance::query()->count());
+        $this->assertSame(0, WorkOrder::query()->count());
+    }
+
     public function test_pending_archived_dummy_and_cross_feeder_candidates_are_never_assigned(): void
     {
         $valid = $this->apkuk(['section' => 'SEC PUGUNG', 'kurang_bh' => 1, 'no_tiang' => 'F.REOG.700001']);

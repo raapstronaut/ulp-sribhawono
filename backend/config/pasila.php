@@ -20,6 +20,8 @@ use App\Services\Pasila\UnavailableP0CandidateStrategy;
 return [
     'opener' => [
         'enabled' => (bool) env('PASILA_OPENER_ENABLED', false),
+        // Hanya tombol "Buka sesi shift berjalan" milik Admin; tidak mendaftarkan scheduler.
+        'manual_enabled' => (bool) env('PASILA_MANUAL_OPENER_ENABLED', false),
     ],
 
     'section_strategy' => RotationSectionStrategy::class,

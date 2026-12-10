@@ -119,9 +119,37 @@ final class ApkukShiftGenerator
     }
 
     /**
+     * Pratinjau BACA-SAJA untuk Admin: perhitungan sama persis dengan mode PREVIEW (kandidat sah,
+     * Posko dari SECTION_PIC_RAW, kuota enam, urutan baseline), tetapi tidak membuat ShiftInstance,
+     * log eksekusi, alokasi, maupun WO. Pemanggil web membungkusnya dalam transaksi READ ONLY.
+     *
+     * @return array{summary: array<int, array<string, mixed>>, held: array<int, array<string, mixed>>, breakdown: array<string, mixed>}
+     */
+    public function dryRun(string $operationalDate, string $shiftCode, ?CarbonImmutable $now = null): array
+    {
+        if (! in_array($shiftCode, $this->shifts->codes(), true)) {
+            throw ValidationException::withMessages(['shift_code' => 'Shift tidak dikenal.']);
+        }
+        $shift = ShiftInstance::query()->whereDate('operational_date', $operationalDate)->where('shift_code', $shiftCode)->first();
+        if ($shift === null) {
+            $window = $this->shifts->window($operationalDate, $shiftCode);
+            $shift = (new ShiftInstance)->forceFill([
+                'operational_date' => $operationalDate,
+                'shift_code' => $shiftCode,
+                'starts_at' => $window['start']->utc(),
+                'ends_at' => $window['end']->utc(),
+                'timezone' => ShiftService::TIMEZONE,
+            ]);
+        }
+        [$summary, $held, $breakdown] = $this->evaluate($shift, null, $now ?? CarbonImmutable::now(), false);
+
+        return ['summary' => $summary, 'held' => $held, 'breakdown' => $breakdown];
+    }
+
+    /**
      * @return array{0: array<int, array<string, mixed>>, 1: array<int, array<string, mixed>>, 2: array<string, mixed>}
      */
-    private function evaluate(ShiftInstance $shift, ApkukGenerationRun $run, CarbonImmutable $now, bool $write): array
+    private function evaluate(ShiftInstance $shift, ?ApkukGenerationRun $run, CarbonImmutable $now, bool $write): array
     {
         $date = $shift->operational_date->toDateString();
         if ($write) {
@@ -137,7 +165,9 @@ final class ApkukShiftGenerator
         [$byPosko, $held] = $this->assign($candidates, SectionPoskoMap::load());
         $scheduled = $this->quota->scheduled($date, $shift->shift_code);
         // Dibaca juga saat pratinjau agar rencana sama dengan yang akan diterima generate.
-        $allocated = ApkukShiftAllocation::query()->where('shift_instance_id', $shift->getKey())->get()->keyBy('posko_id');
+        $allocated = $shift->exists
+            ? ApkukShiftAllocation::query()->where('shift_instance_id', $shift->getKey())->get()->keyBy('posko_id')
+            : collect();
 
         $summary = [];
         $mappedByPosko = [];

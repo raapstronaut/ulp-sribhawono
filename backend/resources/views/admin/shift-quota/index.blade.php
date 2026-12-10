@@ -59,7 +59,7 @@
             <x-admin.filter-select name="shift_code" label="Shift" :options="$shiftOptions" :value="$code" :allow-empty="false" />
         </x-admin.filter-bar>
         <div class="flex flex-wrap items-center gap-2 px-4 py-2.5">
-            <x-admin.unavailable-action label="Pratinjau WO otomatis" variant="secondary" reason="Generator lama membaca data APKUK SPS, bukan INSPEKSI. Pratinjau lama ditangguhkan." />
+            <a href="{{ route('admin.shift-quota.index', ['operational_date' => $date, 'shift_code' => $code, 'pratinjau' => 'baca']) }}#pratinjau-apkuk" data-apkuk-dry-run-link class="inline-flex rounded-lg border border-blue-600 bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700" title="Baseline historis APKUK SPS, rule-based {{ $ranking->name() }} {{ $ranking->version() }} (bukan ML). Bukan pengganti generator INSPEKSI. Tidak membuat WO dan tidak menyimpan apa pun.">Pratinjau baseline APKUK SPS (historis, baca-saja)</a>
             <a href="{{ route('admin.shift-quota.inspection-full', ['operational_date' => $date, 'shift_code' => $code]) }}" class="inline-flex rounded-lg border border-blue-300 bg-white px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-50">Lihat kandidat INSPEKSI (baca-saja)</a>
             <x-admin.unavailable-action label="Generate WO" variant="secondary" reason="Sumber INSPEKSI belum terintegrasi. WO otomatis tidak boleh dibuat dari generator legacy." />
             <span class="ml-auto text-[11px] text-amber-800">Aksi generator Web Admin ditangguhkan hingga integrasi INSPEKSI selesai</span>
@@ -143,13 +143,17 @@
         </div>
     </details>
 
-    <details class="rounded-xl border border-slate-200 bg-white shadow-sm" data-quota-preview @if($latestPreview) open @endif>
+    @php $isDryRun = $isDryRun ?? false; @endphp
+    <details id="pratinjau-apkuk" class="rounded-xl border border-slate-200 bg-white shadow-sm" data-quota-preview @if($isDryRun) data-quota-dry-run @endif @if($latestPreview) open @endif>
         <summary class="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-slate-800">
-            <span>Hasil pratinjau {{ $latestPreview ? 'terakhir (#'.$latestPreview->id.')' : '- belum dijalankan' }}</span>
+            <span>{{ $isDryRun ? 'Pratinjau baseline APKUK SPS — historis, baca-saja, tidak disimpan' : 'Hasil pratinjau '.($latestPreview ? 'terakhir (#'.$latestPreview->id.')' : '- belum dijalankan') }}</span>
             <span class="text-xs text-blue-600">Lihat rincian +</span>
         </summary>
         <div class="px-3 pb-3">
-            <x-admin.panel :title="'Hasil pratinjau terakhir'.($latestPreview ? ' (#'.$latestPreview->id.')' : '')" :description="$latestPreview ? 'SIMULASI · '.$fmt($latestPreview->finished_at ?? $latestPreview->started_at).' · '.$latestPreview->strategy.' '.$latestPreview->strategy_version.' · tidak ada WO yang dibuat' : 'Belum ada pratinjau untuk shift ini.'">
+            @if ($isDryRun)
+                <x-admin.notice tone="warning" title="Baseline historis APKUK SPS — bukan generator INSPEKSI:">Sumber WO otomatis yang disetujui adalah INSPEKSI; pratinjau ini hanya pembanding baseline dari data APKUK SPS aktual. Dihitung dengan baseline rule-based {{ $latestPreview->strategy }} {{ $latestPreview->strategy_version }} (bukan ML): kebutuhan kurang bh terbesar, lalu laporan tertua. Posko ditentukan dari Section–Posko (SECTION_PIC_RAW); maksimal {{ $target }} WO SYSTEM per Posko per shift dikurangi WO yang sudah terjadwal. Tidak ada WO, alokasi, atau log eksekusi yang disimpan dan generator tetap nonaktif — terbitkan WO lewat <a class="font-semibold underline" href="{{ route('admin.work-orders.create') }}">Buat WO APKUK Manual</a>.</x-admin.notice>
+            @endif
+            <x-admin.panel :title="$isDryRun ? 'Rencana baseline per POSKO (APKUK SPS historis, baca-saja)' : 'Hasil pratinjau terakhir'.($latestPreview ? ' (#'.$latestPreview->id.')' : '')" :description="$latestPreview ? ($isDryRun ? 'BACA-SAJA · ' : 'SIMULASI · ').$fmt($latestPreview->finished_at ?? $latestPreview->started_at).' · '.$latestPreview->strategy.' '.$latestPreview->strategy_version.' · tidak ada WO yang dibuat' : 'Belum ada pratinjau untuk shift ini.'">
                 @if ($latestPreview && $latestPreview->status === ApkukGenerationRun::STATUS_COMPLETED)
                     <div class="space-y-4">
                         <x-admin.table min-width="min-w-[900px]">
@@ -196,7 +200,7 @@
             <span class="text-xs text-blue-600">Lihat rincian +</span>
         </summary>
         <div class="px-3 pb-3">
-            <x-admin.panel :title="'Rincian laporan APKUK'.($breakdown ? ' (eksekusi #'.$heldRun->id.')' : '')" description="Mengapa laporan APKUK menjadi atau tidak menjadi kandidat WO pada eksekusi terakhir. Laporan tidak sah dihitung sekali menurut alasan utamanya.">
+            <x-admin.panel :title="'Rincian laporan APKUK'.($breakdown ? ' ('.($heldRun->exists ? 'eksekusi #'.$heldRun->id : 'pratinjau baca-saja').')' : '')" description="Mengapa laporan APKUK menjadi atau tidak menjadi kandidat WO pada eksekusi terakhir. Laporan tidak sah dihitung sekali menurut alasan utamanya.">
                 @if (! $breakdown)
                     <x-admin.empty-state title="Belum ada rincian." description="Jalankan pratinjau untuk menghitung rincian laporan." />
                 @else

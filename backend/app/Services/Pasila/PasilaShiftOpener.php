@@ -45,10 +45,22 @@ final class PasilaShiftOpener
         return $this->strategy;
     }
 
-    public function blockedReason(): ?string
+    /**
+     * PASILA_OPENER_ENABLED membuka semua jalur (CLI/SCHEDULER/ADMIN_WEB) dan mendaftarkan scheduler.
+     * PASILA_MANUAL_OPENER_ENABLED hanya membuka tombol Admin Web; scheduler dan CLI tetap ditolak.
+     * Tanpa trigger (tampilan Web Admin) dinilai sebagai jalur Admin Web.
+     */
+    public function blockedReason(?string $trigger = PasilaSession::TRIGGER_ADMIN_WEB): ?string
     {
-        return config('pasila.opener.enabled')
-            ? null
+        if (config('pasila.opener.enabled')) {
+            return null;
+        }
+        if ($trigger === PasilaSession::TRIGGER_ADMIN_WEB && config('pasila.opener.manual_enabled')) {
+            return null;
+        }
+
+        return $trigger === PasilaSession::TRIGGER_ADMIN_WEB
+            ? 'Pembuka sesi PASILA nonaktif (PASILA_OPENER_ENABLED=false, PASILA_MANUAL_OPENER_ENABLED=false). Tidak ada sesi yang dibuat di lingkungan ini.'
             : 'Pembuka sesi PASILA otomatis nonaktif (PASILA_OPENER_ENABLED=false). Tidak ada sesi yang dibuat di lingkungan ini.';
     }
 
@@ -57,8 +69,13 @@ final class PasilaShiftOpener
      */
     public function openCurrent(string $trigger, ?User $actor = null, ?CarbonImmutable $now = null): array
     {
-        if ($blocked = $this->blockedReason()) {
+        if ($blocked = $this->blockedReason($trigger)) {
             return ['status' => 'REFUSED', 'message' => $blocked, 'shift' => null, 'created' => [], 'existing' => 0];
+        }
+        // Jalur manual hanya untuk Admin aktif (selain middleware rute), agar flag manual tidak
+        // dapat dipakai pemanggil lain.
+        if ($trigger === PasilaSession::TRIGGER_ADMIN_WEB && ($actor === null || $actor->role !== User::ROLE_ADMIN || ! $actor->is_active)) {
+            return ['status' => 'REFUSED', 'message' => 'Pembukaan sesi PASILA manual hanya dapat dilakukan Admin aktif.', 'shift' => null, 'created' => [], 'existing' => 0];
         }
 
         $now ??= CarbonImmutable::now();

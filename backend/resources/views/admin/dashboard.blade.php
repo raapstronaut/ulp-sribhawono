@@ -49,9 +49,35 @@
     <x-admin.page-header
         section="Ringkasan"
         title="Dashboard Operasional"
-        state="partial"
+        :state="$readiness['state'] ?? 'partial'"
         :description="'Ringkasan pekerjaan, verifikasi, dan tren dari data operasional yang tersimpan. Diperbarui '.$context['updated_at_label']"
     />
+
+    @php $readinessGaps = collect($readiness['items'] ?? [])->reject(fn ($item) => $item['ok']); @endphp
+    @if (! empty($readiness['items']))
+        <details class="rounded-xl border {{ $readinessGaps->isNotEmpty() ? 'border-amber-200 bg-amber-50' : 'border-emerald-200 bg-emerald-50' }} shadow-sm" data-operational-readiness @if($readinessGaps->isNotEmpty()) open @endif>
+            <summary class="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-bold {{ $readinessGaps->isNotEmpty() ? 'text-amber-900' : 'text-emerald-900' }}">
+                <span>{{ $readinessGaps->isNotEmpty() ? 'Kesiapan konfigurasi: '.$readinessGaps->count().' prasyarat belum lengkap' : 'Prasyarat konfigurasi lengkap — bukan bukti alur kerja sudah teruji di lapangan' }}</span>
+                <span class="text-xs font-semibold text-amber-700">Lihat detail</span>
+            </summary>
+            <ul class="divide-y divide-amber-100 border-t border-amber-200 bg-white text-xs">
+                @foreach ($readiness['items'] as $item)
+                    <li class="flex flex-wrap items-start justify-between gap-3 px-4 py-2.5" data-readiness-item="{{ $item['key'] }}" data-readiness-ok="{{ $item['ok'] ? '1' : '0' }}">
+                        <div class="min-w-0">
+                            <span class="font-semibold {{ $item['ok'] ? 'text-emerald-700' : 'text-amber-800' }}">{{ $item['ok'] ? '✓' : '!' }} {{ $item['label'] }}</span>
+                            <span class="text-slate-500">· {{ $item['detail'] }}</span>
+                            @unless ($item['ok'])
+                                <div class="mt-0.5 text-slate-600">{{ $item['impact'] }}</div>
+                            @endunless
+                        </div>
+                        @if (! $item['ok'] && $item['url'])
+                            <a href="{{ $item['url'] }}" class="shrink-0 font-semibold text-blue-700 hover:underline">Buka</a>
+                        @endif
+                    </li>
+                @endforeach
+            </ul>
+        </details>
+    @endif
 
     {{-- Pemberitahuan rekonsiliasi APKUK --}}
     @if (($apkuk['pending_reports'] ?? 0) > 0)

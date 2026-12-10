@@ -96,5 +96,34 @@
             <p class="mt-2 text-sm text-slate-500">Tidak ada temuan tertahan pada hasil pembacaan ini.</p>
         @endif
     </div>
+
+    @php($veg = $report['vegetation_advisory'] ?? null)
+    @if ($veg)
+        <div class="overflow-x-auto rounded-xl border bg-white p-4">
+            <h2 class="font-bold text-slate-900">Advisory vegetasi SPS (ID POHON)</h2>
+            <p class="mt-1 text-xs text-slate-500">Hanya saran baca-saja untuk lane ROW. Tidak mengubah urutan generator, kuota, atau ranking APKUK. Temuan INSPEKSI tidak ditautkan ke ID POHON lewat GPS/label/deskripsi.</p>
+            <div class="mt-2 flex flex-wrap gap-2 text-xs">
+                <span class="rounded border border-slate-200 bg-slate-50 px-2 py-1">Kandidat: <strong>{{ $veg['summary']['candidates'] }}</strong></span>
+                <span class="rounded border border-slate-200 bg-slate-50 px-2 py-1">Valid: <strong>{{ $veg['summary']['valid_candidates'] }}</strong></span>
+                @foreach ($veg['summary']['by_status'] as $status => $count)
+                    <span class="rounded border border-slate-200 bg-slate-50 px-2 py-1">{{ $status }}: <strong>{{ $count }}</strong></span>
+                @endforeach
+                <span class="rounded border border-slate-200 bg-slate-50 px-2 py-1">Perlu review: <strong>{{ $veg['summary']['requires_review'] }}</strong></span>
+                <span class="rounded border border-slate-200 bg-slate-50 px-2 py-1">Semantik jarak kabel: <strong>{{ $veg['provenance']['semantics']['cable_distance']['status'] }}</strong></span>
+            </div>
+            @if ($veg['ranking']['items'] !== [])
+                <table class="mt-3 w-full min-w-[620px] text-sm">
+                    <thead class="border-b bg-slate-50 text-left"><tr><th class="p-2">#</th><th class="p-2">ID POHON</th><th class="p-2">Kategori aktual</th><th class="p-2">Proyeksi hipotetis</th><th class="p-2">Priority hint</th></tr></thead>
+                    <tbody>
+                        @foreach ($veg['ranking']['items'] as $item)
+                            <tr class="border-b"><td class="p-2">{{ $item['lane_rank'] }}</td><td class="p-2">{{ $item['id_pohon'] }}</td><td class="p-2">{{ $item['actual_condition']['cable_category'] }} ({{ $item['actual_condition']['cable_distance_m'] }} m)</td><td class="p-2">{{ $item['hypothetical_projection']['hypothetical_cable_category'] ?? 'UNKNOWN' }}</td><td class="p-2">{{ $item['priority_hint']['value'] }}</td></tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            @else
+                <p class="mt-2 text-sm text-slate-500">Belum ada kandidat yang dapat diranking. Risiko UNKNOWN sampai semantik jarak SPS dan referensi terverifikasi.</p>
+            @endif
+        </div>
+    @endif
 </div>
 @endsection

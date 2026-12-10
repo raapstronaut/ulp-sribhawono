@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Services\Admin\OperationalReadiness;
 use App\Services\DashboardInsightsService;
 use App\Services\DashboardService;
 use App\Support\QueryInput;
@@ -15,7 +16,7 @@ class DashboardController extends Controller
         private readonly DashboardInsightsService $insightsService,
     ) {}
 
-    public function index(Request $request)
+    public function index(Request $request, OperationalReadiness $readiness)
     {
         $data = $this->dashboardService->getDashboardData(
             QueryInput::choice($request, 'period', array_keys(DashboardService::PERIODS), 'today'),
@@ -27,6 +28,8 @@ class DashboardController extends Controller
         if ($request->wantsJson()) {
             return response()->json($data);
         }
+
+        $data['readiness'] = $readiness->check();
 
         return view('admin.dashboard', $data);
     }

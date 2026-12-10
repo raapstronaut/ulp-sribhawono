@@ -8,6 +8,7 @@ use App\Models\PasilaSession;
 use App\Models\Penyulang;
 use App\Models\Posko;
 use App\Models\ShiftInstance;
+use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderReschedule;
 use App\Services\Apkuk\SectionPoskoMap;
@@ -359,7 +360,7 @@ class PasilaSessionTest extends OperationsTestCase
             ->assertSee('Tidak ada sesi')
             ->assertSee('Shift sudah berakhir; sesi tidak dibuat mundur.')
             ->assertSee('Hanya shift berjalan yang dapat dibuka.')
-	    ->assertSee('aria-disabled="true"', false);
+            ->assertSee('aria-disabled="true"', false);
     }
 
     public function test_detail_shows_session_owned_sections_and_assignment_form(): void
@@ -381,6 +382,33 @@ class PasilaSessionTest extends OperationsTestCase
             ->assertOk()
             ->assertSee('data-hold-reason', false)
             ->assertSee('Posko ini belum memiliki Section terverifikasi.');
+    }
+
+    public function test_manual_flag_opens_only_the_admin_web_path_and_never_the_scheduler_or_cli(): void
+    {
+        config(['pasila.opener.enabled' => false, 'pasila.opener.manual_enabled' => true]);
+
+        $this->assertSame('REFUSED', $this->open()['status'], 'CLI tetap ditolak dengan flag manual saja.');
+        $this->assertSame('REFUSED', app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_SCHEDULER)['status']);
+        $this->assertSame(1, Artisan::call('pasila:open-shift'));
+        $opener = app(PasilaShiftOpener::class);
+        $this->assertSame('REFUSED', $opener->openCurrent(PasilaSession::TRIGGER_ADMIN_WEB)['status'], 'Jalur manual tanpa Admin ditolak.');
+        $nonAdmin = User::factory()->create(['role' => User::ROLE_POSKO, 'is_active' => true]);
+        $this->assertSame('REFUSED', $opener->openCurrent(PasilaSession::TRIGGER_ADMIN_WEB, $nonAdmin)['status'], 'Non-Admin ditolak.');
+        $this->actingAs($nonAdmin)->post(route('admin.pasila.open'))->assertForbidden();
+        $inactiveAdmin = User::factory()->admin()->create(['is_active' => false]);
+        $this->assertSame('REFUSED', $opener->openCurrent(PasilaSession::TRIGGER_ADMIN_WEB, $inactiveAdmin)['status'], 'Admin nonaktif ditolak.');
+        $this->assertSame(0, PasilaSession::query()->count());
+
+        $this->actingAs($this->admin)->post(route('admin.pasila.open'))
+            ->assertSessionHas('flash', '4 sesi PASILA dibuka untuk shift berjalan; 0 sesi sudah ada sebelumnya.');
+        $this->assertSame([PasilaSession::TRIGGER_ADMIN_WEB], PasilaSession::query()->pluck('opened_trigger')->unique()->values()->all());
+
+        $commands = collect(app(Schedule::class)->events())->pluck('command')->implode(' ');
+        $this->assertStringNotContainsString('pasila:open-shift', $commands, 'Flag manual tidak mendaftarkan scheduler.');
+
+        config(['pasila.opener.manual_enabled' => false]);
+        $this->actingAs($this->admin)->post(route('admin.pasila.open'))->assertSessionHasErrors('opener');
     }
 
     public function test_admin_web_open_uses_the_same_opener_and_is_refused_when_disabled(): void
