@@ -113,7 +113,7 @@
             </div>
             @if ($veg['ranking']['items'] !== [])
                 <table class="mt-3 w-full min-w-[620px] text-sm">
-                    <thead class="border-b bg-slate-50 text-left"><tr><th class="p-2">#</th><th class="p-2">ID POHON</th><th class="p-2">Kategori aktual</th><th class="p-2">Proyeksi hipotetis</th><th class="p-2">Priority hint</th></tr></thead>
+                    <thead class="border-b bg-slate-50 text-left"><tr><th class="p-2">#</th><th class="p-2">ID POHON</th><th class="p-2">Kategori aktual</th><th class="p-2">Proyeksi hipotetis</th><th class="p-2">Petunjuk prioritas (saran)</th></tr></thead>
                     <tbody>
                         @foreach ($veg['ranking']['items'] as $item)
                             <tr class="border-b"><td class="p-2">{{ $item['lane_rank'] }}</td><td class="p-2">{{ $item['id_pohon'] }}</td><td class="p-2">{{ $item['actual_condition']['cable_category'] }} ({{ $item['actual_condition']['cable_distance_m'] }} m)</td><td class="p-2">{{ $item['hypothetical_projection']['hypothetical_cable_category'] ?? 'UNKNOWN' }}</td><td class="p-2">{{ $item['priority_hint']['value'] }}</td></tr>
@@ -123,6 +123,11 @@
             @else
                 <p class="mt-2 text-sm text-slate-500">Belum ada kandidat yang dapat diranking. Risiko UNKNOWN sampai semantik jarak SPS dan referensi terverifikasi.</p>
             @endif
+        </div>
+    @else
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600" data-vegetation-advisory-off>
+            <p class="font-semibold text-slate-800">Advisory vegetasi SPS tidak ditampilkan</p>
+            <p class="mt-1">Saran prioritas dari master vegetasi (ID POHON) bersifat advisory dan nonaktif pada konfigurasi ini, karena semantik jarak kabel pada data SPS belum dikonfirmasi PLN. Kandidat ROW tetap berasal dari temuan INSPEKSI yang disetujui Admin.</p>
         </div>
     @endif
 </div>

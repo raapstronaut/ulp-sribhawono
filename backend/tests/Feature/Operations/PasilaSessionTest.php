@@ -342,7 +342,7 @@ class PasilaSessionTest extends OperationsTestCase
 
         $response = $this->actingAs($this->admin)->get(route('admin.pasila.index'))->assertOk();
 
-        $response->assertSee('Shift A · Pagi')->assertSee('29 Oct 2026')
+        $response->assertSee('Shift A · Pagi')->assertSee('29 Okt 2026')
             ->assertSee('ROTASI_SECTION baseline-1')
             ->assertSee('bukan ML atau skor risiko')
             ->assertSeeInOrder(['JABUNG', 'Dibuka', 'Menunggu penentuan Section', 'Posko belum memiliki Section terverifikasi'])

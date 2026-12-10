@@ -7,6 +7,7 @@ use App\Models\InspectionFinding;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Services\Inspection\ApprovedFindingWorkOrderService;
+use App\Services\Inspection\InspectionService;
 use App\Services\ShiftService;
 use App\Services\Work\WorkflowConflictException;
 use Carbon\Carbon;
@@ -58,6 +59,26 @@ class InspectionApprovedWorkOrderFlowTest extends OperationsTestCase
         $this->assertSame(WorkOrder::TEAM_ROW, $payload['assigned_team_type'] ?? null);
     }
 
+    public function test_admin_pages_show_follow_up_target_and_whether_finding_has_work_order(): void
+    {
+        $finding = $this->finding(InspectionFinding::VALIDATION_DISETUJUI);
+
+        $this->actingAs($this->admin)->get(route('admin.inspeksi.show', $finding->inspection_id))->assertOk()
+            ->assertSee('Tujuan tindak lanjut (saran tim INSPEKSI)')
+            ->assertSee('ROW (RABAS/PANGKAS/TEBANG)')
+            ->assertSee('Disetujui, belum memiliki WO');
+        $this->actingAs($this->admin)->get(route('admin.inspeksi.index'))->assertOk()
+            ->assertSee('1 disetujui, belum WO')->assertDontSee('sudah WO</span>', false);
+
+        $this->actingAs($this->admin)->post(route('admin.inspeksi.findings.work-order', $finding), $this->rowInput())->assertSessionHasNoErrors();
+        $wo = WorkOrder::query()->findOrFail($finding->fresh()->follow_up_work_order_id);
+
+        $this->actingAs($this->admin)->get(route('admin.inspeksi.show', $finding->inspection_id))->assertOk()
+            ->assertSee($wo->code)->assertSee($wo->status->label())->assertDontSee('Disetujui, belum memiliki WO');
+        $this->actingAs($this->admin)->get(route('admin.inspeksi.index'))->assertOk()
+            ->assertSee('1 sudah WO')->assertDontSee('disetujui, belum WO');
+    }
+
     public function test_same_finding_cannot_create_second_work_order(): void
     {
         $finding = $this->finding(InspectionFinding::VALIDATION_DISETUJUI);
@@ -105,7 +126,7 @@ class InspectionApprovedWorkOrderFlowTest extends OperationsTestCase
         $input['work_type'] = WorkOrder::TYPE_PEKERJAAN_KHUSUS;
 
         try {
-            app(\App\Services\Inspection\InspectionService::class)->approveFinding($finding, $this->admin, null, $input);
+            app(InspectionService::class)->approveFinding($finding, $this->admin, null, $input);
             $this->fail('ACC tidak boleh menerbitkan WO untuk tim yang berbeda dari pilihan INSPEKSI.');
         } catch (ValidationException $e) {
             $this->assertArrayHasKey('follow_up_team_type', $e->errors());

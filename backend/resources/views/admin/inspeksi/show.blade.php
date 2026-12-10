@@ -77,9 +77,20 @@
                         <x-admin.detail-item label="Koordinat">
                             @if ($finding->latitude)<a class="text-blue-600" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query={{ $finding->latitude }},{{ $finding->longitude }}">{{ $finding->latitude }}, {{ $finding->longitude }}</a>@endif
                         </x-admin.detail-item>
-                        <x-admin.detail-item label="Saran tim">{{ $finding->suggested_team_type ?? 'Belum ada' }}</x-admin.detail-item>
+                        <x-admin.detail-item label="Tujuan tindak lanjut (saran tim INSPEKSI)">
+                            {{ ['POSKO' => 'POSKO (pemasangan APKUK)', 'ROW' => 'ROW (RABAS/PANGKAS/TEBANG)', 'HARSUS' => 'HARSUS (pekerjaan khusus)'][$finding->suggested_team_type] ?? ($finding->suggested_team_type ?? 'Belum ditentukan') }}
+                        </x-admin.detail-item>
                         <x-admin.detail-item label="WO tindak lanjut">
-                            @if ($finding->followUpWorkOrder)<a class="text-blue-600" href="{{ route('admin.work-orders.show', $finding->followUpWorkOrder) }}">{{ $finding->followUpWorkOrder->code }}</a>@endif
+                            @if ($finding->followUpWorkOrder)
+                                <a class="font-semibold text-blue-600" href="{{ route('admin.work-orders.show', $finding->followUpWorkOrder) }}">{{ $finding->followUpWorkOrder->code }}</a>
+                                <span class="text-xs text-slate-500">· {{ $finding->followUpWorkOrder->team_type }} · {{ $finding->followUpWorkOrder->status->label() }}</span>
+                            @elseif ($finding->validation_status === \App\Models\InspectionFinding::VALIDATION_DISETUJUI)
+                                <x-admin.status-badge tone="amber">Disetujui, belum memiliki WO</x-admin.status-badge>
+                            @elseif ($finding->validation_status === \App\Models\InspectionFinding::VALIDATION_DITOLAK)
+                                <span class="text-xs text-slate-500">Tidak diterbitkan (temuan ditolak)</span>
+                            @else
+                                <span class="text-xs text-slate-500">Menunggu keputusan Admin</span>
+                            @endif
                         </x-admin.detail-item>
                     </dl>
                     <div class="flex flex-wrap gap-2">

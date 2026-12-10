@@ -9,6 +9,8 @@ use App\Models\Posko;
 use App\Models\ShiftInstance;
 use App\Services\Apkuk\Generation\ApkukShiftGenerator;
 use App\Services\Apkuk\Generation\ApkukShiftQuota;
+use App\Services\Apkuk\SectionPoskoMap;
+use App\Services\ApkukCandidateService;
 use App\Services\ShiftService;
 use App\Services\Vegetation\ReadOnlySnapshot;
 use App\Support\DataLoader;
@@ -27,7 +29,7 @@ use Illuminate\View\View;
  */
 class ShiftQuotaController extends Controller
 {
-    public function index(Request $request, ShiftService $shifts, ApkukShiftQuota $quota, ApkukShiftGenerator $generator, DataLoader $load): View
+    public function index(Request $request, ShiftService $shifts, ApkukShiftQuota $quota, ApkukShiftGenerator $generator, ApkukCandidateService $candidates, DataLoader $load): View
     {
         $current = $shifts->instanceAt();
         $date = QueryInput::date($request, 'operational_date') ?: $current['operational_date'];
@@ -36,15 +38,19 @@ class ShiftQuotaController extends Controller
         $instance = $load->attempt('instance', fn () => ShiftInstance::query()->whereDate('operational_date', $date)->where('shift_code', $code)->first());
 
         $scheduled = $load->attempt('scheduled', fn () => $quota->scheduled($date, $code), []);
+        // Kandidat APKUK saat ini (baca-saja): valid lalu dipetakan wilayah dengan aturan generator.
+        $territory = $load->attempt('territory', fn () => ReadOnlySnapshot::run(DB::connection(), fn () => SectionPoskoMap::load()->summarizeCandidates($candidates->evaluate())));
         $allocations = $instance ? $load->attempt('allocations', fn () => ApkukShiftAllocation::query()->where('shift_instance_id', $instance->id)->get()->keyBy('posko_id'), collect()) : collect();
         $rows = $load->attempt('poskos', fn () => Posko::query()->where('is_active', true)->orderBy('nama_posko')->get(), collect())
-            ->map(function (Posko $posko) use ($scheduled, $allocations): array {
+            ->map(function (Posko $posko) use ($scheduled, $allocations, $territory): array {
                 $carry = $scheduled[$posko->id]['carry_over'] ?? collect();
                 $existing = $scheduled[$posko->id]['existing'] ?? collect();
                 $generated = $existing->whereNotNull('generation_run_id');
                 $total = $carry->count() + $existing->count();
                 $overload = max(0, $total - ApkukShiftQuota::TARGET_PER_SHIFT);
                 $allocation = $allocations->get($posko->id);
+                $open = max(0, ApkukShiftQuota::TARGET_PER_SHIFT - $total);
+                $available = is_array($territory) ? ($territory['mapped_by_posko'][$posko->id] ?? 0) : null;
 
                 return [
                     'posko' => $posko,
@@ -52,7 +58,16 @@ class ShiftQuotaController extends Controller
                     'manual' => $existing->whereNull('generation_run_id'),
                     'generated' => $generated,
                     'total' => $total,
-                    'open_slots' => max(0, ApkukShiftQuota::TARGET_PER_SHIFT - $total),
+                    'open_slots' => $open,
+                    'available_candidates' => $available,
+                    // Alasan patokan belum terpenuhi, dari data nyata; tidak ada pengisian otomatis.
+                    'quota_reason' => match (true) {
+                        $open === 0 => 'Patokan terpenuhi.',
+                        $available === null => 'Kandidat tidak dapat dihitung saat ini.',
+                        $available === 0 => 'Tidak ada kandidat APKUK valid yang terpetakan ke POSKO ini.',
+                        $available < $open => "Kandidat terpetakan hanya {$available}, kurang dari sisa slot {$open}. Generator otomatis nonaktif.",
+                        default => "{$available} kandidat terpetakan tersedia. Generator otomatis nonaktif; terbitkan lewat WO manual.",
+                    },
                     'overload' => $overload,
                     // WO non-limpahan dibatasi enam, jadi kelebihan yang sah tidak pernah melebihi jumlah limpahan.
                     'overload_from_carry_over' => $overload <= $carry->count(),
@@ -92,6 +107,7 @@ class ShiftQuotaController extends Controller
             'isCurrent' => $date === $current['operational_date'] && $code === $current['code'],
             'shiftOptions' => collect($shifts->codes())->mapWithKeys(fn ($c) => [$c => 'Shift '.$c.' ('.$shifts->describe($c)['time'].')'])->all(),
             'rows' => $rows,
+            'territory' => is_array($territory) ? $territory : null,
             'target' => ApkukShiftQuota::TARGET_PER_SHIFT,
             'latestPreview' => $dryRun ?? $runs->firstWhere('mode', ApkukGenerationRun::MODE_PREVIEW),
             'isDryRun' => $dryRun !== null,

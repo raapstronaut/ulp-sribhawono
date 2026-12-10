@@ -23,7 +23,7 @@
 <div class="mx-auto max-w-7xl space-y-3 pb-6" data-quota-shift-compact="v3">
     <x-admin.posko-tabs />
 
-    <x-admin.page-header section="Pekerjaan" title="Kuota Shift APKUK" state="partial"
+    <x-admin.page-header section="Pekerjaan" title="Kuota Shift APKUK" state="partial" :state-note="'Generator INSPEKSI belum tersedia'.(isset($territory['held']) ? '; '.$territory['held'].' kandidat tertahan karena wilayah Section–POSKO belum terbukti' : '').'.'"
         description="Pantau patokan enam WO otomatis per POSKO/shift, total pekerjaan, dan tambahan WO manual Admin. Generator INSPEKSI belum tersedia.">
         <x-slot:actions>
             <x-admin.status-badge tone="slate">Lingkungan: {{ $environment }}</x-admin.status-badge>
@@ -52,6 +52,30 @@
         </div>
     </section>
 
+    {{-- Empat tahap yang berbeda: kandidat tersedia, kandidat tertahan, rencana distribusi (pratinjau), WO diterbitkan. --}}
+    <section class="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="Tahapan dari kandidat ke WO" data-quota-stages>
+        <div class="rounded-xl border border-emerald-200 bg-white px-4 py-3 shadow-sm">
+            <div class="text-[10px] font-bold uppercase text-emerald-700">1 · Kandidat tersedia</div>
+            <div class="mt-1 text-2xl font-black text-slate-900">{{ $territory['mapped'] ?? '—' }}</div>
+            <p class="mt-1 text-[11px] text-slate-500">Data APKUK valid dan wilayah POSKO-nya terbukti. Siap dijadikan WO.</p>
+        </div>
+        <div class="rounded-xl border border-amber-200 bg-white px-4 py-3 shadow-sm">
+            <div class="text-[10px] font-bold uppercase text-amber-700">2 · Kandidat tertahan</div>
+            <div class="mt-1 text-2xl font-black text-slate-900">{{ $territory['held'] ?? '—' }}</div>
+            <p class="mt-1 text-[11px] text-slate-500">Data valid, tetapi POSKO pemilik Section belum terbukti. Tidak dibagikan otomatis.</p>
+        </div>
+        <div class="rounded-xl border border-blue-200 bg-white px-4 py-3 shadow-sm">
+            <div class="text-[10px] font-bold uppercase text-blue-700">3 · Rencana distribusi</div>
+            <div class="mt-1 text-2xl font-black text-slate-900">{{ $latestPreview && $latestPreview->status === ApkukGenerationRun::STATUS_COMPLETED ? collect($latestPreview->summary)->sum('new_this_run') : '—' }}</div>
+            <p class="mt-1 text-[11px] text-slate-500">Hasil pratinjau: usulan pembagian ke POSKO. Belum menjadi WO.</p>
+        </div>
+        <div class="rounded-xl border border-slate-300 bg-white px-4 py-3 shadow-sm">
+            <div class="text-[10px] font-bold uppercase text-slate-700">4 · WO diterbitkan</div>
+            <div class="mt-1 text-2xl font-black text-slate-900">{{ $rows->sum('total') }}</div>
+            <p class="mt-1 text-[11px] text-slate-500">WO nyata pada shift ini (manual Admin, limpahan, atau generator).</p>
+        </div>
+    </section>
+
     {{-- Filter dan simulasi tetap dua aksi berbeda; generate tidak dibuka paksa. --}}
     <x-admin.panel flush title="Periode & pratinjau" description="Pilih hari operasional dan shift. Pratinjau menghitung kandidat tanpa membuat WO.">
         <x-admin.filter-bar :action="route('admin.shift-quota.index')" :reset-url="route('admin.shift-quota.index')" :active="request()->hasAny(['operational_date', 'shift_code'])">
@@ -74,9 +98,9 @@
         <div class="grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-6">
             <x-admin.stat-card label="Patokan otomatis" :value="$rows->count() * $target" hint="Semua POSKO aktif pada shift ini" />
             <x-admin.stat-card label="WO terjadwal" :value="$rows->sum('total')" hint="WO nyata, tidak termasuk simulasi" tone="blue" />
-            <x-admin.stat-card label="Selisih total ke 6" :value="$totals['open']" hint="Indikator total vs patokan, bukan slot generator otomatis" tone="amber" />
+            <x-admin.stat-card label="Sisa slot ke patokan" :value="$totals['open']" hint="Patokan dikurangi WO nyata; tidak diisi otomatis" tone="amber" />
             <x-admin.stat-card label="WO limpahan sah" :value="$totals['carry']" hint="Reschedule yang disetujui" />
-            <x-admin.stat-card label="WO manual/lain" :value="$totals['manual']" hint="Bukan dari generator" />
+            <x-admin.stat-card label="WO manual Admin" :value="$totals['manual']" hint="Diterbitkan Admin, bukan generator" />
             <x-admin.stat-card label="WO dari generator" :value="$totals['generated']" hint="Sudah tersimpan, bukan pratinjau" tone="blue" />
         </div>
     </section>
@@ -87,7 +111,7 @@
         @else
             <x-admin.table>
                 <x-slot:head>
-                    <th class="px-4 py-3">Posko</th><th class="px-4 py-3 text-right">Target</th><th class="px-4 py-3 text-right">Limpahan</th><th class="px-4 py-3 text-right">Manual/lain</th><th class="px-4 py-3 text-right">Generator</th><th class="px-4 py-3">Terisi / target</th><th class="px-4 py-3 text-right">Selisih total ke 6</th><th class="px-4 py-3 text-right">Di atas patokan</th><th class="px-4 py-3">Alokasi generate</th>
+                    <th class="px-4 py-3">Posko</th><th class="px-4 py-3 text-right">Target</th><th class="px-4 py-3 text-right">Limpahan</th><th class="px-4 py-3 text-right">Manual Admin</th><th class="px-4 py-3 text-right">Generator</th><th class="px-4 py-3">Terisi / target</th><th class="px-4 py-3 text-right">Sisa slot</th><th class="px-4 py-3 text-right">Di atas patokan</th><th class="px-4 py-3">Mengapa belum {{ $target }}?</th><th class="px-4 py-3">Alokasi generate</th>
                 </x-slot:head>
                 @foreach ($rows as $row)
                     <tr class="hover:bg-slate-50" data-posko="{{ $row['posko']->nama_posko }}">
@@ -113,6 +137,7 @@
                                 —
                             @endif
                         </td>
+                        <td class="px-4 py-3 text-xs {{ $row['open_slots'] ? 'text-amber-800' : 'text-emerald-700' }}" data-quota-reason>{{ $row['quota_reason'] }}</td>
                         <td class="px-4 py-3 text-xs">
                             @if ($row['allocation'])
                                 Eksekusi #{{ $row['allocation']->generation_run_id }} · {{ $fmt($row['allocation']->generated_at) }}

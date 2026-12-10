@@ -21,6 +21,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
@@ -51,7 +52,13 @@ class InspectionController extends Controller
             'hasFilter' => collect($filters)->contains(fn ($v) => $v !== ''),
             'inspections' => $load->attempt('inspections', fn () => Inspection::query()
                 ->with(['fieldTeam', 'penyulang'])
-                ->withCount(['findings', 'findings as pending_count' => fn ($q) => $q->where('validation_status', InspectionFinding::VALIDATION_MENUNGGU)])
+                ->withCount([
+                    'findings',
+                    'findings as pending_count' => fn ($q) => $q->where('validation_status', InspectionFinding::VALIDATION_MENUNGGU),
+                    // Disetujui tetapi belum memiliki WO tindak lanjut; tampil sebagai pekerjaan tertunda.
+                    'findings as approved_without_wo_count' => fn ($q) => $q->where('validation_status', InspectionFinding::VALIDATION_DISETUJUI)->whereNull('follow_up_work_order_id'),
+                    'findings as with_wo_count' => fn ($q) => $q->whereNotNull('follow_up_work_order_id'),
+                ])
                 ->when($filters['field_team_id'] !== '', fn ($q) => $q->where('field_team_id', $filters['field_team_id']))
                 ->when($filters['penyulang_id'] !== '', fn ($q) => $q->where('penyulang_id', $filters['penyulang_id']))
                 ->when($filters['result'] === 'finding', fn ($q) => $q->where('has_finding', true))
@@ -193,7 +200,7 @@ class InspectionController extends Controller
             WorkOrder::TEAM_ROW.'|'.WorkOrder::TYPE_TEBANG,
         ];
         $data = $request->validate([
-            'follow_up' => ['required', 'string', \Illuminate\Validation\Rule::in($allowed)],
+            'follow_up' => ['required', 'string', Rule::in($allowed)],
             'field_team_id' => ['nullable', 'uuid'],
             'work_date' => ['required', 'date_format:Y-m-d'],
             'due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:work_date'],
@@ -220,7 +227,7 @@ class InspectionController extends Controller
             'posko_id' => ['required', 'uuid'],
             'field_team_id' => ['nullable', 'uuid'],
             'work_date' => ['required', 'date_format:Y-m-d'],
-            'shift_code' => ['required', \Illuminate\Validation\Rule::in($shifts->codes())],
+            'shift_code' => ['required', Rule::in($shifts->codes())],
             'notes' => ['nullable', 'string', 'max:2000'],
         ]);
 

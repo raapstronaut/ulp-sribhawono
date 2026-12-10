@@ -13,6 +13,7 @@ use App\Models\ReferenceCode;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderIssue;
 use App\Models\WorkOrderReport;
+use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\ApkukCandidateService;
 use App\Services\ApkukWorkOrderService;
 use App\Services\ShiftService;
@@ -169,6 +170,16 @@ class WorkOrderController extends Controller
         $selectedId = (int) old('apkuk_id', $request->query('apkuk_id'));
         $selected = $selectedId > 0 ? $all->get($selectedId) : null;
 
+        // Kepemilikan wilayah dari SectionPoskoMap terverifikasi (sama dengan generator): hanya
+        // rekomendasi. Kontrak WO manual tetap: Admin memilih POSKO aktif mana pun.
+        $territory = SectionPoskoMap::load()->summarizeCandidates($all);
+        $ownership = collect($territory['by_candidate']);
+        $summary['mapped'] = $territory['mapped'];
+        $summary['held'] = $territory['held'];
+        $summary['held_reasons'] = $territory['held_by_reason'];
+        $recommendation = $selected?->isEligible() ? $ownership->get($selected->apkuk->id) : null;
+        $ownership_labels = SectionPoskoMap::LABELS;
+
         $poskos = Posko::where('is_active', true)->orderBy('nama_posko')->get();
         $penyulangs = Penyulang::where('is_active', true)->orderBy('kode_penyulang')->get();
         $shift_options = array_map(fn (string $code) => $shiftService->describe($code), $shiftService->codes());
@@ -186,7 +197,10 @@ class WorkOrderController extends Controller
             'shift_options',
             'default_work_date',
             'default_shift',
-            'issue_labels'
+            'issue_labels',
+            'ownership',
+            'recommendation',
+            'ownership_labels'
         ));
     }
 

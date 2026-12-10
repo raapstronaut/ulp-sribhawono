@@ -12,7 +12,7 @@
 
 @section('content')
 <div class="mx-auto max-w-7xl space-y-5 pb-12">
-    <x-admin.page-header section="Pekerjaan" :parent="$isHarsus ? 'HARSUS' : 'ROW'" :parent-url="route($backRoute)" :title="$title" state="partial"
+    <x-admin.page-header section="Pekerjaan" :parent="$isHarsus ? 'HARSUS' : 'ROW'" :parent-url="route($backRoute)" :title="$title" state="partial" :state-note="$isHarsus ? 'Data aset dan koordinat belum lengkap untuk seluruh jaringan.' : 'Semantik data vegetasi SPS belum dikonfirmasi PLN; prioritas bersifat saran.'"
         :description="$isHarsus ? 'Pilih aset jaringan dari penyulang yang benar, lalu tetapkan jenis pekerjaan dan jadwal.' : 'Pilih titik vegetasi dari penyulang yang benar, lalu tentukan RABAS, PANGKAS, atau TEBANG dan jadwal pekerjaan.'">
         <x-slot:actions>
             <x-admin.button variant="secondary" :href="route($backRoute)">Kembali ke daftar WO</x-admin.button>

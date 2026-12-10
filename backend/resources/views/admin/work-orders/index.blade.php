@@ -34,7 +34,7 @@
     <!-- Konteks shift selalu memakai hari operasional WIB -->
     <section aria-label="Konteks shift POSKO" class="flex flex-col gap-3 rounded-xl border border-blue-100 bg-blue-50 px-5 py-4 shadow-sm sm:flex-row sm:items-center sm:justify-between">
         <div class="space-y-1">
-            <p class="text-sm font-bold text-blue-950">Shift {{ $shift_name }} · {{ $shift_time }} WIB</p>
+            <p class="text-sm font-bold text-blue-950">Shift {{ $shift_name }} · {{ $shift_time }}</p>
             <p class="text-xs text-blue-800">Tanggal operasional: <strong>{{ \Illuminate\Support\Carbon::parse($operational_date)->format('d/m/Y') }}</strong> · Acuan {{ $target_per_shift }} WO per POSKO / shift, total {{ $target_total }} WO se-ULP.</p>
         </div>
         <p class="max-w-sm text-xs text-blue-800">Satu WO = satu pekerjaan. Jumlah APKUK fisik dicatat terpisah dalam laporan. Alokasi dan limpahan sah dilihat di Kuota Shift.</p>

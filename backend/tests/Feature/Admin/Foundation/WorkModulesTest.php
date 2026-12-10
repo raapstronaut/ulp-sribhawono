@@ -57,6 +57,27 @@ class WorkModulesTest extends FoundationTestCase
             ->assertSee(route('admin.pasila.show', ['posko' => $this->pugung, 'work_date' => '2026-10-20', 'shift_code' => 'A']));
     }
 
+    public function test_pre_presentation_display_fixes_dates_timezones_and_partial_state_notes(): void
+    {
+        // Waktu shift dari ShiftService sudah berakhiran WIB; tidak boleh tampil "WIB WIB".
+        $this->actingAs($this->admin)->get(route('admin.work-orders.index'))->assertOk()
+            ->assertSee('08:00–16:00 WIB')->assertDontSee('WIB WIB');
+
+        // Tanggal PASILA memakai nama bulan Indonesia, bukan "Oct".
+        $this->actingAs($this->admin)->get(route('admin.pasila.index'))->assertOk()
+            ->assertSee('20 Okt 2026')->assertDontSee('20 Oct 2026')
+            ->assertSee('Pembukaan sesi otomatis nonaktif; sesi dibuka manual oleh Admin.')
+            ->assertSee('Belum ada section terverifikasi');
+
+        // Badge "Sebagian data tersedia" tetap tampil, kini dengan penjelasan alasannya.
+        $this->actingAs($this->admin)->get(route('admin.harsus.index'))->assertOk()
+            ->assertSee('Sebagian data tersedia')->assertSee('data-state-note', false)
+            ->assertSee('Alur limpahan ke HARSUS (tersedia)')->assertDontSee('Alur child WO HARSUS otomatis belum tersedia');
+
+        // Judul halaman dengan "&" tidak ter-escape dua kali di tab ruang kerja.
+        $this->actingAs($this->admin)->get(route('admin.reviews.index'))->assertOk()->assertDontSee('&amp;amp;', false);
+    }
+
     public function test_pasila_filters_by_posko_and_shift_and_ignores_invalid_dates(): void
     {
         $this->makeWorkOrder(['posko_id' => $this->pugung->id, 'shift_code' => 'B']);
@@ -64,7 +85,7 @@ class WorkModulesTest extends FoundationTestCase
         $this->actingAs($this->admin)
             ->get(route('admin.pasila.index', ['posko_id' => $this->jabung->id, 'shift_code' => 'B', 'work_date' => '2026-02-31']))
             ->assertOk()
-            ->assertSee('Shift B · Sore')->assertSee('20 Oct 2026')
+            ->assertSee('Shift B · Sore')->assertSee('20 Okt 2026')
             ->assertSee('JABUNG')
             ->assertDontSee('2 WO · 1 aktif');
 

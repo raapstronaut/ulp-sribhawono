@@ -14,7 +14,6 @@ use App\Services\ApkukCandidate;
 use App\Services\ApkukCandidateService;
 use App\Services\ApkukWorkOrderService;
 use App\Services\ShiftService;
-use App\Support\PenyulangName;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
@@ -296,8 +295,7 @@ final class ApkukShiftGenerator
         $held = [];
         foreach ($candidates->filter(fn (ApkukCandidate $candidate) => $candidate->isEligible()) as $candidate) {
             // Section efektif (sumber atau koreksi Admin B1); bila kosong/DUMMY nilai sumber dipakai untuk alasan.
-            $section = $candidate->sectionName ?? $candidate->apkuk->section;
-            $resolved = $map->resolve(PenyulangName::canonical($candidate->penyulang?->kode_penyulang), $section);
+            $resolved = $map->resolveCandidate($candidate);
             if ($resolved['posko'] === null) {
                 $held[] = [
                     'apkuk_id' => $candidate->apkuk->id,

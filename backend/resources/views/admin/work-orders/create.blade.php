@@ -70,15 +70,29 @@
                     @csrf
                     <input type="hidden" name="apkuk_id" value="{{ $a->id }}">
 
+                    @php $recommendedId = $recommendation['posko']?->id; @endphp
+                    <div class="md:col-span-4 rounded-lg border px-4 py-3 text-xs leading-relaxed {{ $recommendedId ? 'border-emerald-200 bg-emerald-50 text-emerald-900' : 'border-amber-200 bg-amber-50 text-amber-900' }}" data-posko-recommendation>
+                        @if($recommendedId)
+                            <strong>Wilayah POSKO:</strong> Section <strong>{{ $recommendation['section'] }}</strong> pada penyulang {{ $selected->penyulang?->nama_penyulang ?? $a->penyulang }} tercatat milik <strong>POSKO {{ $recommendation['posko']->nama_posko }}</strong> menurut referensi Section–POSKO terverifikasi (dasar yang sama dengan generator).
+                        @else
+                            <strong>Wilayah POSKO belum dapat ditentukan:</strong> {{ $ownership_labels[$recommendation['reason'] ?? ''] ?? 'Referensi Section–POSKO tidak tersedia' }}.
+                            Kandidat tetap valid untuk WO manual, tetapi tertahan dari distribusi kuota otomatis. Pilih POSKO berdasarkan keputusan Admin dan catat dasarnya pada kolom Catatan.
+                        @endif
+                    </div>
                     <div>
                         <label for="posko_id" class="mb-1 block text-xs font-semibold text-slate-700">POSKO penanggung jawab <span class="text-red-600">*</span></label>
-                        <select id="posko_id" name="posko_id" required class="w-full rounded-lg border px-3 py-2 text-sm {{ $errors->has('posko_id') ? 'border-red-400' : 'border-slate-300' }}">
+                        <select id="posko_id" name="posko_id" required data-recommended="{{ $recommendedId }}" class="w-full rounded-lg border px-3 py-2 text-sm {{ $errors->has('posko_id') ? 'border-red-400' : 'border-slate-300' }}">
                             <option value="">— Pilih POSKO —</option>
                             @foreach($poskos as $posko)
-                                <option value="{{ $posko->id }}" @selected(old('posko_id') === $posko->id)>{{ $posko->nama_posko }}</option>
+                                <option value="{{ $posko->id }}" @selected(old('posko_id') === $posko->id)>{{ $posko->nama_posko }}{{ $recommendedId === $posko->id ? ' (rekomendasi wilayah)' : '' }}</option>
                             @endforeach
                         </select>
-                        <p class="mt-1 text-[10px] text-slate-500">Dipilih manual; sistem tidak menebak POSKO dari penyulang.</p>
+                        <p class="mt-1 text-[10px] text-slate-500">Tetap dipilih Admin. Rekomendasi hanya dari referensi Section–POSKO terverifikasi, bukan tebakan dari penyulang.</p>
+                        @if($recommendedId)
+                            <p class="mt-1 hidden rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800" data-cross-region-warning>
+                                POSKO berbeda dari wilayah Section (POSKO {{ $recommendation['posko']->nama_posko }}). Penugasan lintas wilayah diperbolehkan untuk WO manual; tuliskan alasannya pada kolom Catatan agar tercatat di WO.
+                            </p>
+                        @endif
                     </div>
                     <div>
                         <label for="work_date" class="mb-1 block text-xs font-semibold text-slate-700">Tanggal operasional <span class="text-red-600">*</span></label>
@@ -95,7 +109,7 @@
                     </div>
                     <div>
                         <label for="notes" class="mb-1 block text-xs font-semibold text-slate-700">Catatan (opsional)</label>
-                        <input id="notes" type="text" name="notes" maxlength="1000" value="{{ old('notes') }}" class="w-full rounded-lg border px-3 py-2 text-sm {{ $errors->has('notes') ? 'border-red-400' : 'border-slate-300' }}">
+                        <input id="notes" type="text" name="notes" maxlength="1000" value="{{ old('notes') }}" placeholder="Mis. alasan penugasan lintas wilayah" class="w-full rounded-lg border px-3 py-2 text-sm {{ $errors->has('notes') ? 'border-red-400' : 'border-slate-300' }}">
                     </div>
                     <div class="md:col-span-4 rounded-lg border border-blue-100 bg-blue-50 px-4 py-3 text-xs leading-relaxed text-blue-900">
                         <strong>Konfirmasi penerbitan:</strong> Lokasi <strong>{{ $a->no_tiang }}</strong> dengan target <strong>{{ $a->kurang_bh }} bh</strong>. Pastikan POSKO, tanggal operasional dan shift yang dipilih sudah benar. Setelah konfirmasi, sistem tetap memeriksa kandidat, jadwal dan kuota.
@@ -104,6 +118,17 @@
                         <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-lg text-sm font-semibold shadow-sm">Buat WO APKUK</button>
                     </div>
                 </form>
+                @if($recommendedId)
+                    <script>
+                        (() => {
+                            const select = document.getElementById('posko_id');
+                            const warning = document.querySelector('[data-cross-region-warning]');
+                            const sync = () => warning.classList.toggle('hidden', !select.value || select.value === select.dataset.recommended);
+                            select.addEventListener('change', sync);
+                            sync();
+                        })();
+                    </script>
+                @endif
             @else
                 <div class="p-5 border-t border-slate-100 text-sm text-red-700">
                     <p class="font-semibold">Lokasi ini tidak dapat dibuatkan WO:</p>
@@ -129,11 +154,24 @@
     </div>
 
     <!-- Data quality summary -->
-    <section class="grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <section class="grid grid-cols-1 lg:grid-cols-4 gap-4">
         <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
-            <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Kandidat valid</span>
+            <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">1 · Kandidat valid</span>
             <div class="text-3xl font-black text-slate-800 mt-1">{{ $summary['eligible'] }}</div>
-            <div class="mt-2 text-[10px] text-slate-500">dari {{ $summary['total'] }} baris APKUK tersinkron</div>
+            <div class="mt-2 text-[10px] text-slate-500">dari {{ $summary['total'] }} baris APKUK tersinkron. Valid = data lokasi layak dijadikan WO.</div>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm">
+            <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">2 · Wilayah POSKO</span>
+            <div class="mt-1 flex items-baseline gap-3">
+                <div><span class="text-3xl font-black text-emerald-700">{{ $summary['mapped'] }}</span> <span class="text-[10px] text-slate-500">terpetakan</span></div>
+                <div><span class="text-3xl font-black text-amber-700">{{ $summary['held'] }}</span> <span class="text-[10px] text-slate-500">tertahan</span></div>
+            </div>
+            <ul class="mt-2 space-y-0.5 text-[10px] text-slate-600">
+                @foreach($summary['held_reasons'] as $code => $count)
+                    <li class="flex justify-between gap-2"><span>{{ $ownership_labels[$code] ?? $code }}</span><strong>{{ $count }}</strong></li>
+                @endforeach
+            </ul>
+            <div class="mt-2 text-[10px] text-slate-500">Tertahan = valid, tetapi POSKO pemilik Section belum terbukti; tidak masuk kuota otomatis, masih bisa WO manual.</div>
         </div>
         <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm lg:col-span-2">
             <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Tidak dijadikan kandidat (satu baris bisa punya beberapa alasan)</span>
@@ -165,7 +203,7 @@
         </form>
 
         <div class="overflow-x-auto">
-            <table class="w-full text-left text-sm text-slate-600 min-w-[960px]">
+            <table class="w-full text-left text-sm text-slate-600 min-w-[1100px]">
                 <thead class="text-[10px] uppercase font-bold text-slate-500 border-b border-slate-200 tracking-wider">
                     <tr>
                         <th class="px-4 py-3">No. Tiang</th>
@@ -173,6 +211,7 @@
                         <th class="px-4 py-3 text-center">Kurang bh</th>
                         <th class="px-4 py-3">Status sumber</th>
                         <th class="px-4 py-3">Tgl laporan</th>
+                        <th class="px-4 py-3">Wilayah POSKO</th>
                         <th class="px-4 py-3">Keterangan</th>
                         <th class="px-4 py-3 text-center">Aksi</th>
                     </tr>
@@ -189,6 +228,16 @@
                             <td class="px-4 py-3 text-center font-bold {{ $candidate->isEligible() ? 'text-slate-900' : 'text-slate-400' }}">{{ $a->kurang_bh ?? '—' }}</td>
                             <td class="px-4 py-3 text-xs">{{ $a->status ?? '-' }}</td>
                             <td class="px-4 py-3 text-xs">{{ $a->tanggal?->format('d/m/Y') ?? '-' }}</td>
+                            <td class="px-4 py-3 text-[11px]">
+                                @php $own = $ownership->get($a->id); @endphp
+                                @if($own === null)
+                                    <span class="text-slate-400">—</span>
+                                @elseif($own['posko'])
+                                    <span class="font-semibold text-emerald-700">{{ $own['posko']->nama_posko }}</span>
+                                @else
+                                    <span class="text-amber-700" title="{{ $ownership_labels[$own['reason']] ?? $own['reason'] }}">Tertahan: {{ $ownership_labels[$own['reason']] ?? $own['reason'] }}</span>
+                                @endif
+                            </td>
                             <td class="px-4 py-3 text-[11px]">
                                 @if($candidate->isEligible())
                                     <span class="text-emerald-700 font-semibold">Valid</span>
@@ -212,7 +261,7 @@
                         </tr>
                     @empty
                         <tr>
-                            <td colspan="7" class="px-4 py-12 text-center text-sm text-slate-500">Tidak ada data APKUK yang cocok dengan filter.</td>
+                            <td colspan="8" class="px-4 py-12 text-center text-sm text-slate-500">Tidak ada data APKUK yang cocok dengan filter.</td>
                         </tr>
                     @endforelse
                 </tbody>

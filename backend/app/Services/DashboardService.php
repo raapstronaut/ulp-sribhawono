@@ -69,7 +69,7 @@ class DashboardService
         return [
             'context' => [
                 'updated_at' => $now->toIso8601String(),
-                'updated_at_label' => $now->format('d-m-Y H:i').' WIB',
+                'updated_at_label' => $now->format('d/m/Y H:i').' WIB',
                 'period' => $period,
                 'period_label' => self::PERIODS[$period],
                 'period_from' => $from->toDateString(),

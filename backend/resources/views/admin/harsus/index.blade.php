@@ -28,7 +28,7 @@
     <x-admin.page-header
         section="Pekerjaan"
         title="HARSUS"
-        state="partial"
+        state="partial" state-note="Data aset dan koordinat belum lengkap untuk seluruh jaringan; laporan lapangan bergantung aplikasi Android."
         description="Pantau WO pekerjaan khusus dari Admin dan limpahan lintas tim, termasuk penugasan dan penyelesaiannya."
     >
         <x-slot:actions>
@@ -243,9 +243,18 @@
             </p>
 
             <p>
-                <strong class="text-slate-800">Eskalasi lintas tim:</strong>
-                Memerlukan persetujuan Admin. Pembuatan child WO otomatis
-                dari eskalasi belum tersedia.
+                <strong class="text-slate-800">Limpahan lintas tim:</strong>
+                tim mengajukan limpahan dari WO asal, lalu Admin memutuskan di
+                Review &amp; Validasi. Bila disetujui, sistem membuat WO HARSUS
+                baru (child) dan WO asal berstatus Selesai Diteruskan. Tidak
+                ada limpahan yang dibuat tanpa persetujuan Admin.
+            </p>
+
+            <p>
+                <strong class="text-slate-800">Melacak hubungan WO:</strong>
+                kolom Kode WO di daftar menampilkan tautan <em>Asal</em> ke WO
+                pengirim; detail WO asal menampilkan child WO hasil limpahan.
+                Satu lokasi tidak dapat memiliki dua WO aktif sekaligus.
             </p>
 
             <p>
@@ -272,7 +281,7 @@
 
         <div class="grid gap-4 border-t border-slate-100 p-4 lg:grid-cols-2">
             <x-admin.unavailable-panel
-                title="Aset Target &amp; Kebutuhan Teknis"
+                title="Aset Target & Kebutuhan Teknis"
                 description="Setiap WO khusus akan menampilkan aset target, kebutuhan pemadaman, peralatan, dan kompetensi setelah datanya tersedia."
                 :requirements="[
                     'Master aset canonical dengan ID stabil',
@@ -281,22 +290,17 @@
                 ]"
             />
 
-            <x-admin.unavailable-panel
-                title="Eskalasi Lintas Tim"
-                description="Permintaan eskalasi memerlukan keputusan Admin. Alur child WO HARSUS otomatis belum tersedia."
-                :requirements="[
-                    'Tabel work_escalations dan approvals',
-                    'Transaksi ACC atomik beserta audit',
-                    'Kode alasan eskalasi resmi'
-                ]"
-            >
-                <a
-                    href="{{ route('admin.reviews.index') }}"
-                    class="mt-2 inline-block text-xs font-semibold text-blue-600 hover:text-blue-800"
-                >
-                    Buka Review &amp; Validasi
-                </a>
-            </x-admin.unavailable-panel>
+            <div class="rounded-lg border border-slate-200 p-4 text-xs leading-5 text-slate-600" data-harsus-escalation-flow>
+                <p class="font-semibold text-slate-800">Alur limpahan ke HARSUS (tersedia)</p>
+                <ol class="mt-2 list-decimal space-y-1 pl-4">
+                    <li>Tim POSKO/ROW mengajukan limpahan dengan kode alasan dari WO yang sedang dikerjakan.</li>
+                    <li>Admin menyetujui atau menolak di Review &amp; Validasi, serta menentukan tim dan jadwal.</li>
+                    <li>Disetujui: WO HARSUS baru dibuat dan tertaut ke WO asal; WO asal menjadi Selesai Diteruskan.</li>
+                    <li>Ditolak: tidak ada WO baru; WO asal tetap pada tim semula.</li>
+                </ol>
+                <p class="mt-2 text-slate-500">Kode alasan limpahan saat ini konfigurasi development, belum standar resmi PLN.</p>
+                <a href="{{ route('admin.reviews.index') }}" class="mt-2 inline-block font-semibold text-blue-600 hover:text-blue-800">Buka Review &amp; Validasi</a>
+            </div>
         </div>
     </details>
 </div>
