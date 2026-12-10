@@ -281,7 +281,9 @@ void main() {
 
       await tester.tap(find.text('Buka Inspeksi'));
       await tester.pumpAndSettle();
-      expect(find.text('Inspeksi belum tersedia'), findsOneWidget);
+      expect(find.text('Kunjungan inspeksi'), findsOneWidget);
+      expect(find.text('Ambil GPS kunjungan'), findsOneWidget);
+      expect(find.text('Kirim kunjungan'), findsOneWidget);
     });
   });
 }
