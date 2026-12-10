@@ -156,8 +156,11 @@ Aplikasi membaca alamat API dari `--dart-define=ULP_API_BASE_URL=…/api/v1/mobi
 Menjalankan server utama (PowerShell, folder `backend`, **tanpa** `APP_ENV` lain):
 
 ```powershell
-& "$env:USERPROFILE\.config\herd\bin\php84\php.exe" artisan serve --host=127.0.0.1 --port=8000
+powershell -ExecutionPolicy Bypass -File backend\scripts\serve-lan.ps1 -BindHost 127.0.0.1   # cara A/B
+powershell -ExecutionPolicy Bypass -File backend\scripts\serve-lan.ps1                       # cara C (0.0.0.0:8000)
 ```
+
+> **Jangan memakai `php artisan serve` untuk uji berfoto di Windows.** `artisan serve` tidak meneruskan `TEMP`/`TMP` ke server anak, sehingga PHP tidak bisa membuat file sementara dan **semua laporan berfoto ditolak 422 "failed to upload"** (terjadi 10/12/2026). `serve-lan.ps1` menjalankan server PHP yang sama dengan folder temp unggahan eksplisit, batas 10 MB/foto, 32 MB/kirim, 30 file. Skrip ini juga menolak jalan bila port sudah dipakai, sehingga hanya ada satu instance. Cek hasilnya di Dashboard Admin → Kesiapan konfigurasi → item **Server: …**. Log konsol skrip mencatat IP klien, jadi IP HP bisa dibaca dari situ untuk membatasi firewall.
 
 Cara C saja (Administrator; hapus setelah pemaparan):
 
@@ -165,7 +168,7 @@ Cara C saja (Administrator; hapus setelah pemaparan):
 ipconfig        # cari IPv4 adaptor Wi-Fi
 Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
 New-NetFirewallRule -DisplayName "ULP API 8000 (LAN)" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private -RemoteAddress LocalSubnet
-# server: artisan serve --host=0.0.0.0 --port=8000
+# server: backend\scripts\serve-lan.ps1 (0.0.0.0:8000)
 # sesudah:
 Remove-NetFirewallRule -DisplayName "ULP API 8000 (LAN)"
 ```

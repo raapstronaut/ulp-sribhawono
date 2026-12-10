@@ -435,7 +435,7 @@ Hanya P0 yang **sudah menjadi pekerjaan** (punya WO P0) milik Posko tim. Usulan 
 ## 9. Foto dan batas unggah
 
 - Server menerima jpg/jpeg/png/webp/heic, maks 10 MB per foto menurut aturan aplikasi.
-- **Namun PHP server memiliki batas sendiri.** Bawaan PHP adalah `upload_max_filesize = 2M` dan `post_max_size = 8M` (terverifikasi di lingkungan lokal; konfigurasi Railway belum tercatat di repo).
+- **Namun PHP server memiliki batas sendiri.** Bawaan PHP adalah `upload_max_filesize = 2M` dan `post_max_size = 8M` (terverifikasi di lingkungan lokal; konfigurasi Railway belum tercatat di repo). Server LAN yang dijalankan lewat `backend/scripts/serve-lan.ps1` memakai 10 MB/foto, 32 MB/kirim, dan 30 file. Batas efektif server yang sedang berjalan tampil di Dashboard Admin (item **Server: batas ukuran unggah PHP**). Rekomendasi kompres di bawah tetap berlaku karena batas production belum ditetapkan.
 - Akibatnya, foto > 2 MB ditolak 422 pada field fotonya (mis. `photos.0`, pesan "... gagal diunggah.") dan total request > 8 MB ditolak 413.
 - **Rekomendasi aplikasi** sampai batas server dikonfirmasi:
   - kompres foto ke sisi panjang ±1600–2048 px, JPEG kualitas ±80 (biasanya < 1 MB);
