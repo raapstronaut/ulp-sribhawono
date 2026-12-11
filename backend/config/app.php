@@ -97,6 +97,12 @@ return [
 
     'cipher' => 'AES-256-CBC',
 
+    /*
+    | Proxy tepercaya untuk header X-Forwarded-* (dipisah koma: IP/CIDR, atau '*'). Bawaan '*'
+    | mempertahankan perilaku sebelumnya; keputusan nilai produksi tercatat di readiness Sprint 07.
+    */
+    'trusted_proxies' => env('TRUSTED_PROXIES', '*'),
+
     'key' => env('APP_KEY'),
 
     'previous_keys' => [

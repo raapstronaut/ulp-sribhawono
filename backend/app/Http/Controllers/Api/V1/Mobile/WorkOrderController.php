@@ -7,11 +7,13 @@ use App\Http\Controllers\Controller;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderIssue;
 use App\Models\WorkOrderMedia;
+use App\Models\WorkOrderReport;
 use App\Services\Work\FieldActor;
 use App\Services\Work\FieldWorkScope;
 use App\Services\Work\MediaStore;
 use App\Services\Work\PoskoWorkOrderCrewReview;
 use App\Services\Work\WorkOrderExecutionService;
+use App\Support\ClientRequestId;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -202,6 +204,51 @@ class WorkOrderController extends Controller
             'verification_status' => $report->verification_status,
             'work_order' => $this->summary($wo->fresh(['apkukTarget', 'locationTarget', 'penyulang', 'posko'])),
         ], 201, $report->wasRecentlyCreated);
+    }
+
+    /**
+     * Rekonsiliasi laporan WO setelah timeout/jaringan putus. Hanya membaca: tidak membuat,
+     * mengubah, atau menjalankan ulang laporan, dan tidak mengubah status WO. Cakupan = WO yang
+     * terlihat lewat GET /work-orders/{id} (FieldWorkScope); laporan harus milik WO itu. WO di luar
+     * cakupan, kunci milik WO lain, dan kunci yang belum ada dibalas 404 yang sama.
+     */
+    public function reportByClientRequestId(Request $request, string $workOrder, string $clientRequestId): JsonResponse
+    {
+        $wo = $this->scoped($request, $workOrder);
+        $clientRequestId = ClientRequestId::fromPath($clientRequestId);
+
+        $report = WorkOrderReport::query()
+            ->where('work_order_id', $wo->getKey())
+            ->where('client_request_id', $clientRequestId)
+            ->withCount([
+                'media as before_count' => fn ($q) => $q->where('work_order_id', $wo->getKey())->where('photo_type', WorkOrderMedia::PHOTO_BEFORE),
+                'media as after_count' => fn ($q) => $q->where('work_order_id', $wo->getKey())->where('photo_type', WorkOrderMedia::PHOTO_AFTER),
+                'media as total_count' => fn ($q) => $q->where('work_order_id', $wo->getKey()),
+            ])
+            ->first();
+        abort_if($report === null, 404, 'Laporan dengan client_request_id ini tidak ditemukan pada WO ini.');
+
+        return $this->respond([
+            'client_request_id' => $report->client_request_id,
+            'submission_status' => 'DITERIMA',
+            'report_id' => $report->getKey(),
+            'report_type' => $report->report_type,
+            'verification_status' => $report->verification_status,
+            'received_at' => ($report->received_at ?? $report->created_at)?->toIso8601String(),
+            // photos_evidence disimpan server sebagai AFTER (lihat WorkOrderExecutionService), jadi
+            // 'after' = photos_after + photos_evidence; server tidak memisahkan keduanya.
+            'photo_counts' => [
+                'before' => (int) $report->before_count,
+                'after' => (int) $report->after_count,
+                'total' => (int) $report->total_count,
+            ],
+            'work_order' => [
+                'id' => $wo->getKey(),
+                'code' => $wo->code,
+                'status' => $wo->status->value,
+                'status_label' => $wo->status->label(),
+            ],
+        ]);
     }
 
     public function reschedule(Request $request, string $workOrder): JsonResponse

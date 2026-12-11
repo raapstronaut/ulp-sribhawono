@@ -3,9 +3,11 @@
 namespace Tests\Feature\Operations;
 
 use App\Enums\WorkOrderStatus;
+use App\Http\Controllers\Api\V1\Mobile\AuthController;
 use App\Models\FieldTeam;
 use App\Models\Posko;
 use App\Models\WorkOrderReport;
+use Illuminate\Support\Facades\Hash;
 
 class MobileApiSecurityTest extends OperationsTestCase
 {
@@ -20,6 +22,52 @@ class MobileApiSecurityTest extends OperationsTestCase
 
         $this->poskoTeam->forceFill(['is_active' => false])->save();
         $this->postJson('/api/v1/mobile/auth/login', ['username' => 'posko_ok', 'password' => 'rahasia123', 'device_name' => 'HP'])->assertUnprocessable();
+    }
+
+    public function test_login_is_rate_limited_per_ip_and_per_username(): void
+    {
+        $this->fieldAccount($this->poskoTeam, 'posko_rl');
+        $attempt = fn (string $ip, string $username = 'posko_rl') => $this->withServerVariables(['REMOTE_ADDR' => $ip])
+            ->postJson('/api/v1/mobile/auth/login', ['username' => $username, 'password' => 'salah', 'device_name' => 'HP']);
+
+        // Per IP tetap 6/menit (perilaku sebelumnya).
+        foreach (range(1, 6) as $i) {
+            $attempt('198.51.100.1', 'tidak_ada_'.$i)->assertUnprocessable();
+        }
+        $attempt('198.51.100.1', 'lain')->assertStatus(429);
+
+        // Per username: IP berganti tidak membuka tebakan tanpa batas untuk satu akun.
+        foreach (range(1, 10) as $i) {
+            $attempt('203.0.113.'.$i)->assertUnprocessable();
+        }
+        $attempt('203.0.113.99')->assertStatus(429);
+        $attempt('203.0.113.99', 'akun_lain')->assertUnprocessable();
+    }
+
+    public function test_unknown_username_and_wrong_password_get_the_same_response(): void
+    {
+        $this->fieldAccount($this->poskoTeam, 'posko_same');
+        $unknown = $this->postJson('/api/v1/mobile/auth/login', ['username' => 'tidak_ada', 'password' => 'x', 'device_name' => 'HP'])->assertUnprocessable();
+        $wrong = $this->postJson('/api/v1/mobile/auth/login', ['username' => 'posko_same', 'password' => 'x', 'device_name' => 'HP'])->assertUnprocessable();
+
+        $this->assertSame($unknown->json(), $wrong->json());
+
+        // Hash pengganti sah dan tidak cocok dengan kata sandi apa pun yang dicoba; tanpa Hash::make per request.
+        Hash::spy();
+        $this->postJson('/api/v1/mobile/auth/login', ['username' => 'tidak_ada_lagi', 'password' => '', 'device_name' => 'HP'])->assertUnprocessable();
+        $this->postJson('/api/v1/mobile/auth/login', ['username' => 'tidak_ada_lagi', 'password' => 'password', 'device_name' => 'HP'])->assertUnprocessable();
+        Hash::shouldNotHaveReceived('make');
+        Hash::shouldHaveReceived('check')->once();
+        $this->assertSame('bcrypt', password_get_info((new \ReflectionClassConstant(AuthController::class, 'DUMMY_HASH'))->getValue())['algoName']);
+    }
+
+    public function test_non_string_username_is_rejected_with_422_not_500(): void
+    {
+        foreach ([['username' => ['a', 'b']], ['username' => ['x' => ['y']]], ['username' => 123], ['username' => null]] as $payload) {
+            $this->postJson('/api/v1/mobile/auth/login', $payload + ['password' => 'x', 'device_name' => 'HP'])
+                ->assertUnprocessable()->assertJsonValidationErrors('username');
+        }
+        $this->postJson('/api/v1/mobile/auth/login', ['username' => 'a', 'password' => ['x'], 'device_name' => 'HP'])->assertUnprocessable();
     }
 
     public function test_api_requires_token_and_rejects_deactivated_accounts(): void

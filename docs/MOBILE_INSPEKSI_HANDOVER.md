@@ -2,13 +2,13 @@
 
 Untuk: anggota tim Flutter yang menggantikan `FeaturePendingTab` pada tab Inspeksi (role INSPEKSI).
 
-Backend sudah siap dan diuji (feature test + smoke HTTP). Tidak ada perubahan backend yang diperlukan untuk versi pertama.
+Backend sudah siap dan diuji (feature test + smoke HTTP). Tambahan Sprint 03 (additive): endpoint rekonsiliasi §2.3.
 
 ## 1. Alur bisnis
 
 1. Akun tim INSPEKSI login → `GET /bootstrap` → simpan `team`, `personnel`, `penyulangs`, `reference_codes.INSPECTION_FINDING`.
 2. Petugas mencatat **kunjungan**: tanpa temuan (wajib catatan) **atau** dengan 1–30 temuan.
-3. Setiap temuan masuk **antrean validasi Admin** (`validation_status = MENUNGGU`). Admin ACC/Tolak di Web (*Antrean Temuan ACC*), lalu Admin yang membuat WO tindak lanjut (ROW/HARSUS/POSKO). Aplikasi **tidak** membuat WO.
+3. Setiap temuan masuk **antrean validasi Admin** (`validation_status = MENUNGGU_VALIDASI`). Admin ACC/Tolak di Web (*Antrean Temuan ACC*), lalu Admin yang membuat WO tindak lanjut (ROW/HARSUS/POSKO). Aplikasi **tidak** membuat WO.
 4. Riwayat: `GET /inspections` (tab *Histori Temuan*).
 
 ## 2. Endpoint
@@ -19,7 +19,7 @@ Base: `{BASE}/api/v1/mobile`, header `Authorization: Bearer <token>`, `Accept: a
 Hanya akun INSPEKSI (lainnya 403). Paginasi 30, terbaru dulu.
 
 ```json
-{"data": [{"id": "uuid", "code": "INS-…", "visited_at": "2026-12-11T09:10:00+07:00", "has_finding": true, "finding_count": 2}],
+{"data": [{"id": "uuid", "code": "INS-…", "visited_at": "2026-12-11T02:10:00+00:00", "has_finding": true, "finding_count": 2}],
  "meta": {"page": 1, "last_page": 1, "server_time": "…"}}
 ```
 
@@ -48,7 +48,7 @@ Hanya akun INSPEKSI (lainnya 403). Paginasi 30, terbaru dulu.
 Respons 201:
 ```json
 {"data": {"id": "uuid", "code": "INS-…", "has_finding": true,
-  "findings": [{"id": "uuid", "finding_code": "POHON_DEKAT_JTM", "validation_status": "MENUNGGU"}]},
+  "findings": [{"id": "uuid", "finding_code": "POHON_DEKAT_JTM", "validation_status": "MENUNGGU_VALIDASI"}]},
  "meta": {"server_time": "…", "idempotent_replay": false}}
 ```
 
@@ -60,16 +60,144 @@ Error 422 (`errors.<field>`), contoh pesan untuk ditampilkan apa adanya:
 - `personnel_ids`: "Pilih minimal satu petugas…" / "Petugas harus anggota aktif tim…"
 - `visited_at`: "Waktu kunjungan tidak boleh di masa depan."
 
+### 2.3 `GET /inspections/by-client-request-id/{client_request_id}`: rekonsiliasi kiriman
+
+Dipakai bila HP **tidak tahu** apakah `POST /inspections` sudah diterima server. Contohnya: timeout, koneksi putus setelah upload, aplikasi tertutup saat mengirim, atau foto draf hilang/rusak sehingga payload identik tidak bisa dikirim ulang.
+
+Endpoint ini hanya membaca:
+- tidak membuat, mengubah, atau menghapus kunjungan/temuan/foto/petugas;
+- tidak menjalankan ulang submit;
+- tidak mengubah status apa pun.
+
+**1. Method dan URL**
+
+`GET {BASE}/api/v1/mobile/inspections/by-client-request-id/{client_request_id}`
+
+Tanpa body, tanpa multipart, tanpa foto. Sebaiknya URL-encode nilainya (UUID tidak berubah saat di-encode).
+
+**2. Format `client_request_id`**
+- Aplikasi membuat **UUID v4** sekali per kunjungan (sama dengan §2.2).
+- Sejak commit `6a0df3b` aturan GET **sama dengan POST** (`required|string|max:64`, spasi tepi dibuang). Batas URL: kunci berisi `/` (juga `%2F`) tidak cocok dengan route dan tidak dapat dicari (terverifikasi). Kunci `.`/`..` dapat dinormalisasi oleh klien HTTP, jadi hindari. Format yang direkomendasikan untuk aplikasi: UUID v4. Sebelumnya GET menolak karakter di luar huruf, angka, `.`, `_`, `:`, `-`; perubahan ini hanya melonggarkan, UUID v4 tidak terpengaruh.
+- Kosong atau lebih dari 64 karakter → 422. Kunci berisi `/` tidak dapat dibawa di path URL.
+
+**3. Autentikasi dan cakupan**
+- Header `Authorization: Bearer <token>`, `Accept: application/json`, dengan token Sanctum dari `POST /auth/login`.
+- Hanya akun INSPEKSI yang aktif, terikat tim INSPEKSI yang aktif.
+- Cakupannya **tim** login, sama dengan `GET /inspections`: akun lain di tim yang sama dapat melihat kunjungan timnya.
+- Server tidak mengenal draf. **Pemisahan draf per akun adalah tanggung jawab aplikasi**: rekonsiliasikan hanya draf milik akun yang sedang login. Jangan menandai draf akun lain sebagai terkirim hanya karena tim yang sama mendapat 200.
+- Kunci milik tim lain selalu dijawab 404 yang **identik** dengan kunci yang tidak ada. Server tidak mengungkap keberadaannya.
+- Rate limit 120 request/menit (bersama endpoint lain).
+
+**4. Respons 200 (aktual)**
+
+```json
+{
+  "data": {
+    "client_request_id": "7f3c1d2e-4b5a-4c6d-8e9f-0a1b2c3d4e5f",
+    "submission_status": "DITERIMA",
+    "id": "01a1xxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx",
+    "code": "INS-20261211-0001",
+    "visited_at": "2026-12-11T02:10:00+00:00",
+    "received_at": "2026-12-11T02:12:41+00:00",
+    "has_finding": true,
+    "finding_count": 1,
+    "findings_by_validation_status": {"MENUNGGU_VALIDASI": 1, "DISETUJUI": 0, "DITOLAK": 0},
+    "findings": [
+      {"id": "01a1yyyy-...", "finding_code": "POHON_DEKAT", "validation_status": "MENUNGGU_VALIDASI", "photo_count": 2}
+    ]
+  },
+  "meta": {"server_time": "2026-12-11T02:20:00+00:00"}
+}
+```
+
+Arti field:
+- `submission_status`: selalu `DITERIMA`. Kunjungan sudah ter-commit di database server.
+- `received_at`: waktu server menyimpan kunjungan.
+- `id` dan `code`: sama dengan yang dikembalikan `POST /inspections`.
+- `photo_count`: jumlah **record** foto yang tersimpan di database server untuk temuan itu (SHA-256 setiap foto juga tersimpan saat diterima). Ini bukan jaminan bahwa file fisik di storage masih utuh: integritas file hanya dapat dipastikan lewat pemeriksaan storage oleh Admin.
+- Kunjungan tanpa temuan: `has_finding=false`, `finding_count=0`, `findings=[]`.
+
+**5. Galat** (envelope sama dengan endpoint lain)
+
+| Status | Kapan | Body |
+|---|---|---|
+| 401 | Tanpa token / token tidak valid / sudah logout | `{"message": "Unauthenticated."}` |
+| 403 | Akun bukan INSPEKSI (POSKO/ROW/HARSUS) | `{"message": "Hanya akun tim INSPEKSI yang dapat mencatat inspeksi."}` |
+| 403 | Akun atau tim dinonaktifkan | `{"message": "...", "errors": {"auth": ["..."]}}` |
+| 404 | Tidak ada dalam cakupan tim (belum ada, masih diproses, atau milik tim lain) | `{"message": "Kiriman dengan client_request_id ini tidak ditemukan untuk tim Anda."}` |
+| 422 | ID kosong atau > 64 karakter | `{"message": "...", "errors": {"client_request_id": ["..."]}}` |
+| 429 | Terlalu sering | backoff |
+
+**6. Strategi rekonsiliasi setelah timeout**
+
+1. Kiriman yang hasilnya tidak diketahui ditandai **"Belum pasti"**, bukan "gagal" dan bukan "terkirim".
+2. **Bila payload dan foto draf masih utuh:** cara utama tetap mengirim ulang `POST /inspections` dengan `client_request_id` dan isi yang **sama**. Bila sudah tersimpan, server membalas 201 dengan `meta.idempotent_replay=true`.
+3. **Bila foto draf hilang/rusak** (atau sebelum mengirim ulang upload besar): panggil endpoint rekonsiliasi ini.
+   - 200 → tandai **Terkirim**, simpan `id`/`code`, lalu muat ulang `GET /inspections`.
+   - 404 → lanjut ke langkah 7.
+4. Jangan pernah mengirim ulang dengan foto pengganti atau isi berbeda memakai kunci yang sama: server menolak dengan 422 `errors.client_request_id`.
+
+**7. Arti 404 dan hasil yang tetap tidak pasti**
+- 404 **tidak membuktikan** kiriman gagal. Request pertama bisa masih diunggah atau diproses di server: transaksi baru terlihat setelah commit, dan foto disimpan sebelum commit.
+- Ulangi pengecekan dengan batas, misalnya pada 0 s, 5 s, 15 s, 45 s, 2 menit, lalu 5 menit, dengan jitter.
+- **Berakhirnya retry yang terbatas bukan bukti gagal.** 404 berulang tidak menjamin request lama tidak akan commit belakangan.
+- Tidak adanya POST yang berjalan di HP juga **tidak** membuktikan server sudah selesai memproses. HP bisa sudah memutus koneksi sementara server masih bekerja.
+- Selama hasilnya belum pasti:
+  - **jangan** membuat `client_request_id` baru secara otomatis;
+  - **jangan** menghapus draf;
+  - simpan `client_request_id`, waktu simpan, waktu kirim terakhir, dan hasil setiap pengecekan bersama draf.
+- Bila payload dan semua foto asli masih utuh: kirim ulang `POST /inspections` dengan kunci **dan** isi yang identik. Server mengembalikan 201: kunjungan baru, atau replay bila request lama ternyata sudah commit.
+- Bila payload atau foto asli rusak/hilang dan hasil masih 404: tandai draf **"Perlu pemeriksaan Admin"**. Tampilkan `client_request_id` (dan waktu kirim) agar petugas dapat meminta Admin memeriksa di Web. Aplikasi tidak membuat kunjungan baru sendiri.
+  - Kunjungan baru dengan UUID baru hanya boleh dibuat atas keputusan sadar petugas, setelah Admin memastikan kiriman lama memang tidak ada. Jika tidak, ada risiko data ganda.
+- 401 → tahan antrean, login ulang dengan akun yang sama, lalu lanjutkan.
+- 403 → tahan antrean dan hubungi Admin. Jangan hapus draf.
+
+**8. Foto draf hilang atau rusak**
+- Endpoint ini tidak memerlukan foto. Bila 200, kunjungan dan record fotonya sudah diterima server (`photo_count`), jadi draf boleh dibersihkan walau foto lokal sudah hilang.
+- Bila belum 200, lihat langkah 7: draf dan metadata tetap disimpan dengan status "Perlu pemeriksaan Admin". Draf jangan dihapus diam-diam, dan jangan mengirim foto pengganti dengan kunci yang sama (server menolak 422).
+
+**9. Kapan draf boleh dihapus**
+Hanya setelah salah satu dari ini:
+- `POST /inspections` 201 (termasuk `idempotent_replay=true`), atau
+- endpoint rekonsiliasi 200 untuk `client_request_id` draf itu.
+
+Draf **tidak boleh** dihapus setelah: 404 (berapa kali pun), 401, 403, 422, 5xx, timeout, retry habis, atau pengguna logout.
+
+**10. Diterima vs tervalidasi**
+- `200`/`DITERIMA` hanya berarti kunjungan tersimpan di server. **Bukan** berarti temuan sudah di-ACC Admin.
+- Status validasi ada per temuan: `MENUNGGU_VALIDASI`, `DISETUJUI` (ACC), atau `DITOLAK`. Status ini dapat berubah setelah Admin bertindak, dan endpoint ini selalu menampilkan status terkini.
+- Kunjungan tanpa temuan tidak punya status validasi.
+- WO tindak lanjut tetap dibuat Admin, bukan aplikasi.
+
+**11. Contoh integrasi (pseudo-Dart, tanpa data nyata)**
+
+```dart
+Future<SyncResult> reconcile(Draft d) async {
+  const delays = [0, 5, 15, 45, 120, 300]; // detik
+  for (final s in delays) {
+    await Future.delayed(Duration(seconds: s));
+    if (outbox.isInFlight(d.clientRequestId)) continue;          // tunggu POST di HP (bukan bukti server selesai)
+    final r = await api.get('/inspections/by-client-request-id/${Uri.encodeComponent(d.clientRequestId)}');
+    if (r.statusCode == 200) { await drafts.markSent(d, r.data['data']); return SyncResult.sent; }
+    if (r.statusCode == 401) return SyncResult.needLogin;          // draf tetap
+    if (r.statusCode == 403 || r.statusCode == 422) return SyncResult.needAction;
+    // 404, 429, 5xx, timeout → coba lagi, kunci TIDAK diganti
+  }
+  // Retry habis BUKAN bukti gagal: draf + client_request_id tetap disimpan.
+  return d.payloadIntact ? SyncResult.retryPostSameKeySamePayload : SyncResult.needAdminCheck;
+}
+```
+
 ## 3. Rancangan layar minimum
 
 1. **Form kunjungan**: penyulang (dropdown), section (teks), waktu (default sekarang), GPS otomatis, multi-pilih petugas, catatan.
 2. **Daftar temuan** (opsional, tambah/hapus): jenis temuan, uraian, foto (kamera), GPS temuan (default lokasi saat ambil foto), saran tim, field APKUK bila tim POSKO.
-3. **Kirim** dengan `client_request_id` tetap; simpan draf offline dan kirim ulang aman (idempoten).
+3. **Kirim** dengan `client_request_id` tetap; simpan draf offline dan kirim ulang aman (idempoten). Hasil tidak pasti → rekonsiliasi §2.3.
 4. **Histori**: `GET /inspections`.
 
 ## 4. Catatan dan celah yang diketahui
 
-- Bila `reference_codes.INSPECTION_FINDING` kosong, tampilkan "Kode jenis temuan belum diatur Admin" dan nonaktifkan tambah temuan; kunjungan tanpa temuan tetap bisa dikirim. Per 10 Des 2026 kode ini **masih kosong** di database dev — Admin perlu mengisinya di *Master Data → Kode Referensi*.
+- Bila `reference_codes.INSPECTION_FINDING` kosong, tampilkan "Kode jenis temuan belum diatur Admin" dan nonaktifkan tambah temuan; kunjungan tanpa temuan tetap bisa dikirim. Per 11 Des 2026 database utama berisi 8 kode INSPECTION_FINDING aktif (diverifikasi langsung dan lewat filter bootstrap untuk ketiga akun INSPEKSI).
 - Belum ada endpoint pencarian keypoint/aset untuk mobile. Versi pertama cukup memakai GPS; `keypoint_id` opsional.
 - Status validasi per temuan setelah ACC/Tolak belum dikembalikan oleh `GET /inspections` (hanya jumlah temuan). Bila diperlukan, minta tambahan backend.
 - Endpoint `GET /dashboard` khusus POSKO (403 untuk INSPEKSI) — jangan dipanggil dari role INSPEKSI.
@@ -156,8 +284,11 @@ Aplikasi membaca alamat API dari `--dart-define=ULP_API_BASE_URL=…/api/v1/mobi
 Menjalankan server utama (PowerShell, folder `backend`, **tanpa** `APP_ENV` lain):
 
 ```powershell
-& "$env:USERPROFILE\.config\herd\bin\php84\php.exe" artisan serve --host=127.0.0.1 --port=8000
+powershell -ExecutionPolicy Bypass -File backend\scripts\serve-lan.ps1 -BindHost 127.0.0.1   # cara A/B
+powershell -ExecutionPolicy Bypass -File backend\scripts\serve-lan.ps1                       # cara C (0.0.0.0:8000)
 ```
+
+> **Jangan memakai `php artisan serve` untuk uji berfoto di Windows.** `artisan serve` tidak meneruskan `TEMP`/`TMP` ke server anak, sehingga PHP tidak bisa membuat file sementara dan **semua laporan berfoto ditolak 422 "failed to upload"** (terjadi 10/12/2026). `serve-lan.ps1` menjalankan server PHP yang sama dengan folder temp unggahan eksplisit, batas 10 MB/foto, 32 MB/kirim, 30 file. Skrip ini juga menolak jalan bila port sudah dipakai, sehingga hanya ada satu instance. Cek hasilnya di Dashboard Admin → Kesiapan konfigurasi → item **Server: …**. Log konsol skrip mencatat IP klien, jadi IP HP bisa dibaca dari situ untuk membatasi firewall.
 
 Cara C saja (Administrator; hapus setelah pemaparan):
 
@@ -165,7 +296,7 @@ Cara C saja (Administrator; hapus setelah pemaparan):
 ipconfig        # cari IPv4 adaptor Wi-Fi
 Set-NetConnectionProfile -InterfaceAlias "Wi-Fi" -NetworkCategory Private
 New-NetFirewallRule -DisplayName "ULP API 8000 (LAN)" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private -RemoteAddress LocalSubnet
-# server: artisan serve --host=0.0.0.0 --port=8000
+# server: backend\scripts\serve-lan.ps1 (0.0.0.0:8000)
 # sesudah:
 Remove-NetFirewallRule -DisplayName "ULP API 8000 (LAN)"
 ```

@@ -48,6 +48,7 @@ Remove-Item Env:APP_ENV
 - `demo:prepare --reset-passwords` menyetel ulang password semua akun demo ke nilai `DEMO_PASSWORD` saat ini.
 - Bila `.env.demo` belum ada di mesin presentasi: salin dari mesin yang sudah siap lewat jalur aman (bukan Git atau chat publik). Alternatifnya, buat file baru dengan isi minimum: `APP_ENV=demo`, `APP_KEY` (dari `php artisan key:generate --show`), `DB_CONNECTION=sqlite`, `DB_DATABASE=<path absolut>/backend/database/demo.sqlite`, `MEDIA_DISK=demo`, `PASILA_OPENER_ENABLED=true`, `APKUK_GENERATOR_ENABLED=false`, `POSKO_CREW_ANCHOR_DATE=2026-12-01`, dan `DEMO_PASSWORD=<minimal 12 karakter>`.
 - Untuk akses dari HP di jaringan yang sama, jalankan `serve --host=0.0.0.0 --port=8010` dan arahkan base URL aplikasi ke `http://<IP-laptop>:8010/api/v1/mobile`. Gunakan hanya jaringan tertutup.
+- **Peringatan foto:** di Windows, `artisan serve` tidak meneruskan `TEMP`/`TMP` ke server anak, sehingga semua laporan berfoto ditolak 422 "failed to upload". Untuk sistem utama gunakan `backend\scripts\serve-lan.ps1` (lihat `docs/MOBILE_INSPEKSI_HANDOVER.md`). Dashboard Admin → Kesiapan konfigurasi → item **Server: folder sementara unggah foto** menunjukkan kondisi ini.
 
 ### 1.3 URL
 

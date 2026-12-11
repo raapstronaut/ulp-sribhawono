@@ -23,6 +23,7 @@ use App\Http\Controllers\Admin\RowController;
 use App\Http\Controllers\Admin\RowPlanController;
 use App\Http\Controllers\Admin\ShiftQuotaController;
 use App\Http\Controllers\Admin\SpecialCaseController;
+use App\Http\Controllers\Admin\SubmissionReconciliationController;
 use App\Http\Controllers\Admin\TeamWorkOrderController;
 use App\Http\Controllers\Admin\UserAccessController;
 use App\Http\Controllers\Admin\WorkOrderActionController;
@@ -215,6 +216,8 @@ Route::prefix('admin')
         Route::post('/users/{user}/activation', [UserAccessController::class, 'activation'])->where('user', '[0-9]{1,18}')->name('users.activation');
         Route::post('/users/{user}/password', [UserAccessController::class, 'password'])->where('user', '[0-9]{1,18}')->name('users.password');
 
+        // Rekonsiliasi kiriman mobile: baca saja (GET), tanpa aksi ubah.
+        Route::get('/rekonsiliasi-kiriman', [SubmissionReconciliationController::class, 'index'])->name('submission-reconciliation.index');
         Route::get('/audit-log', [AuditLogController::class, 'index'])->name('audit-logs.index');
         Route::get('/audit-log/umum', [AuditLogController::class, 'general'])->name('audit-logs.general');
         Route::get('/audit-log/umum/{auditLog}', [AuditLogController::class, 'showGeneral'])->where('auditLog', '[0-9]{1,18}')->name('audit-logs.general.show');

@@ -2,10 +2,12 @@
 
 use App\Http\Middleware\EnsureActiveAdmin;
 use App\Http\Middleware\EnsureFieldAccount;
+use App\Http\Middleware\TrustConfiguredProxies;
 use App\Services\Work\WorkflowConflictException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Routing\Middleware\SubstituteBindings;
 
@@ -17,7 +19,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->trustProxies(at: '*');
+        // Proxy tepercaya dibaca per request dari config('app.trusted_proxies'); bawaan '*' = perilaku lama.
+        $middleware->replace(TrustProxies::class, TrustConfiguredProxies::class);
 
         $middleware->redirectGuestsTo(fn (Request $request) => route('login'));
         $middleware->redirectUsersTo(fn (Request $request) => route('admin.dashboard'));

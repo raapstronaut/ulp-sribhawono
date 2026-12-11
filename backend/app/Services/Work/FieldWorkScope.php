@@ -2,6 +2,7 @@
 
 namespace App\Services\Work;
 
+use App\Models\FieldTeam;
 use App\Models\User;
 use App\Models\WorkOrder;
 use Illuminate\Database\Eloquent\Builder;
@@ -17,7 +18,15 @@ class FieldWorkScope
 {
     public static function query(User $account): Builder
     {
-        $team = $account->fieldTeam;
+        return self::forTeam($account->fieldTeam);
+    }
+
+    /**
+     * Cakupan yang sama berdasarkan tim (dipakai juga oleh rekonsiliasi Admin untuk menilai
+     * apakah tim pengirim masih dapat melihat WO). Tanpa tim atau role tanpa WO: kosong.
+     */
+    public static function forTeam(?FieldTeam $team): Builder
+    {
         $query = WorkOrder::query();
 
         if ($team === null || ! in_array($team->role, [WorkOrder::TEAM_POSKO, WorkOrder::TEAM_HARSUS, WorkOrder::TEAM_ROW], true)) {

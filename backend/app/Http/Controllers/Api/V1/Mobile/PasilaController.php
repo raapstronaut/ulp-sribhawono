@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Mobile;
 
 use App\Http\Controllers\Controller;
 use App\Models\FieldTeam;
+use App\Models\P0Item;
 use App\Models\PasilaFinding;
 use App\Models\PasilaNilReport;
 use App\Models\PasilaSession;
@@ -13,7 +14,9 @@ use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\Pasila\PasilaFindingService;
 use App\Services\Pasila\PasilaCrewReportReview;
 use App\Services\ShiftService;
+use App\Services\Work\FieldWorkScope;
 use App\Services\Work\MediaStore;
+use App\Support\ClientRequestId;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -99,6 +102,47 @@ class PasilaController extends Controller
         ], 201);
     }
 
+    /**
+     * Rekonsiliasi temuan PASILA setelah timeout. Hanya membaca, termasuk untuk sesi yang sudah
+     * ditutup; tidak mengubah sesi, temuan, atau P0. Cakupan = sesi Posko tim (sama dengan
+     * GET /pasila/{id}); temuan harus milik sesi itu. Sesi Posko lain, kunci milik sesi lain, dan
+     * kunci yang belum ada dibalas 404 yang sama.
+     */
+    public function findingByClientRequestId(Request $request, string $pasilaSession, string $clientRequestId): JsonResponse
+    {
+        $team = $this->poskoTeam($request);
+        $session = $this->scoped($pasilaSession, $team);
+        $clientRequestId = ClientRequestId::fromPath($clientRequestId);
+
+        $finding = PasilaFinding::query()
+            ->where('pasila_session_id', $session->getKey())
+            ->where('posko_id', $team->posko_id)
+            ->where('client_request_id', $clientRequestId)
+            ->withCount('media')
+            ->first();
+        abort_if($finding === null, 404, 'Temuan dengan client_request_id ini tidak ditemukan pada sesi ini.');
+
+        return response()->json([
+            'data' => [
+                'client_request_id' => $finding->client_request_id,
+                'submission_status' => 'DITERIMA',
+                'finding_id' => $finding->getKey(),
+                'sequence' => $finding->sequence,
+                'finding_code' => $finding->finding_code,
+                'occurred_at' => $finding->occurred_at->toIso8601String(),
+                'received_at' => $finding->received_at->toIso8601String(),
+                'photo_count' => (int) $finding->media_count,
+                'status' => $finding->status,
+                'status_label' => $finding->statusLabel(),
+                'pasila_session' => ['id' => $session->getKey(), 'code' => $session->code, 'status' => $session->status],
+                // Tindak lanjut hanya bila P0-nya sudah terlihat lewat GET /p0 (ACC/TIDAK_PERLU dan WO
+                // dalam cakupan tim); P0 yang menunggu ACC atau ditolak tidak diungkap di sini.
+                'follow_ups' => $this->visibleFollowUps($request, $finding),
+            ],
+            'meta' => ['server_time' => now()->toIso8601String()],
+        ]);
+    }
+
     public function storeNilReport(Request $request, string $pasilaSession, PasilaFindingService $service): JsonResponse
     {
         $team = $this->poskoTeam($request);
@@ -153,6 +197,31 @@ class PasilaController extends Controller
             // Selalu objek JSON ({} bila tanpa peringatan), bukan array kosong.
             'meta' => ['server_time' => now()->toIso8601String(), 'idempotent_replay' => ! $closure->wasRecentlyCreated, 'warnings' => (object) $warnings],
         ], 201);
+    }
+
+    /** @return array{p0_id: string, p0_code: string, stage: string, work_order_id: ?string}|null */
+    /**
+     * Semua P0 tindak lanjut temuan ini yang juga terlihat akun ini di GET /p0. Satu temuan dapat
+     * memiliki lebih dari satu P0 sepanjang waktu (mis. P0 lama selesai/ditolak lalu dibuat P0
+     * baru; active_source_key hanya membatasi satu P0 yang sedang berjalan), sehingga hasilnya
+     * berupa daftar berurutan created_at lalu id, bukan satu record yang dipilih sembarang.
+     *
+     * @return list<array{p0_id:string,p0_code:string,stage:string,work_order_id:?string}>
+     */
+    private function visibleFollowUps(Request $request, PasilaFinding $finding): array
+    {
+        return P0Item::query()
+            ->where('pasila_finding_id', $finding->getKey())
+            ->where('posko_id', $finding->posko_id)
+            ->whereIn('approval_status', [P0Item::APPROVAL_DISETUJUI, P0Item::APPROVAL_TIDAK_PERLU])
+            ->whereIn('work_order_id', FieldWorkScope::query($request->user())->where('work_type', WorkOrder::TYPE_P0)->select('id'))
+            ->with('workOrder')
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (P0Item $p0): array => ['p0_id' => $p0->getKey(), 'p0_code' => $p0->code, 'stage' => $p0->stage(), 'work_order_id' => $p0->work_order_id])
+            ->values()
+            ->all();
     }
 
     private function poskoTeam(Request $request): FieldTeam

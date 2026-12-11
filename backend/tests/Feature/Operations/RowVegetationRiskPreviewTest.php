@@ -87,6 +87,23 @@ final class RowVegetationRiskPreviewTest extends OperationsTestCase
         $this->assertFalse($report['affects_generator']);
     }
 
+    public function test_raw_sps_condition_and_section_coverage_are_reported_but_never_used_for_ranking(): void
+    {
+        $this->references();
+        $this->tree('201', '0,5', ['kondisi_raw' => 'Buruk']);
+        $this->tree('202', '0,5', ['kondisi_raw' => 'Baik', 'section_raw' => 'LBS X']);
+        $this->tree('203', '0,5');
+        $report = $this->preview();
+
+        $this->assertSame(['BAHAYA' => 1, 'Baik' => 1, 'Buruk' => 1], $report['summary']['by_sps_kondisi_raw']);
+        $this->assertSame(1, $report['summary']['section_raw_present']);
+        $this->assertSame(2, $report['summary']['section_raw_missing']);
+        // Kondisi mentah "Buruk" tidak menjadi kategori, review, prioritas, atau ranking tanpa DT-8.
+        $this->assertSame(0, $report['summary']['requires_review']);
+        $this->assertSame(0, $report['summary']['rankable']);
+        $this->assertNull($this->find($report, '201')['priority_hint']['value']);
+    }
+
     public function test_verified_mapping_and_references_classify_and_rank_within_lane(): void
     {
         config(self::VERIFIED_CONFIG);

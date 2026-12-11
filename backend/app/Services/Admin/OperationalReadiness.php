@@ -8,8 +8,9 @@ use App\Models\ReferenceCode;
 /**
  * Read-only checklist of the CONFIGURATION prerequisites that block field workflows when missing
  * (reference codes per role scope, team accounts with a matching role, active personnel, PASILA
- * opener). A complete checklist is not evidence that a workflow works end to end; the dashboard
- * says so explicitly.
+ * opener), plus live checks of the serving PHP process (photo upload temp dir, upload limits, media
+ * disk, pending migrations; see ServerHealthProbe). A complete checklist is not evidence that a
+ * workflow works end to end; the dashboard says so explicitly.
  */
 final class OperationalReadiness
 {
@@ -33,6 +34,8 @@ final class OperationalReadiness
         ReferenceCode::CATEGORY_INSPECTION_FINDING => 'Temuan INSPEKSI tidak dapat dicatat (kunjungan tanpa temuan tetap bisa).',
         ReferenceCode::CATEGORY_PASILA_FINDING => 'Temuan PASILA tidak dapat dicatat (laporan nihil tetap bisa).',
     ];
+
+    public function __construct(private readonly ServerHealthProbe $server) {}
 
     /** @return array{state: string, config_complete: bool, items: array<int, array{key: string, label: string, ok: bool, detail: string, impact: string, url: ?string}>} */
     public function check(): array
@@ -87,6 +90,8 @@ final class OperationalReadiness
             'url' => route('admin.pasila.index'),
         ];
 
+        array_push($items, ...$this->serverItems());
+
         $complete = collect($items)->every(fn (array $item) => $item['ok']);
 
         return [
@@ -94,6 +99,61 @@ final class OperationalReadiness
             'state' => $complete ? 'live' : 'partial',
             'config_complete' => $complete,
             'items' => $items,
+        ];
+    }
+
+    /**
+     * Kondisi proses server yang melayani request ini. Kegagalan di sini tidak terlihat dari
+     * konfigurasi data, tetapi menolak SEMUA laporan berfoto dari aplikasi lapangan.
+     *
+     * @return array<int, array{key: string, label: string, ok: bool, detail: string, impact: string, url: ?string}>
+     */
+    private function serverItems(): array
+    {
+        $launcher = 'Jalankan server LAN lewat backend/scripts/serve-lan.ps1, bukan "php artisan serve".';
+
+        $temp = $this->server->uploadTemp();
+        $limits = $this->server->uploadLimits();
+        $media = $this->server->mediaStorage();
+        $migrations = $this->server->migrations();
+        $mb = fn (int $bytes) => $bytes === 0 ? 'tanpa batas' : rtrim(rtrim(number_format($bytes / 1048576, 1, ',', ''), '0'), ',').' MB';
+
+        return [
+            [
+                'key' => 'server.upload_temp',
+                'label' => 'Server: folder sementara unggah foto',
+                'ok' => $temp['ok'],
+                'detail' => ! $temp['file_uploads'] ? 'file_uploads PHP nonaktif'
+                    : ($temp['ok'] ? "PHP menulis unggahan ke {$temp['path']}" : "PHP tidak dapat menulis unggahan ke {$temp['path']}"),
+                'impact' => 'Semua laporan berfoto dari aplikasi ditolak 422 "failed to upload". '.$launcher,
+                'url' => null,
+            ],
+            [
+                'key' => 'server.upload_limits',
+                'label' => 'Server: batas ukuran unggah PHP',
+                'ok' => $limits['ok'],
+                'detail' => 'per foto '.$mb($limits['file_bytes']).' · per kirim '.$mb($limits['post_bytes']).' · maks '.$limits['max_files'].' file (aturan aplikasi '.$mb($limits['app_file_bytes']).'/foto)',
+                'impact' => 'Di bawah batas minimum kontrak (2 MB/foto, 8 MB/kirim, 2 file) laporan berfoto yang sudah dikompres pun ditolak. '.$launcher,
+                'url' => null,
+            ],
+            [
+                'key' => 'server.media_storage',
+                'label' => 'Server: penyimpanan foto bukti',
+                'ok' => $media['ok'],
+                'detail' => "disk {$media['disk']}".($media['driver'] ? " ({$media['driver']})" : '').($media['error'] ? ' · '.$media['error'] : ' dapat ditulisi'),
+                'impact' => 'Foto yang sudah diterima tidak dapat disimpan, sehingga laporan lapangan gagal tersimpan.',
+                'url' => null,
+            ],
+            [
+                'key' => 'server.migrations',
+                'label' => 'Server: migration database',
+                'ok' => $migrations['ok'],
+                'detail' => $migrations['error'] ?? ($migrations['pending'] === []
+                    ? 'semua migration sudah dijalankan'
+                    : count($migrations['pending']).' belum dijalankan: '.implode(', ', $migrations['pending'])),
+                'impact' => 'Fitur yang memakai tabel baru gagal atau kosong. Jalankan migration hanya setelah disetujui.',
+                'url' => null,
+            ],
         ];
     }
 }

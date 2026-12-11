@@ -17,6 +17,7 @@ use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\ApkukCandidateService;
 use App\Support\PenyulangName;
 use App\Services\ShiftService;
+use App\Services\Work\QuotaShortfallReason;
 use App\Services\Work\WorkOrderCodeGenerator;
 use App\Services\WorkOrderLifecycleService;
 use Carbon\CarbonImmutable;
@@ -82,6 +83,9 @@ final class InspectionFullGeneratorPilot
             $ranked = $pool['by_posko'][$posko->getKey()] ?? [];
             // No misleading plans anywhere in a shift blocked by legacy generation.
             $planned = $blockedByLegacy ? [] : array_slice($ranked, 0, $slots);
+            $shortfall = max(0, self::TARGET - $existingSystem - count($planned));
+            $reason = QuotaShortfallReason::explain($shortfall, $pool['total'], $pool['eligible'], count($planned),
+                $blockedByLegacy || $legacySystem || $legacyAllocationConflict);
             $rows[] = [
                 'posko_id' => $posko->getKey(),
                 'posko' => $posko->nama_posko,
@@ -91,7 +95,9 @@ final class InspectionFullGeneratorPilot
                 'planned' => $planned,
                 'new' => count($planned),
                 'system_after' => $existingSystem + count($planned),
-                'shortfall' => max(0, self::TARGET - $existingSystem - count($planned)),
+                'shortfall' => $shortfall,
+                'shortfall_reason' => $reason['code'],
+                'shortfall_reason_label' => $reason['label'],
                 'legacy_system_conflict' => $legacySystem,
                 'legacy_allocation_conflict' => $legacyAllocationConflict,
             ];

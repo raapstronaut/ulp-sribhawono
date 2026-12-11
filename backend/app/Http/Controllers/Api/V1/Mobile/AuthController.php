@@ -15,6 +15,12 @@ use Illuminate\Validation\ValidationException;
  */
 class AuthController extends Controller
 {
+    /**
+     * Hash bcrypt sah (biaya 12) dari string acak yang sudah dibuang; tidak ada kata sandi yang cocok.
+     * Dipakai agar username tak dikenal tetap melalui satu verifikasi bcrypt tanpa hashing tambahan.
+     */
+    private const DUMMY_HASH = '$2y$12$43l9nQHU1LH9WRyj.TyUgenotGjP6XG3fZycrrhin.2u4Z29PmdR6';
+
     public function login(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -24,7 +30,10 @@ class AuthController extends Controller
         ]);
 
         $user = User::query()->where('username', $data['username'])->first();
-        if ($user === null || ! Hash::check($data['password'], $user->password)) {
+        // Untuk username yang tidak ada, kata sandi tetap dicek terhadap hash bcrypt tetap (biaya 12,
+        // sama dengan hash akun) agar beda waktu respons berkurang. Tidak diklaim constant-time.
+        $valid = Hash::check($data['password'], $user?->password ?? self::DUMMY_HASH);
+        if ($user === null || ! $valid) {
             throw ValidationException::withMessages(['username' => 'Username atau kata sandi salah.']);
         }
         if (! $user->canUseFieldApi()) {

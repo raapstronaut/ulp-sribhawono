@@ -7,6 +7,7 @@ use App\Models\InspectionFinding;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Services\Work\LocationTargetResolver;
+use App\Services\Work\QuotaShortfallReason;
 use App\Services\Work\RowPointConflictGuard;
 use Illuminate\Validation\ValidationException;
 use LogicException;
@@ -169,6 +170,16 @@ final class RowDailyPreviewPlanner
             $row['planned'] = array_slice($row['planned'], 0, $slots);
             $row['new'] = count($row['planned']);
             $row['shortfall'] = max(0, self::DAILY_TARGET_PER_TEAM - $row['system_existing'] - $row['new']);
+        }
+        unset($row);
+
+        // Kandidat sah lintas tim = yang masuk slot + yang hanya tertahan karena kuota harian penuh.
+        $eligibleTotal = array_sum(array_column(array_values($byTeam), 'new'))
+            + count(array_filter($held, fn (array $h) => $h['reason'] === 'KUOTA_HARIAN_PENUH'));
+        foreach ($byTeam as &$row) {
+            $reason = QuotaShortfallReason::explain($row['shortfall'], $findings->count(), $eligibleTotal, $row['new']);
+            $row['shortfall_reason'] = $reason['code'];
+            $row['shortfall_reason_label'] = $reason['label'];
         }
         unset($row);
 

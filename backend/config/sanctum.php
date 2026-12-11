@@ -52,7 +52,9 @@ return [
     |
     */
 
-    'expiration' => null,
+    // Menit; kosong = token tidak kedaluwarsa (perilaku sejak awal). Nilai produksi menunggu
+    // keputusan (lihat readiness Sprint 07); token yang sudah terbit ikut terkena bila diisi.
+    'expiration' => env('SANCTUM_EXPIRATION') !== null && env('SANCTUM_EXPIRATION') !== '' ? (int) env('SANCTUM_EXPIRATION') : null,
 
     /*
     |--------------------------------------------------------------------------
