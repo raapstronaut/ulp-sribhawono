@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:mobile/app/app_scope.dart';
+import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/sync/outbox_sync_engine.dart';
 import 'package:mobile/core/theme/app_colors.dart';
@@ -70,9 +71,15 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
   Future<void> _syncNow() async {
     final report = await _services.sync.requestSync();
     if (!mounted) return;
+    if (report?.stop == SyncStop.sessionInvalid) {
+      await endSessionAndShowLogin(
+        context,
+        'Sesi berakhir. Silakan login ulang dengan akun yang sama.',
+      );
+      return;
+    }
     final message = switch (report?.stop) {
       SyncStop.offline => 'Belum ada sinyal ke server. Dicoba lagi otomatis.',
-      SyncStop.sessionInvalid => 'Sesi berakhir. Login ulang dengan akun yang sama agar antrean terkirim.',
       SyncStop.misconfigured => 'Alamat server belum diatur di aplikasi.',
       _ when report != null && report.synced > 0 =>
         '${report.synced} laporan diterima server.',

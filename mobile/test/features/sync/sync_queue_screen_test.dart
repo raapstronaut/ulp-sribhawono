@@ -3,15 +3,32 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mobile/app/app_scope.dart';
+import 'package:mobile/core/api/api_client.dart';
 import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/storage/session_store.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/features/sync/screens/sync_queue_screen.dart';
+import 'package:mobile/core/sync/outbox_sync_engine.dart';
+import 'package:mobile/core/sync/sync_controller.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import '../../support/fake_posko_auth.dart';
 import '../../support/fake_work_orders.dart';
+
+class _SessionInvalidEngine extends OutboxSyncEngine {
+  _SessionInvalidEngine(LocalDatabase local, String owner)
+    : super(
+        local: local,
+        api: ApiClient(baseUrl: 'https://invalid.test/api/v1/mobile'),
+        credentials: () async =>
+            SyncCredentials(ownerKey: owner, token: 'test-token'),
+      );
+
+  @override
+  Future<SyncReport> runOnce({int maxItems = 50}) async =>
+      const SyncReport(SyncStop.sessionInvalid);
+}
 
 void main() {
   late Directory dir;
@@ -119,6 +136,47 @@ void main() {
     });
     final retried = (await tester.runAsync(() => repo.get(failedId)))!;
     expect(retried.state, OutboxState.queued);
+    await tester.runAsync(local.close);
+  });
+
+  testWidgets('401 mengakhiri sesi ke Login dan mempertahankan outbox', (
+    tester,
+  ) async {
+    final sessions = MemorySessionStore();
+    await sessions.save(fakeSession().toJson());
+    final repo = OutboxRepository(local, owner);
+    final id = (await tester.runAsync(
+      () => repo.enqueue(
+        const NewSubmission(
+          kind: 'WO_REPORT',
+          path: 'work-orders/wo-1/reports',
+          payload: {'report_type': 'PEKERJAAN_SELESAI'},
+          formVersion: 1,
+        ),
+      ),
+    ))!;
+    final sync = SyncController(engine: _SessionInvalidEngine(local, owner));
+    await tester.pumpWidget(
+      AppScope(
+        services: AppServices(
+          auth: FakePoskoAuth(),
+          sessions: sessions,
+          workOrdersFor: (_) => FakeWorkOrderSource(),
+          local: local,
+          sync: sync,
+        ),
+        child: MaterialApp(home: const SyncQueueScreen(ownerKey: owner)),
+      ),
+    );
+    await tester.tap(find.text('Kirim sekarang'));
+    await settle(
+      tester,
+      find.text('Sesi berakhir. Silakan login ulang dengan akun yang sama.'),
+    );
+    expect(find.text('Masuk'), findsOneWidget);
+    expect(await sessions.read(), isNull);
+    final pending = await tester.runAsync(() => repo.get(id));
+    expect(pending!.state, OutboxState.queued);
     await tester.runAsync(local.close);
   });
 }
