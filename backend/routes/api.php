@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\Route;
 */
 Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
     Route::post('/auth/login', [AuthController::class, 'login'])
-        ->middleware('throttle:6,1')
+        ->middleware('throttle:mobile-login')
         ->name('auth.login');
 
     Route::middleware(['auth:sanctum', 'field', 'throttle:120,1'])->group(function (): void {
