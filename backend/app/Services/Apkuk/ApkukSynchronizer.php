@@ -24,11 +24,18 @@ class ApkukSynchronizer
     public function __construct(private readonly ApkukSyncPlanner $planner) {}
 
     /**
+     * $beforeWrite dipanggil di dalam kunci setelah pengaman lolos dan sebelum menulis (mis. cek preview
+     * yang disetujui); exception darinya membatalkan seluruh transaksi.
+     *
+     * @param  (\Closure(ApkukSyncPlan, array<string, mixed>): void)|null  $beforeWrite
+     * @param  array<string, mixed>  $details  tambahan audit yang dicatat di run (mis. approved_preview)
+     *
      * @throws ApkukSnapshotRejected
+     * @throws ApkukPreviewMismatch
      */
-    public function apply(ApkukSourceSnapshot $source, ApkukSyncPolicy $policy, ApkukSyncRun $run): ApkukSyncOutcome
+    public function apply(ApkukSourceSnapshot $source, ApkukSyncPolicy $policy, ApkukSyncRun $run, ?\Closure $beforeWrite = null, array $details = []): ApkukSyncOutcome
     {
-        $outcome = DB::transaction(function () use ($source, $policy, $run): ApkukSyncOutcome {
+        $outcome = DB::transaction(function () use ($source, $policy, $run, $beforeWrite, $details): ApkukSyncOutcome {
             ApkukSyncLock::exclusive();
             if (DB::connection()->getDriverName() === 'pgsql') {
                 // Penulis lain (rekonsiliasi, penyelesaian antrean) menunggu; pembaca tetap jalan.
@@ -41,6 +48,9 @@ class ApkukSynchronizer
             $violations = $policy->violations($plan, $baseline);
             if ($violations !== []) {
                 throw new ApkukSnapshotRejected($plan, $violations, $limits);
+            }
+            if ($beforeWrite !== null) {
+                $beforeWrite($plan, $limits);
             }
 
             $now = Carbon::now();
@@ -60,7 +70,7 @@ class ApkukSynchronizer
                 'identity_digest' => $source->identityDigest(),
                 'counts' => $plan->counts(),
                 'guard' => $limits,
-                'details' => $returnedIds === [] ? null : ['returned_apkuk_ids' => $returnedIds],
+                'details' => (($returnedIds === [] ? [] : ['returned_apkuk_ids' => $returnedIds]) + $details) ?: null,
                 'database_user' => DB::connection()->getDriverName() === 'pgsql' ? (string) DB::scalar('select current_user') : null,
                 'finished_at' => $now,
             ])->save();

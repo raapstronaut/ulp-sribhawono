@@ -25,6 +25,9 @@ class ApkukSyncRun extends Model
 
     public const STAGE_DATABASE = 'DATABASE';
 
+    /** Preview yang disetujui tidak cocok lagi, atau preview wajib tidak diberikan. */
+    public const STAGE_PREVIEW_BINDING = 'PREVIEW_BINDING';
+
     public const STATUS_LABELS = [
         self::STATUS_RUNNING => 'Berjalan',
         self::STATUS_SUCCESS => 'Berhasil',
@@ -37,6 +40,7 @@ class ApkukSyncRun extends Model
         self::STAGE_SOURCE_VALIDATION => 'Validasi sumber',
         self::STAGE_SNAPSHOT_GUARD => 'Pengaman snapshot',
         self::STAGE_DATABASE => 'Database',
+        self::STAGE_PREVIEW_BINDING => 'Pengikatan preview',
     ];
 
     protected $guarded = ['id'];

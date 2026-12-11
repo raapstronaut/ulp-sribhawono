@@ -2,12 +2,14 @@
 
 namespace Tests\Feature\Ops;
 
+use App\Services\Ops\Backup\BackupException;
 use App\Services\Ops\Backup\BackupVerifier;
 use App\Services\Ops\Backup\BackupWriter;
 use App\Services\Ops\Backup\DatabaseDumper;
 use App\Services\Ops\Backup\MediaInventory;
 use App\Services\Ops\Backup\PgDumpDumper;
 use App\Services\Ops\Backup\RetentionPolicy;
+use App\Support\Filesystem\AtomicDirectoryPublisher;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
@@ -123,6 +125,36 @@ class BackupFoundationTest extends OperationsTestCase
         $this->assertContains('DUMP_DATABASE_HILANG_ATAU_RUSAK', app(BackupVerifier::class)->verify($result['dir'])['problems']);
         file_put_contents($result['dir'].'/manifest.json', '{}');
         $this->assertSame(['MANIFEST_RUSAK_ATAU_HILANG'], app(BackupVerifier::class)->verify($result['dir'])['problems']);
+    }
+
+    public function test_backup_publication_retries_transient_errors_and_fails_closed_on_permanent_ones(): void
+    {
+        DB::table('work_order_media')->whereIn('id', [$this->media['missing'], $this->media['corrupt']])->delete();
+        $calls = 0;
+        $flaky = new AtomicDirectoryPublisher(function (string $from, string $to) use (&$calls): array {
+            return ++$calls === 1 ? ['ok' => false, 'error' => 'Access is denied (code: 5)'] : ['ok' => rename($from, $to), 'error' => null];
+        }, fn (int $ms) => null);
+        $result = (new BackupWriter(app(MediaInventory::class), new BackupVerifier, $flaky))->write($this->root, app(DatabaseDumper::class));
+        $this->assertSame(2, $calls);
+        $this->assertTrue(app(BackupVerifier::class)->verify($result['dir'])['ok']);
+
+        $broken = new AtomicDirectoryPublisher(fn (string $from, string $to) => ['ok' => false, 'error' => 'No such file or directory (code: 2)'], fn (int $ms) => null);
+        try {
+            (new BackupWriter(app(MediaInventory::class), new BackupVerifier, $broken))->write($this->root, app(DatabaseDumper::class));
+            $this->fail('Harus gagal.');
+        } catch (BackupException $e) {
+            $this->assertStringContainsString('permanen, percobaan 1/5', $e->getMessage());
+            $this->assertStringNotContainsString($this->root, $e->getMessage());
+        }
+        // Hanya backup pertama yang ada; tidak ada folder sementara tersisa.
+        $this->assertSame([$result['backup_id']], array_values(array_diff(scandir($this->root), ['.', '..'])));
+    }
+
+    public function test_integrity_problems_are_separated_from_honest_media_status(): void
+    {
+        $this->assertSame(['DUMP_DATABASE_HILANG_ATAU_RUSAK', 'MEDIA_RUSAK_DI_BACKUP w:1'], BackupVerifier::integrityProblems([
+            'MEDIA_TIDAK_TERSALIN (MISSING) w:2', 'DUMP_DATABASE_HILANG_ATAU_RUSAK', 'MEDIA_BERBEDA_DARI_HASH_DB w:3', 'MEDIA_RUSAK_DI_BACKUP w:1', 'MEDIA_TANPA_HASH_DB w:4',
+        ]));
     }
 
     public function test_clean_backup_verifies(): void

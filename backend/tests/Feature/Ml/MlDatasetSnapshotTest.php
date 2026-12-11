@@ -7,7 +7,10 @@ use App\Services\Ml\Dataset\DatasetParameters;
 use App\Services\Ml\Dataset\DatasetSnapshotWriter;
 use App\Services\Ml\Dataset\MlDatasetEnvironment;
 use App\Services\Ml\Dataset\SectionWeekDatasetBuilder;
+use App\Support\Filesystem\ArtifactPublicationException;
+use App\Support\Filesystem\AtomicDirectoryPublisher;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\File;
 use RuntimeException;
 use Tests\Feature\Operations\OperationsTestCase;
 
@@ -170,6 +173,38 @@ class MlDatasetSnapshotTest extends OperationsTestCase
         $schema = json_decode(file_get_contents($result['dir'].'/schema.json'), true);
         $this->assertSame(array_column($schema['rows.csv'], 'name'), $header);
         $this->assertSame(DatasetSnapshotWriter::rowColumns($params), $header);
+    }
+
+    public function test_writer_reuses_a_concurrently_published_valid_version_and_fails_closed_otherwise(): void
+    {
+        $params = new DatasetParameters;
+        $source = [
+            'events' => [['event_id' => 'E1', 'date' => '2026-01-05', 'cause' => 'BINATANG', 'section_id' => 'S|REOG', 'penyulang' => 'REOG', 'resolution' => 'RESOLVED_KEYPOINT_PUSAT']],
+            'provenance' => ['apkuk_sync_runs' => ['runs' => 0]], 'source_quality' => [], 'data_through' => '2026-02-28',
+        ];
+        $built = (new SectionWeekDatasetBuilder)->build($source['events'], [['section_id' => 'S|REOG', 'section_key' => 'S', 'penyulang' => 'REOG']], '2026-02-28', $params);
+        $base = $this->storage.'/app/private/ml-datasets';
+
+        // Penulis lain memublikasikan versi yang sama tepat saat rename: hasil valid dipakai, tidak ditimpa.
+        $racing = new AtomicDirectoryPublisher(function (string $from, string $to): array {
+            File::copyDirectory($from, $to);
+
+            return ['ok' => false, 'error' => 'Access is denied (code: 5)'];
+        }, fn (int $ms) => null);
+        $result = (new DatasetSnapshotWriter($racing))->write($base, $built, $source, $params, ['git_head' => null]);
+        $this->assertFalse($result['created']);
+        $this->assertSame([basename($result['dir'])], array_values(array_diff(scandir($base), ['.', '..'])));
+
+        // Galat permanen: gagal tertutup, tanpa folder baru maupun folder sementara.
+        File::deleteDirectory($result['dir']);
+        $broken = new AtomicDirectoryPublisher(fn (string $from, string $to) => ['ok' => false, 'error' => 'No such file or directory (code: 2)'], fn (int $ms) => null);
+        try {
+            (new DatasetSnapshotWriter($broken))->write($base, $built, $source, $params, ['git_head' => null]);
+            $this->fail('Harus gagal.');
+        } catch (ArtifactPublicationException $e) {
+            $this->assertSame(ArtifactPublicationException::PERMANENT, $e->reason);
+        }
+        $this->assertSame([], array_values(array_diff(scandir($base), ['.', '..'])));
     }
 
     private function addEvent(string $id, string $date, string $cause, string $keypoint, string $penyulang = 'REOG'): void

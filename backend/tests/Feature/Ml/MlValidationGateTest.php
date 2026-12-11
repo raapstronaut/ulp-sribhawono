@@ -105,6 +105,35 @@ class MlValidationGateTest extends TestCase
         $this->assertFalse($report['point_in_time_valid']);
     }
 
+    public function test_field_completeness_and_first_availability_are_reported_without_filling_gaps(): void
+    {
+        $now = now();
+        DB::table('gangguans')->insert([
+            // Terlihat hari yang sama: dalam lag.
+            ['id_gangguan' => 'F1', 'tanggal_kejadian' => '2026-12-01', 'penyulang' => 'REOG', 'lepas' => '10:00:00', 'penyebab' => 'BINATANG',
+                'sumber_data' => 'PLN_PUSAT', 'created_at' => '2026-12-01 12:00:00', 'updated_at' => $now],
+            // Backfill: kejadian Januari baru terlihat Desember; jam lepas kosong.
+            ['id_gangguan' => 'F2', 'tanggal_kejadian' => '2026-01-05', 'penyulang' => 'REOG', 'lepas' => null, 'penyebab' => null,
+                'sumber_data' => 'PLN_PUSAT', 'created_at' => '2026-12-01 12:00:00', 'updated_at' => $now],
+            // Penyulang kosong; terlihat sebelum tanggal kejadian (jam/tanggal tidak konsisten).
+            ['id_gangguan' => 'F3', 'tanggal_kejadian' => '2026-12-05', 'penyulang' => null, 'lepas' => '01:00:00', 'penyebab' => 'POHON',
+                'sumber_data' => 'PLN_PUSAT', 'created_at' => '2026-12-01 12:00:00', 'updated_at' => $now],
+        ]);
+
+        $c = (new MlValidationGate)->evaluate($this->storage, CarbonImmutable::parse('2026-12-11'))['criteria'];
+
+        $this->assertSame(MlValidationGate::NOT_MET, $c['field_completeness']['status']);
+        $this->assertSame(2, $c['field_completeness']['evidence']['missing_core']);
+        $this->assertSame(1, $c['field_completeness']['evidence']['missing_by_column']['lepas']);
+        $this->assertSame(1, $c['field_completeness']['evidence']['missing_by_column']['penyulang']);
+        $this->assertSame(1, $c['field_completeness']['evidence']['missing_by_column']['penyebab']);
+        $this->assertSame(['seen_within_lag' => 1, 'backfilled' => 1, 'seen_before_event_date' => 1],
+            array_intersect_key($c['first_availability']['evidence'], array_flip(['seen_within_lag', 'backfilled', 'seen_before_event_date'])));
+        $this->assertSame(MlValidationGate::NOT_MET, $c['first_availability']['status']);
+        $this->assertSame(3, DB::table('gangguans')->count());
+        $this->assertNull(DB::table('gangguans')->where('id_gangguan', 'F2')->value('lepas'));
+    }
+
     public function test_command_is_read_only_and_writes_no_artifacts(): void
     {
         $this->event('G1', '2026-01-10', 'BINATANG');

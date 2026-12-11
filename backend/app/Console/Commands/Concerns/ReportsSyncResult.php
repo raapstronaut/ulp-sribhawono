@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands\Concerns;
 
+use App\Services\Sync\SyncErrorSanitizer;
 use Symfony\Component\Console\Input\InputInterface;
 use Symfony\Component\Console\Output\ConsoleOutputInterface;
 use Symfony\Component\Console\Output\OutputInterface;
@@ -14,6 +15,9 @@ use Throwable;
  *   sehingga pesan penyebab gagal bisa ikut hilang).
  * - Setiap eksekusi diakhiri satu baris SYNC_RESULT berisi status, exit code,
  *   durasi, dan alasan (pesan error pertama). Baris gagal ditulis ke stderr.
+ * - Pesan error dan alasan SYNC_RESULT disaring SyncErrorSanitizer::redact (kredensial, token, URL
+ *   database, path). Exception tak terduga tetap diteruskan apa adanya ke handler Laravel (kontrak
+ *   lama); isinya dapat muncul di laravel.log dan stderr handler, di luar penyaringan ini.
  * - Command dapat memberi status yang lebih rinci untuk exit 0 (mis.
  *   SUCCESS_WITH_PENDING_RECONCILIATION) dan pasangan key=value tambahan.
  *   Exit non-zero selalu berstatus FAILED.
@@ -29,7 +33,9 @@ trait ReportsSyncResult
 
     public function error($string, $verbosity = null)
     {
-        $this->firstSyncError ??= (string) $string;
+        // Pesan error dapat membawa isi exception (URL database, token, path): disaring sebelum tampil di log cron.
+        $string = SyncErrorSanitizer::redact((string) $string);
+        $this->firstSyncError ??= $string;
 
         parent::error($string, $verbosity);
     }
@@ -98,7 +104,7 @@ trait ReportsSyncResult
         }
 
         if ($code !== self::SUCCESS) {
-            $reason = preg_replace('/\s+/u', ' ', trim($reason ?? 'tanpa pesan error'));
+            $reason = preg_replace('/\s+/u', ' ', trim(SyncErrorSanitizer::redact($reason ?? 'tanpa pesan error')));
             $line .= ' reason="'.str_replace('"', "'", mb_strimwidth($reason, 0, 300, '…')).'"';
         }
 

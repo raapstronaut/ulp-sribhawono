@@ -3,6 +3,8 @@
 namespace App\Services\Ops\Backup;
 
 use App\Services\Vegetation\ReadOnlySnapshot;
+use App\Support\Filesystem\ArtifactPublicationException;
+use App\Support\Filesystem\AtomicDirectoryPublisher;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -36,7 +38,11 @@ final class BackupWriter
         return array_diff(array_keys(array_filter($byStatus)), [MediaInventory::OK]) === [] ? self::COMPLETE : self::INCOMPLETE_MEDIA;
     }
 
-    public function __construct(private readonly MediaInventory $media) {}
+    public function __construct(
+        private readonly MediaInventory $media,
+        private readonly BackupVerifier $verifier = new BackupVerifier,
+        private readonly AtomicDirectoryPublisher $publisher = new AtomicDirectoryPublisher,
+    ) {}
 
     /** @return array{backup_id: string, dir: string, manifest: array<string, mixed>} */
     public function write(string $root, DatabaseDumper $dumper, ?CarbonImmutable $now = null): array
@@ -108,9 +114,18 @@ final class BackupWriter
             self::put($tmp.'/manifest.json', $json);
             self::put($tmp.'/manifest.sha256', hash('sha256', $json)."  manifest.json\n");
 
+            // Verifikasi isi sementara sebelum publikasi (terpisah dari galat filesystem). Status media
+            // yang tercatat jujur (mis. INCOMPLETE_MEDIA) tetap dipublikasikan; artefak tidak utuh tidak.
+            $check = $this->verifier->verify($tmp, $id);
+            $broken = BackupVerifier::integrityProblems($check['problems']);
+            if ($broken !== []) {
+                throw new BackupException('Backup gagal diverifikasi sebelum dipublikasikan ('.implode(', ', array_slice($broken, 0, 3)).'); tidak ada backup yang dibuat.');
+            }
             $dir = $root.'/'.$id;
-            if (! @rename($tmp, $dir)) {
-                throw new BackupException('Backup tidak dapat dipindahkan ke folder akhir.');
+            try {
+                $this->publisher->publish($tmp, $dir, 'Backup');
+            } catch (ArtifactPublicationException $e) {
+                throw new BackupException($e->getMessage(), 0, $e);
             }
 
             return ['backup_id' => $id, 'dir' => $dir, 'manifest' => $manifest];

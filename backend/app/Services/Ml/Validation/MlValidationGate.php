@@ -51,6 +51,7 @@ final class MlValidationGate
         $pit = $this->pitHistory($storagePath);
         $mapping = $this->eventSectionMapping();
         $work = $this->maintenanceHistory();
+        $fields = $this->fieldCompleteness();
         $experiments = count(glob($storagePath.'/app/private/ml-experiments/*', GLOB_ONLYDIR) ?: []);
 
         $criteria = [
@@ -74,6 +75,16 @@ final class MlValidationGate
                 'status' => $data['immature_months'] === [] ? self::MET : self::NOT_MET,
                 'evidence' => ['immature_months' => $data['immature_months'], 'horizon_days' => $params->horizonDays],
                 'note' => 'Bulan yang jendela labelnya belum lewat terhadap kejadian terakhir tidak boleh dipakai sebagai label.',
+            ],
+            'field_completeness' => [
+                'status' => $fields['events'] > 0 && $fields['missing_core'] === 0 ? self::MET : self::NOT_MET,
+                'evidence' => $fields,
+                'note' => 'Kolom inti (tanggal, penyulang, jam lepas) wajib untuk setiap target; kolom lain dilaporkan saja. Nilai kosong tidak diisi atau ditebak.',
+            ],
+            'first_availability' => [
+                'status' => self::NOT_MET,
+                'evidence' => $fields['first_seen'],
+                'note' => 'created_at gangguan = pertama kali terlihat di database ini (upsert tidak mengubahnya). Kejadian yang terlihat jauh setelah terjadi adalah backfill: tanggal tersedianya tidak diketahui, sehingga fitur dan label dari kejadian itu tidak point-in-time.',
             ],
             'event_section_mapping' => [
                 'status' => self::NOT_MET,
@@ -150,6 +161,58 @@ final class MlValidationGate
                     'evidence' => ['completed_work_orders' => $work['completed_total']],
                     'needs' => ['histori WO selesai yang cukup', 'identitas aset/Section yang stabil antara WO dan gangguan', 'jendela pengamatan pasca-pekerjaan yang disahkan'],
                 ],
+            ],
+        ];
+    }
+
+    /** Ambang hari untuk menandai kejadian sebagai backfill (dilihat jauh setelah terjadi); pelaporan saja. */
+    public const BACKFILL_LAG_DAYS = 7;
+
+    /**
+     * Kelengkapan kolom per kejadian dan lag pertama-terlihat (created_at − tanggal_kejadian). Baca saja.
+     *
+     * @return array<string, mixed>
+     */
+    private function fieldCompleteness(): array
+    {
+        $missing = ['tanggal_kejadian' => 0, 'penyulang' => 0, 'lepas' => 0, 'masuk' => 0, 'penyebab' => 0, 'keypoint_pusat' => 0, 'no_tiang' => 0, 'peralatan' => 0];
+        $events = $core = $backfilled = $sameWeek = $negativeLag = 0;
+        $firstSeenMin = $firstSeenMax = null;
+        foreach (DB::table('gangguans')->select(['tanggal_kejadian', 'penyulang', 'lepas', 'masuk', 'penyebab', 'keypoint_pusat', 'no_tiang', 'peralatan', 'created_at'])
+            ->orderBy('id_gangguan')->cursor() as $row) {
+            $events++;
+            $rowMissingCore = false;
+            foreach ($missing as $column => $count) {
+                if (trim((string) $row->{$column}) === '') {
+                    $missing[$column]++;
+                    $rowMissingCore = $rowMissingCore || in_array($column, ['tanggal_kejadian', 'penyulang', 'lepas'], true);
+                }
+            }
+            $core += $rowMissingCore ? 1 : 0;
+            if ($row->created_at === null || $row->tanggal_kejadian === null) {
+                continue;
+            }
+            $seen = CarbonImmutable::parse((string) $row->created_at);
+            $firstSeenMin = $firstSeenMin === null || $seen->lessThan($firstSeenMin) ? $seen : $firstSeenMin;
+            $firstSeenMax = $firstSeenMax === null || $seen->greaterThan($firstSeenMax) ? $seen : $firstSeenMax;
+            $lag = CarbonImmutable::parse(substr((string) $row->tanggal_kejadian, 0, 10))->diffInDays($seen, false);
+            match (true) {
+                $lag < 0 => $negativeLag++,
+                $lag > self::BACKFILL_LAG_DAYS => $backfilled++,
+                default => $sameWeek++,
+            };
+        }
+
+        return [
+            'events' => $events,
+            'missing_core' => $core,
+            'missing_by_column' => $missing,
+            'first_seen' => [
+                'first_seen_range' => [$firstSeenMin?->toDateString(), $firstSeenMax?->toDateString()],
+                'seen_within_lag' => $sameWeek,
+                'backfilled' => $backfilled,
+                'seen_before_event_date' => $negativeLag,
+                'backfill_lag_days' => self::BACKFILL_LAG_DAYS,
             ],
         ];
     }

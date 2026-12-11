@@ -2,6 +2,8 @@
 
 namespace App\Services\Ml\Dataset;
 
+use App\Support\Filesystem\ArtifactPublicationException;
+use App\Support\Filesystem\AtomicDirectoryPublisher;
 use RuntimeException;
 use Throwable;
 
@@ -18,6 +20,8 @@ use Throwable;
  */
 final class DatasetSnapshotWriter
 {
+    public function __construct(private readonly AtomicDirectoryPublisher $publisher = new AtomicDirectoryPublisher) {}
+
     public const ROW_COLUMNS_FIXED = ['section_id', 'section_key', 'penyulang', 'as_of_date', 'iso_week', 'month', 'feature_window_complete'];
 
     public const ROW_COLUMNS_LABEL = ['days_since_last_binatang', 'label', 'label_event_count', 'label_status'];
@@ -103,7 +107,7 @@ final class DatasetSnapshotWriter
 
         $tmp = $dir.'.tmp-'.bin2hex(random_bytes(4));
         if (! mkdir($tmp, 0700, true)) {
-            throw new RuntimeException("Folder artefak tidak dapat dibuat: {$tmp}");
+            throw new RuntimeException('Folder sementara artefak dataset tidak dapat dibuat.');
         }
         try {
             foreach ($files + ['manifest.json' => $manifestJson, 'manifest.sha256' => hash('sha256', $manifestJson)."  manifest.json\n"] as $name => $content) {
@@ -111,21 +115,28 @@ final class DatasetSnapshotWriter
                     throw new RuntimeException("Gagal menulis {$name}.");
                 }
             }
-            // Windows: pemindai berkas dapat menahan berkas baru sesaat; coba ulang singkat.
-            $moved = false;
-            for ($attempt = 0; $attempt < 5 && ! $moved; $attempt++) {
-                $moved = @rename($tmp, $dir);
-                if (! $moved) {
-                    usleep(200_000);
-                }
+            // Verifikasi isi di disk sebelum publikasi; galat verifikasi terpisah dari galat filesystem.
+            try {
+                self::verifyExisting($tmp, $version, $hashes, $contentSha);
+            } catch (RuntimeException) {
+                throw new RuntimeException("Artefak dataset {$version} gagal diverifikasi (manifest/SHA-256) sebelum dipublikasikan; tidak ada versi yang dibuat.");
             }
-            if (! $moved) {
-                throw new RuntimeException("Gagal memindah artefak ke {$dir}.");
+            try {
+                $this->publisher->publish($tmp, $dir, 'Artefak dataset');
+            } catch (ArtifactPublicationException $e) {
+                // Penulis lain memublikasikan versi yang sama lebih dulu: dipakai hanya bila rantai hash utuh.
+                if ($e->reason === ArtifactPublicationException::DESTINATION_EXISTS && is_dir($dir)) {
+                    return ['dir' => $dir, 'version' => $version, 'created' => false, 'manifest' => self::verifyExisting($dir, $version, $hashes, $contentSha)];
+                }
+                throw $e;
             }
         } catch (Throwable $e) {
-            array_map('unlink', glob($tmp.DIRECTORY_SEPARATOR.'*') ?: []);
-            @rmdir($tmp);
             throw $e instanceof RuntimeException ? $e : new RuntimeException('Gagal menulis artefak: '.$e::class, 0, $e);
+        } finally {
+            if (is_dir($tmp)) {
+                array_map('unlink', glob($tmp.DIRECTORY_SEPARATOR.'*') ?: []);
+                @rmdir($tmp);
+            }
         }
 
         return ['dir' => $dir, 'version' => $version, 'created' => true, 'manifest' => $manifest];

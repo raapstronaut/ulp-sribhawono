@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\ReportsSyncResult;
 use App\Models\ApkukSyncRun;
+use App\Services\Apkuk\ApkukPreviewMismatch;
 use App\Services\Apkuk\ApkukSnapshotRejected;
 use App\Services\Apkuk\ApkukSourceException;
 use App\Services\Apkuk\ApkukSourceReader;
@@ -14,6 +15,9 @@ use App\Services\Apkuk\ApkukSyncLock;
 use App\Services\Apkuk\ApkukSyncPlan;
 use App\Services\Apkuk\ApkukSyncPlanner;
 use App\Services\Apkuk\ApkukSyncPolicy;
+use App\Services\Apkuk\ApkukSyncPreview;
+use App\Services\Sync\SourceSnapshotFingerprint;
+use App\Services\Sync\SyncErrorSanitizer;
 use Illuminate\Console\Command;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -40,14 +44,21 @@ class SyncApkuk extends Command
         {--dry-run : Validasi dan tampilkan rencana saja, tanpa menyimpan ke PostgreSQL}
         {--max-missing= : Eksekusi manual: batas identitas yang baru hilang (hanya masuk antrean, tidak dihapus)}
         {--max-new= : Eksekusi manual: batas laporan baru/muncul kembali}
-        {--max-updated= : Eksekusi manual: batas laporan yang isinya berubah}';
+        {--max-updated= : Eksekusi manual: batas laporan yang isinya berubah}
+        {--preview= : Fingerprint preview dry-run yang disetujui; ditolak bila sumber, data PostgreSQL, dampak WO, atau batas pengaman berubah}';
 
     protected $description = 'Sinkronisasi APKUK_RAW dari MASTER_DATA ke apkuks; laporan yang hilang masuk antrean rekonsiliasi';
 
-    public function handle(ApkukSourceReader $reader, ApkukSyncPlanner $planner, ApkukSynchronizer $synchronizer): int
+    public function handle(ApkukSourceReader $reader, ApkukSyncPlanner $planner, ApkukSynchronizer $synchronizer, ApkukSyncPreview $previews): int
     {
         $overrides = $this->overrides();
         if ($overrides === null) {
+            return self::FAILURE;
+        }
+        $approved = $this->option('preview');
+        if ($approved !== null && ! SourceSnapshotFingerprint::isFingerprint($approved)) {
+            $this->error('--preview harus fingerprint SHA-256 (64 karakter heksadesimal) dari dry-run. PostgreSQL tidak diubah.');
+
             return self::FAILURE;
         }
         if (! Schema::hasTable('apkuk_sync_runs') || ! Schema::hasTable('apkuk_reconciliation_items')) {
@@ -64,6 +75,7 @@ class SyncApkuk extends Command
                     'status' => ApkukSyncRun::STATUS_RUNNING,
                     'started_at' => now(),
                     'guard' => ['overrides' => array_filter($overrides, fn (?int $v) => $v !== null)],
+                    'details' => $approved === null ? null : ['approved_preview' => $approved],
                 ]);
             } catch (Throwable $e) {
                 $this->error('Database tidak dapat dicatat; sinkronisasi dibatalkan: '.Str::limit($e->getMessage(), 300));
@@ -98,11 +110,28 @@ class SyncApkuk extends Command
         $policy = ApkukSyncPolicy::fromConfig($overrides['max_missing'], $overrides['max_new'], $overrides['max_updated']);
 
         if ($dryRun) {
-            return $this->dryRun($source, $planner, $policy);
+            return $this->dryRun($source, $planner, $policy, $previews);
+        }
+        if ($approved === null && config('sps_sync.require_approved_preview')) {
+            $message = 'Sync wajib memakai --preview dari dry-run yang disetujui (SPS_SYNC_REQUIRE_PREVIEW). Tidak ada data APKUK yang ditulis.';
+            $this->error($message);
+
+            return $this->recordFailure($run, ApkukSyncRun::STAGE_PREVIEW_BINDING, $message);
         }
 
+        // Preview dihitung ulang dari rencana di dalam kunci (setelah pengaman lolos) sebelum menulis.
+        $beforeWrite = $approved === null ? null : function (ApkukSyncPlan $plan, array $limits) use ($approved, $previews, $source): void {
+            if (! hash_equals($approved, $previews->fingerprint($source, $plan, $limits))) {
+                throw new ApkukPreviewMismatch('Sumber, data PostgreSQL, dampak WO, atau batas pengaman sudah berubah sejak preview disetujui. Jalankan dry-run baru. Tidak ada data APKUK yang ditulis.');
+            }
+        };
+
         try {
-            $outcome = $synchronizer->apply($source, $policy, $run);
+            $outcome = $synchronizer->apply($source, $policy, $run, $beforeWrite, $approved === null ? [] : ['approved_preview' => $approved]);
+        } catch (ApkukPreviewMismatch $e) {
+            $this->error($e->getMessage());
+
+            return $this->recordFailure($run, ApkukSyncRun::STAGE_PREVIEW_BINDING, $e->getMessage());
         } catch (ApkukSnapshotRejected $e) {
             $this->reportPlan($e->plan, $e->limits);
             foreach ($e->violations as $violation) {
@@ -155,7 +184,7 @@ class SyncApkuk extends Command
         return self::SUCCESS;
     }
 
-    private function dryRun(ApkukSourceSnapshot $source, ApkukSyncPlanner $planner, ApkukSyncPolicy $policy): int
+    private function dryRun(ApkukSourceSnapshot $source, ApkukSyncPlanner $planner, ApkukSyncPolicy $policy, ApkukSyncPreview $previews): int
     {
         $plan = $planner->planReadOnly($source);
         $baseline = ApkukSyncPolicy::baseline($plan);
@@ -173,7 +202,9 @@ class SyncApkuk extends Command
             return self::FAILURE;
         }
 
-        $this->info('DRY RUN BERHASIL. Data PostgreSQL tidak diubah.');
+        $preview = $previews->fingerprint($source, $plan, $limits);
+        $this->line('PREVIEW_FINGERPRINT='.$preview);
+        $this->info('DRY RUN BERHASIL. Data PostgreSQL tidak diubah. Untuk menerapkan tepat rencana ini: apkuk:sync --preview='.$preview.' (dengan opsi --max-* yang sama).');
         $this->setSyncResult('DRY_RUN', ['new' => count($plan->inserts), 'updated' => count($plan->updates), 'pending' => count($plan->desiredItems)]);
 
         return self::SUCCESS;
@@ -216,13 +247,13 @@ class SyncApkuk extends Command
                 $run->forceFill([
                     'status' => ApkukSyncRun::STATUS_FAILED,
                     'failure_stage' => $stage,
-                    'failure_reason' => Str::limit($reason, 2000),
+                    'failure_reason' => Str::limit(SyncErrorSanitizer::redact($reason), 2000),
                     'counts' => $counts,
                     'guard' => $guard ?? $run->guard,
                     'finished_at' => now(),
                 ])->save();
             } catch (Throwable $e) {
-                Log::error('apkuk:sync tidak dapat mencatat status FAILED', ['run' => $run->id, 'error' => $e->getMessage()]);
+                Log::error('apkuk:sync tidak dapat mencatat status FAILED', ['run' => $run->id, 'error' => SyncErrorSanitizer::redact($e->getMessage())]);
             }
         }
 

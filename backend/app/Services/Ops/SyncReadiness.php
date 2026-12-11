@@ -5,11 +5,12 @@ namespace App\Services\Ops;
 use App\Services\Ml\Capture\PointInTimeCapture;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Kesiapan sinkronisasi sumber SPS dan capture point-in-time, hanya dari bukti yang benar-benar ada:
  * - apkuk: tabel apkuk_sync_runs (status per eksekusi);
- * - gangguan/keypoint: hanya last_synced_at baris (tidak ada tabel eksekusi);
+ * - gangguan/keypoint: source_sync_runs bila sudah ada eksekusi tercatat; selain itu hanya last_synced_at baris;
  * - scheduler: waktu terakhir log khusus scheduler ditulis (bukti tidak langsung, bukan heartbeat);
  * - capture: capture terbaru dan integritas hash-nya.
  * Baca saja. Tidak menjalankan sinkronisasi atau scheduler.
@@ -25,6 +26,9 @@ final class SyncReadiness
     public const RUNNING = 'RUNNING';
 
     public const LAST_RESULT_UNKNOWN = 'LAST_RESULT_UNKNOWN';
+
+    /** Run STARTED lebih tua dari ini dianggap berstatus akhir tidak diketahui. */
+    public const STARTED_STALE_MINUTES = 30;
 
     public const FRESH = 'FRESH';
 
@@ -58,10 +62,32 @@ final class SyncReadiness
                 'started_at' => self::iso($run->started_at), 'finished_at' => self::iso($run->finished_at)],
         ]);
 
+        $runLog = Schema::hasTable('source_sync_runs');
         foreach (['gangguan' => 'gangguans', 'keypoint' => 'keypoints'] as $key => $table) {
             $last = DB::table($table)->max('last_synced_at');
-            $sources[$key] = $this->source($key, $last === null ? self::NEVER_SYNCED : self::LAST_RESULT_UNKNOWN, $last, $now, self::threshold($thresholds[$key] ?? null), [
-                'evidence' => "{$table}.last_synced_at (tidak ada catatan eksekusi; sync gagal tidak tercatat)",
+            // Dry-run tidak mengubah data sehingga tidak menentukan status sinkronisasi.
+            $run = $runLog ? DB::table('source_sync_runs')->where('source', strtoupper($key))->where('mode', 'APPLY')
+                ->orderByDesc('id')->first(['id', 'status', 'failure_stage', 'started_at', 'finished_at']) : null;
+            if ($run === null) {
+                $sources[$key] = $this->source($key, $last === null ? self::NEVER_SYNCED : self::LAST_RESULT_UNKNOWN, $last, $now, self::threshold($thresholds[$key] ?? null), [
+                    'evidence' => "{$table}.last_synced_at (belum ada catatan eksekusi di source_sync_runs; sync gagal tidak tercatat)",
+                ]);
+
+                continue;
+            }
+            $lastOk = DB::table('source_sync_runs')->where('source', strtoupper($key))->where('mode', 'APPLY')->where('status', 'SUCCESS')->max('finished_at');
+            // STARTED lebih lama dari jendela withoutOverlapping (30 menit): proses mati atau data sudah
+            // di-commit tetapi audit belum final. Status akhirnya tidak diketahui, bukan "berjalan".
+            $stale = $run->status === 'STARTED' && CarbonImmutable::parse((string) $run->started_at, 'UTC')->lessThan($now->subMinutes(self::STARTED_STALE_MINUTES));
+            $sources[$key] = $this->source($key, match (true) {
+                $stale => self::LAST_RESULT_UNKNOWN,
+                $run->status === 'STARTED' => self::RUNNING,
+                $run->status === 'FAILED' => self::LAST_FAILED,
+                default => self::LAST_SUCCEEDED,
+            }, $lastOk ?? $last, $now, self::threshold($thresholds[$key] ?? null), [
+                'evidence' => 'source_sync_runs',
+                'last_run' => ['id' => (int) $run->id, 'status' => $run->status, 'failure_stage' => $run->failure_stage,
+                    'started_at' => self::iso($run->started_at), 'finished_at' => self::iso($run->finished_at)],
             ]);
         }
 

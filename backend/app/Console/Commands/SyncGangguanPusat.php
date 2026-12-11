@@ -2,46 +2,72 @@
 
 namespace App\Console\Commands;
 
+use App\Console\Commands\Concerns\ControlledSourceSync;
 use App\Console\Commands\Concerns\ReportsSyncResult;
+use App\Models\SourceSyncRun;
 use App\Services\GoogleSheetValues;
 use App\Services\Sync\GangguanSyncDiff;
+use App\Services\Sync\SourceSnapshotFingerprint;
+use App\Services\Sync\SourceSyncRunRecorder;
+use App\Services\Sync\SyncErrorSanitizer;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
 class SyncGangguanPusat extends Command
 {
+    use ControlledSourceSync;
     use ReportsSyncResult;
 
-    protected $signature = 'gangguan:sync {--dry-run : Periksa data tanpa menulis ke PostgreSQL}';
+    protected $signature = 'gangguan:sync
+        {--dry-run : Periksa data tanpa menulis ke PostgreSQL}
+        {--preview= : Fingerprint preview dry-run yang disetujui; ditolak bila sumber, data PostgreSQL, dampak, atau kebijakan berubah}';
+
     protected $description = 'Sinkronkan gangguan PLN pusat dari Google Sheets ke PostgreSQL';
 
-    public function handle(GoogleSheetValues $sheets): int
+    private const RANGE = "'GANGGUAN_PUSAT_IMPORT'!A1:CY";
+
+    public function handle(GoogleSheetValues $sheets, SourceSyncRunRecorder $runs): int
+    {
+        return $this->runControlled(SourceSyncRun::SOURCE_GANGGUAN, $runs, fn (bool $dryRun) => $this->sync($sheets, $dryRun));
+    }
+
+    private function sync(GoogleSheetValues $sheets, bool $dryRun): int
     {
         $credentials = config('services.google_sheets.credentials_path');
         $spreadsheetId = config('services.google_sheets.spreadsheet_id');
 
-        if (!$credentials || !is_file($credentials) || !$spreadsheetId) {
+        if (! $credentials || ! is_file($credentials) || ! $spreadsheetId) {
             $this->error('Konfigurasi Google Sheets belum lengkap.');
+
             return self::FAILURE;
         }
 
+        if (! $this->previewOptionIsValid()) {
+            return self::FAILURE;
+        }
+
+        $this->stage = SourceSyncRun::STAGE_SOURCE_READ;
         try {
             $rows = $sheets->get(
                 $credentials,
                 $spreadsheetId,
-                "'GANGGUAN_PUSAT_IMPORT'!A1:CY",
+                self::RANGE,
                 [
                     'valueRenderOption' => 'UNFORMATTED_VALUE',
                     'dateTimeRenderOption' => 'SERIAL_NUMBER',
                 ]
             );
         } catch (\Throwable $e) {
-            $this->error('Gagal membaca Google Sheets: ' . $e->getMessage());
+            $this->error('Gagal membaca Google Sheets: '.SyncErrorSanitizer::clean($e->getMessage()));
+
             return self::FAILURE;
         }
+        $this->runAttributes['source_observed_at'] = now();
+        $this->stage = SourceSyncRun::STAGE_SOURCE_VALIDATION;
 
         if (count($rows) < 2) {
             $this->error('Hasil impor kosong atau belum selesai diperbarui. PostgreSQL tidak diubah.');
+
             return self::FAILURE;
         }
 
@@ -54,7 +80,8 @@ class SyncGangguanPusat extends Command
         ];
         foreach ($expected as $index => $name) {
             if (trim((string) ($header[$index] ?? '')) !== $name) {
-                $this->error("Header kolom " . ($index + 1) . " tidak cocok: {$name}. Tidak ada data disimpan.");
+                $this->error('Header kolom '.($index + 1)." tidak cocok: {$name}. Tidak ada data disimpan.");
+
                 return self::FAILURE;
             }
         }
@@ -78,10 +105,13 @@ class SyncGangguanPusat extends Command
             $id = trim((string) preg_replace('/\*+\s*$/', '', $id));
             if ($id === '' || str_starts_with($id, '#') || strlen($id) > 100) {
                 $withoutId[] = [$sheetRow, $this->text($row, 3) ?? '', $this->text($row, 0) ?? '', $this->text($row, 1) ?? ''];
+
                 continue;
             }
             if (isset($ids[$id])) {
+                $this->runAttributes['counts'] = ['source_rows_read' => $total, 'ambiguous_identities' => 1];
                 $this->error("ID APKT duplikat: {$id} (baris {$ids[$id]} dan {$sheetRow}). Sync dibatalkan.");
+
                 return self::FAILURE;
             }
             $ids[$id] = $sheetRow;
@@ -89,6 +119,7 @@ class SyncGangguanPusat extends Command
             $date = $this->dateValue($row[3] ?? null);
             if ($date === null) {
                 $badDates[] = [$sheetRow, $id, $this->text($row, 3) ?? ''];
+
                 continue;
             }
 
@@ -152,35 +183,95 @@ class SyncGangguanPusat extends Command
             $this->noteHiddenRows(count($badNumbers), 10);
         }
 
+        $invalidIds = array_column($badDates, 1);
+        $sourceFingerprint = SourceSnapshotFingerprint::source($records, 'id_gangguan', [
+            ...array_map(fn (array $r) => ['TANPA_ID', ...array_slice($r, 1)], $withoutId),
+            ...array_map(fn (array $r) => ['TANGGAL', ...array_slice($r, 1)], $badDates),
+            ...array_map(fn (array $r) => ['ANGKA', ...array_slice($r, 1)], $badNumbers),
+        ]);
+        $this->runAttributes['source_fingerprint'] = $sourceFingerprint;
+        $this->runAttributes['counts'] = [
+            'source_rows_read' => $total,
+            'valid' => count($records),
+            'invalid' => count($withoutId) + count($badDates),
+            'invalid_without_id' => count($withoutId),
+            'invalid_date' => count($badDates),
+            'invalid_number_values' => count($badNumbers),
+            'ambiguous_identities' => 0,
+            // Gangguan tidak direferensikan WO/temuan; dampaknya ke pekerjaan aktif tidak langsung.
+            'active_work_link' => 'TIDAK_ADA_RELASI',
+        ];
+
         if ($total === 0 || $records === []) {
             $this->error('Tidak ada record valid. PostgreSQL tidak diubah.');
+
             return self::FAILURE;
         }
 
+        $policy = [
+            'contract' => 'gangguan.preview.v2',
+            'source' => SourceSnapshotFingerprint::sourceIdentity($spreadsheetId, self::RANGE),
+            'ulp' => 'SRIBAWONO',
+            'drop_guard' => config('sps_sync.gangguan'),
+            'decimal_scales' => GangguanSyncDiff::DECIMAL_SCALES,
+            'classification_columns' => GangguanSyncDiff::CLASSIFICATION_COLUMNS,
+            'ownership_columns' => GangguanSyncDiff::OWNERSHIP_COLUMNS,
+        ];
+        // Preview mengikat sumber, selisih, keadaan tabel tujuan, dan kebijakan (dihitung ulang di bawah kunci).
+        $previewOf = fn (array $diff) => SourceSnapshotFingerprint::preview($sourceFingerprint, $diff,
+            SourceSnapshotFingerprint::tableState(DB::table('gangguans'), 'id_gangguan'), $policy);
+
         try {
+            $this->stage = SourceSyncRun::STAGE_SNAPSHOT_GUARD;
             $before = DB::table('gangguans')->count();
-            if ($before >= 100 && $total < $before * 0.8) {
+            $minExisting = (int) config('sps_sync.gangguan.drop_guard_min_existing', 100);
+            $minRatio = (float) config('sps_sync.gangguan.drop_guard_min_ratio', 0.8);
+            if ($before >= $minExisting && $total < $before * $minRatio) {
                 $this->error('Jumlah sumber turun drastis dibanding PostgreSQL. Sync dihentikan untuk keamanan.');
+
                 return self::FAILURE;
             }
-            $this->reportDiff(GangguanSyncDiff::compare($records, DB::table('gangguans')->cursor(), array_column($badDates, 1)));
-            if ($this->option('dry-run')) {
-                $this->info('DRY RUN BERHASIL. PostgreSQL tidak diubah.');
+            $diff = GangguanSyncDiff::compare($records, DB::table('gangguans')->cursor(), $invalidIds);
+            $preview = $previewOf($diff);
+            $this->runAttributes['preview_fingerprint'] = $preview;
+            $this->runAttributes['counts'] += [
+                'new' => count($diff['new']),
+                'changed' => count($diff['changed']),
+                'unchanged' => $diff['unchanged'],
+                'classification_changed' => count($diff['classification_changed']),
+                'ownership_changed' => count($diff['ownership_changed']),
+                'missing_from_source' => count($diff['missing_from_source']),
+                'invalid_in_source' => count($diff['invalid_in_source']),
+                'needs_review' => count($diff['needs_review']),
+            ];
+            $this->reportDiff($diff);
+            $this->line('PREVIEW_FINGERPRINT='.$preview);
+            if ($dryRun) {
+                $this->info('DRY RUN BERHASIL. PostgreSQL tidak diubah. Untuk menerapkan tepat selisih ini: gangguan:sync --preview='.$preview);
+
                 return self::SUCCESS;
+            }
+            if (! $this->approvalAllowsApply($preview)) {
+                return self::FAILURE;
             }
 
             $updatedColumns = array_values(array_diff(array_keys($records[0]), ['id_gangguan', 'created_at']));
-            DB::transaction(function () use ($records, $updatedColumns): void {
-                foreach (array_chunk($records, 200) as $batch) {
-                    DB::table('gangguans')->upsert($batch, ['id_gangguan'], $updatedColumns);
-                }
-            });
+            $applied = $this->applyLocked(SourceSyncRun::SOURCE_GANGGUAN,
+                fn () => $previewOf(GangguanSyncDiff::compare($records, DB::table('gangguans')->cursor(), $invalidIds)),
+                function () use ($records, $updatedColumns): void {
+                    foreach (array_chunk($records, 200) as $batch) {
+                        DB::table('gangguans')->upsert($batch, ['id_gangguan'], $updatedColumns);
+                    }
+                });
+            if (! $applied) {
+                return self::FAILURE;
+            }
             $after = DB::table('gangguans')->count();
-            $this->info("SYNC BERHASIL. Total PostgreSQL: {$after}; bertambah: " . ($after - $before) . '.');
+            $this->info("SYNC BERHASIL. Total PostgreSQL: {$after}; bertambah: ".($after - $before).'.');
+
             return self::SUCCESS;
         } catch (\Throwable $e) {
-            $this->error('Sync gagal; transaksi database dibatalkan: ' . $e->getMessage());
-            return self::FAILURE;
+            return $this->failureAfterAttempt($e, 'Sync');
         }
     }
 
@@ -211,13 +302,14 @@ class SyncGangguanPusat extends Command
     private function noteHiddenRows(int $total, int $shown): void
     {
         if ($total > $shown) {
-            $this->line(' … dan ' . ($total - $shown) . ' baris lainnya (tidak ditampilkan)');
+            $this->line(' … dan '.($total - $shown).' baris lainnya (tidak ditampilkan)');
         }
     }
 
     private function text(array $row, int $index): ?string
     {
         $value = trim((string) ($row[$index] ?? ''));
+
         return $value === '' ? null : $value;
     }
 
@@ -228,6 +320,7 @@ class SyncGangguanPusat extends Command
             if ($days < 40000 || $days > 80000) {
                 return null;
             }
+
             return (new \DateTimeImmutable('1899-12-30', new \DateTimeZone('UTC')))
                 ->modify("+{$days} days")->format('Y-m-d');
         }
@@ -238,7 +331,7 @@ class SyncGangguanPusat extends Command
         if (preg_match('/^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/', $s, $m)) {
             return checkdate((int) $m[2], (int) $m[1], (int) $m[3]) ? sprintf('%04d-%02d-%02d', $m[3], $m[2], $m[1]) : null;
         }
-        if (!preg_match('/^(\d{1,2})\s+([[:alpha:]]+)\s+(\d{4})$/u', $s, $m)) {
+        if (! preg_match('/^(\d{1,2})\s+([[:alpha:]]+)\s+(\d{4})$/u', $s, $m)) {
             return null;
         }
         $months = [
@@ -252,6 +345,7 @@ class SyncGangguanPusat extends Command
             return null;
         }
         $date = \DateTimeImmutable::createFromFormat('!j M Y', "{$m[1]} {$month} {$m[3]}");
+
         return $date === false ? null : $date->format('Y-m-d');
     }
 
@@ -260,9 +354,11 @@ class SyncGangguanPusat extends Command
         if (is_int($value) || is_float($value)) {
             $fraction = $value - floor($value);
             $seconds = ((int) round($fraction * 86400)) % 86400;
+
             return sprintf('%02d:%02d:%02d', intdiv($seconds, 3600), intdiv($seconds % 3600, 60), $seconds % 60);
         }
         $text = trim((string) $value);
+
         return $text === '' ? null : $text;
     }
 
@@ -287,6 +383,7 @@ class SyncGangguanPusat extends Command
             return $s;
         }
         $issues[] = [$row, $field, $raw];
+
         return null;
     }
 }

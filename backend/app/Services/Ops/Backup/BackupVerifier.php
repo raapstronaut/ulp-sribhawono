@@ -13,9 +13,26 @@ use Throwable;
 final class BackupVerifier
 {
     /**
+     * Masalah yang hanya melaporkan status media yang sudah dicatat jujur di manifest (media tidak
+     * tersalin atau berbeda dari DB). Selain ini, masalah berarti artefak backup tidak utuh.
+     */
+    public const MEDIA_STATUS_PREFIXES = ['MEDIA_TIDAK_TERSALIN', 'MEDIA_BERBEDA_DARI_HASH_DB', 'MEDIA_BERBEDA_DARI_UKURAN_DB', 'MEDIA_TANPA_HASH_DB'];
+
+    /**
+     * Masalah integritas (bukan status media) dari hasil verify().
+     *
+     * @param  array<int, string>  $problems
+     * @return array<int, string>
+     */
+    public static function integrityProblems(array $problems): array
+    {
+        return array_values(array_filter($problems, fn (string $p) => ! in_array(strtok($p, ' '), self::MEDIA_STATUS_PREFIXES, true)));
+    }
+
+    /**
      * @return array{ok: bool, backup_id: ?string, status: ?string, checked_media: int, problems: array<int, string>, restore_verified: false}
      */
-    public function verify(string $dir): array
+    public function verify(string $dir, ?string $expectedId = null): array
     {
         $fail = fn (string $code) => ['ok' => false, 'backup_id' => null, 'status' => null, 'checked_media' => 0, 'problems' => [$code], 'restore_verified' => false];
         try {
@@ -28,7 +45,7 @@ final class BackupVerifier
             if (! is_array($m) || ($m['backup_version'] ?? null) !== BackupWriter::VERSION) {
                 return $fail('VERSI_MANIFEST_TIDAK_DIKENAL');
             }
-            if (($m['backup_id'] ?? null) !== basename($dir)) {
+            if (($m['backup_id'] ?? null) !== ($expectedId ?? basename($dir))) {
                 return $fail('ID_BACKUP_TIDAK_SESUAI_FOLDER');
             }
 

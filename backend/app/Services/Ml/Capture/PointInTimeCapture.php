@@ -5,6 +5,7 @@ namespace App\Services\Ml\Capture;
 use App\Services\Apkuk\ApkukSectionService;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\Ml\Dataset\DatasetSourceReader;
+use App\Support\Filesystem\AtomicDirectoryPublisher;
 use App\Support\PenyulangName;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -28,10 +29,10 @@ use RuntimeException;
 final class PointInTimeCapture
 {
     /** Percobaan rename maksimum untuk kegagalan sementara (berkas sedang dibuka proses lain). */
-    public const PUBLISH_ATTEMPTS = 5;
+    public const PUBLISH_ATTEMPTS = AtomicDirectoryPublisher::ATTEMPTS;
 
     /** Jeda awal antar-percobaan (ms), bertambah linear: 50, 100, 150, 200. */
-    public const PUBLISH_BACKOFF_MS = 50;
+    public const PUBLISH_BACKOFF_MS = AtomicDirectoryPublisher::BACKOFF_MS;
 
     /** @var (\Closure(string, string): array{ok: bool, error: ?string})|null */
     private ?\Closure $renamer = null;
@@ -255,68 +256,15 @@ final class PointInTimeCapture
         return $clone;
     }
 
-    /**
-     * Publikasi atomik folder sementara yang sudah terverifikasi menjadi capture.
-     *
-     * - Tujuan yang sudah ada tidak pernah ditimpa (di POSIX rename() mengganti folder kosong).
-     * - Hanya kegagalan yang aman diulang yang di-retry, terbatas PUBLISH_ATTEMPTS: Windows
-     *   "Access is denied" (5) / "used by another process" (32) selagi folder sementara masih ada
-     *   dan tujuan belum ada. Kegagalan lain, atau batas percobaan habis, tetap error (fail-closed).
-     * - Pesan error memuat pesan OS dan nomor percobaan, tanpa isi berkas.
-     */
+    /** Publikasi lewat AtomicDirectoryPublisher bersama (lihat kelas itu untuk aturan retry). */
     private function publish(string $tmp, string $dir): int
     {
-        $rename = $this->renamer ?? static function (string $from, string $to): array {
-            // Handler lokal: handler error Laravel menelan peringatan @rename sehingga
-            // error_get_last() kosong; pesan OS (mis. "Access is denied (code: 5)") harus tertangkap.
-            $message = null;
-            set_error_handler(static function (int $level, string $text) use (&$message): bool {
-                $message = $text;
-
-                return true;
-            });
-            try {
-                $ok = rename($from, $to);
-            } finally {
-                restore_error_handler();
-            }
-
-            return ['ok' => $ok, 'error' => $ok ? null : ($message ?? 'rename gagal tanpa pesan OS')];
-        };
-        $sleep = $this->sleeper ?? static fn (int $ms) => usleep($ms * 1000);
-
-        for ($attempt = 1; ; $attempt++) {
-            if (file_exists($dir)) {
-                throw new RuntimeException('Capture tidak dipublikasikan: tujuan '.basename($dir).' sudah ada dan tidak ditimpa.');
-            }
-            $result = $rename($tmp, $dir);
-            if ($result['ok']) {
-                return $attempt;
-            }
-            $error = (string) $result['error'];
-            if (file_exists($dir)) {
-                throw new RuntimeException('Capture tidak dipublikasikan: tujuan '.basename($dir).' muncul saat rename, sudah ada dan tidak ditimpa.');
-            }
-            $transient = is_dir($tmp) && ! file_exists($dir) && self::isTransientRenameError($error);
-            if (! $transient || $attempt >= self::PUBLISH_ATTEMPTS) {
-                throw new RuntimeException(sprintf(
-                    'Capture gagal dipindahkan (%s, percobaan %d/%d): %s; tidak ada capture yang dibuat.',
-                    $transient ? 'sementara, batas percobaan habis' : 'permanen', $attempt, self::PUBLISH_ATTEMPTS, self::safeOsMessage($error, $tmp, $dir),
-                ));
-            }
-            $sleep(self::PUBLISH_BACKOFF_MS * $attempt);
-        }
+        return (new AtomicDirectoryPublisher($this->renamer, $this->sleeper))->publish($tmp, $dir, 'Capture');
     }
 
     public static function isTransientRenameError(string $error): bool
     {
-        return preg_match('/\(code: (5|32)\)|Access is denied|being used by another process/i', $error) === 1;
-    }
-
-    /** Pesan OS tanpa path absolut (hanya nama folder). */
-    private static function safeOsMessage(string $error, string $tmp, string $dir): string
-    {
-        return str_replace([$tmp, $dir, str_replace('/', '\\', $tmp), str_replace('/', '\\', $dir)], [basename($tmp), basename($dir), basename($tmp), basename($dir)], $error);
+        return AtomicDirectoryPublisher::isTransient($error);
     }
 
     /**
