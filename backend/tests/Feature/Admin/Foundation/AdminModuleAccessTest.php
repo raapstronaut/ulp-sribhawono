@@ -112,8 +112,10 @@ class AdminModuleAccessTest extends FoundationTestCase
         $this->assertStringContainsString('id="mobile-sidebar"', $html);
         // Dua halaman baca-saja V1 ditambahkan; tiga tujuan lainnya tetap subtab POSKO.
         // Sprint 05: Rekonsiliasi Kiriman (baca saja) ditambahkan di Pengaturan & Admin.
-        $this->assertCount(21, AdminNavigation::routeNames());
+        // Sprint 08: Kualitas Data (baca saja) ditambahkan di grup Data.
+        $this->assertCount(22, AdminNavigation::routeNames());
         $this->assertContains('admin.submission-reconciliation.index', AdminNavigation::routeNames());
+        $this->assertContains('admin.data-quality.index', AdminNavigation::routeNames());
         $this->assertContains('admin.inspeksi.queue', AdminNavigation::routeNames());
         $this->assertContains('admin.aset.index', AdminNavigation::routeNames());
     }

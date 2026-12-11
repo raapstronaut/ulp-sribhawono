@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\ReportsSyncResult;
 use App\Services\GoogleSheetValues;
+use App\Services\Sync\GangguanSyncDiff;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -162,6 +163,7 @@ class SyncGangguanPusat extends Command
                 $this->error('Jumlah sumber turun drastis dibanding PostgreSQL. Sync dihentikan untuk keamanan.');
                 return self::FAILURE;
             }
+            $this->reportDiff(GangguanSyncDiff::compare($records, DB::table('gangguans')->cursor(), array_column($badDates, 1)));
             if ($this->option('dry-run')) {
                 $this->info('DRY RUN BERHASIL. PostgreSQL tidak diubah.');
                 return self::SUCCESS;
@@ -179,6 +181,30 @@ class SyncGangguanPusat extends Command
         } catch (\Throwable $e) {
             $this->error('Sync gagal; transaksi database dibatalkan: ' . $e->getMessage());
             return self::FAILURE;
+        }
+    }
+
+    /** Selisih terhadap PostgreSQL sebelum upsert; tidak ada baris yang dihapus. */
+    private function reportDiff(array $diff): void
+    {
+        $this->table(['Selisih terhadap PostgreSQL', 'Jumlah'], [
+            ['Baru', count($diff['new'])],
+            ['Berubah isi', count($diff['changed'])],
+            ['  di antaranya klasifikasi penyebab berubah', count($diff['classification_changed'])],
+            ['  di antaranya penyulang/lokasi berubah', count($diff['ownership_changed'])],
+            ['Tidak berubah', $diff['unchanged']],
+            ['Ada di PostgreSQL, hilang dari sumber (tetap disimpan)', count($diff['missing_from_source'])],
+            ['Ada di PostgreSQL, baris sumbernya tidak valid (tidak diperbarui)', count($diff['invalid_in_source'])],
+            ['Perlu tinjauan Admin', count($diff['needs_review'])],
+        ]);
+        $sample = array_slice($diff['classification_changed'], 0, 10);
+        if ($sample !== []) {
+            $this->warn('Klasifikasi berubah (ID APKT | kolom): '.implode('; ', array_map(fn (string $id) => $id.' | '.implode(',', $diff['changed'][$id]), $sample)));
+            $this->noteHiddenRows(count($diff['classification_changed']), 10);
+        }
+        if ($diff['missing_from_source'] !== []) {
+            $this->warn('Hilang dari sumber (tidak dihapus): '.implode(', ', array_slice($diff['missing_from_source'], 0, 10)));
+            $this->noteHiddenRows(count($diff['missing_from_source']), 10);
         }
     }
 

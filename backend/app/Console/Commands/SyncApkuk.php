@@ -9,6 +9,7 @@ use App\Services\Apkuk\ApkukSourceException;
 use App\Services\Apkuk\ApkukSourceReader;
 use App\Services\Apkuk\ApkukSourceSnapshot;
 use App\Services\Apkuk\ApkukSynchronizer;
+use App\Services\Apkuk\ApkukSyncImpact;
 use App\Services\Apkuk\ApkukSyncLock;
 use App\Services\Apkuk\ApkukSyncPlan;
 use App\Services\Apkuk\ApkukSyncPlanner;
@@ -160,6 +161,7 @@ class SyncApkuk extends Command
         $baseline = ApkukSyncPolicy::baseline($plan);
         $limits = $policy->limits($plan, $baseline);
         $this->reportPlan($plan, $limits);
+        $this->reportImpact(app(ApkukSyncImpact::class)->analyze($plan));
 
         $violations = $policy->violations($plan, $baseline);
         foreach ($violations as $violation) {
@@ -248,6 +250,38 @@ class SyncApkuk extends Command
         if ($source->negativeCounts !== []) {
             $this->warn('Ada nilai jumlah negatif di sumber. Nilai aslinya dipertahankan:');
             $this->listLimited($source->negativeCounts, 10);
+        }
+    }
+
+    /**
+     * Dampak terhadap pekerjaan (pratinjau saja). WO memegang salinan sumbernya sendiri, jadi sync
+     * tidak mengubah WO aktif maupun histori; baris di sini perlu ditinjau Admin, bukan diblokir.
+     *
+     * @param  array<string, array<int, array<string, mixed>>>  $impact
+     */
+    private function reportImpact(array $impact): void
+    {
+        $labels = [
+            'update_on_active_wo' => 'Berubah isi padahal terikat WO aktif',
+            'missing_on_active_wo' => 'Hilang dari sumber padahal terikat WO aktif',
+            'returned_with_work' => 'Muncul kembali dan punya histori WO',
+            'held_on_active_wo' => 'Identitas ditahan; laporan lama terikat WO aktif',
+            'need_changed' => 'Kebutuhan/status berubah (kurang_bh, terpasang_bh, status)',
+            'ownership_field_changed' => 'Kolom penyulang/Section/tiang berubah',
+            'posko_changed' => '  di antaranya POSKO terbukti berubah/hilang/muncul',
+            'with_work_history' => 'Berubah/hilang dan punya histori WO (tanpa WO batal)',
+        ];
+        $this->table(['Dampak terhadap pekerjaan (perlu tinjauan Admin)', 'Jumlah'], array_map(fn (string $key) => [$labels[$key], count($impact[$key])], array_keys($labels)));
+        foreach (['update_on_active_wo', 'missing_on_active_wo', 'held_on_active_wo', 'posko_changed'] as $key) {
+            if ($impact[$key] !== []) {
+                $this->warn($labels[$key].' (WO dan salinan targetnya tidak diubah oleh sync):');
+                $this->listLimited(array_map(fn (array $row) => sprintf(
+                    'apkuk #%s | ID %s | Tiang %s | WO %s%s',
+                    $row['apkuk_id'], $row['source_id'] ?? '(kosong)', $row['no_tiang'] ?? '(kosong)', (implode(', ', $row['active_wo']) ?: '-'),
+                    ($row['columns'] === [] ? '' : ' | kolom: '.implode(', ', $row['columns']))
+                    .(isset($row['posko_change']) ? ' | POSKO '.($row['posko_before'] ?? '-').' → '.($row['posko_after'] ?? '-') : ''),
+                ), $impact[$key]), 10);
+            }
         }
     }
 

@@ -66,7 +66,7 @@ final class AdminWorkspaceMenu
                 'label' => 'MENU PENDUKUNG',
                 'default_open' => false,
                 'nodes' => [
-                    $sub('Data sumber & rekonsiliasi', ['admin.apkuk.index', 'admin.apkuk-reconciliation.index']),
+                    $sub('Data sumber & rekonsiliasi', ['admin.apkuk.index', 'admin.apkuk-reconciliation.index', 'admin.data-quality.index']),
                     $sub('Kontrol & pengaturan', [
                         'admin.special-case.index',
                         'admin.users.index',

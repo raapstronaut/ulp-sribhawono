@@ -4,12 +4,13 @@ use App\Http\Controllers\Admin\AccountSettingsController;
 use App\Http\Controllers\Admin\AnalyticsController;
 use App\Http\Controllers\Admin\ApkukController;
 use App\Http\Controllers\Admin\ApkukReconciliationController;
-use App\Http\Controllers\Admin\AuditLogController;
-use App\Http\Controllers\Admin\DashboardController;
-use App\Http\Controllers\Admin\HarsusController;
-use App\Http\Controllers\Admin\InspectionController;
 use App\Http\Controllers\Admin\ApprovedFindingQueueController;
 use App\Http\Controllers\Admin\AssetCatalogController;
+use App\Http\Controllers\Admin\AuditLogController;
+use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\DataQualityController;
+use App\Http\Controllers\Admin\HarsusController;
+use App\Http\Controllers\Admin\InspectionController;
 use App\Http\Controllers\Admin\InspectionFullQuotaPreviewController;
 use App\Http\Controllers\Admin\MapDataController;
 use App\Http\Controllers\Admin\MasterDataController;
@@ -218,6 +219,8 @@ Route::prefix('admin')
 
         // Rekonsiliasi kiriman mobile: baca saja (GET), tanpa aksi ubah.
         Route::get('/rekonsiliasi-kiriman', [SubmissionReconciliationController::class, 'index'])->name('submission-reconciliation.index');
+        // Kualitas data operasional (APKUK, simulasi mapping Section, vegetasi): baca saja (GET), tanpa aksi ubah.
+        Route::get('/kualitas-data', [DataQualityController::class, 'index'])->name('data-quality.index');
         Route::get('/audit-log', [AuditLogController::class, 'index'])->name('audit-logs.index');
         Route::get('/audit-log/umum', [AuditLogController::class, 'general'])->name('audit-logs.general');
         Route::get('/audit-log/umum/{auditLog}', [AuditLogController::class, 'showGeneral'])->where('auditLog', '[0-9]{1,18}')->name('audit-logs.general.show');

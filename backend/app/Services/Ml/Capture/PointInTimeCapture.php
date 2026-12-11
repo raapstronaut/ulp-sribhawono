@@ -27,6 +27,18 @@ use RuntimeException;
  */
 final class PointInTimeCapture
 {
+    /** Percobaan rename maksimum untuk kegagalan sementara (berkas sedang dibuka proses lain). */
+    public const PUBLISH_ATTEMPTS = 5;
+
+    /** Jeda awal antar-percobaan (ms), bertambah linear: 50, 100, 150, 200. */
+    public const PUBLISH_BACKOFF_MS = 50;
+
+    /** @var (\Closure(string, string): array{ok: bool, error: ?string})|null */
+    private ?\Closure $renamer = null;
+
+    /** @var (\Closure(int): void)|null */
+    private ?\Closure $sleeper = null;
+
     public const VERSION = 'ml.pit.capture.v1';
 
     public const DIR = 'app/private/ml-captures';
@@ -184,7 +196,7 @@ final class PointInTimeCapture
      *
      * @param  array<string, mixed>  $collected
      * @param  array<string, mixed>  $codeIdentity
-     * @return array{capture_id: string, dir: string, manifest: array<string, mixed>}
+     * @return array{capture_id: string, dir: string, manifest: array<string, mixed>, publish_attempts: int}
      */
     public function write(string $storagePath, array $collected, CarbonImmutable $extractedAt, array $codeIdentity = []): array
     {
@@ -214,9 +226,10 @@ final class PointInTimeCapture
             $json = json_encode($built['manifest'], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)."\n";
             self::put($tmp.'/manifest.json', $json);
             self::put($tmp.'/manifest.sha256', hash('sha256', $json)."  manifest.json\n");
-            if ($this->verify($tmp, $built['capture_id']) === null || ! @rename($tmp, $dir)) {
-                throw new RuntimeException('Capture gagal diverifikasi atau dipindahkan; tidak ada capture yang dibuat.');
+            if ($this->verify($tmp, $built['capture_id']) === null) {
+                throw new RuntimeException('Capture gagal diverifikasi (manifest/SHA-256) sebelum dipublikasikan; tidak ada capture yang dibuat.');
             }
+            $attempts = $this->publish($tmp, $dir);
         } finally {
             if (is_dir($tmp)) {
                 array_map('unlink', glob($tmp.'/*') ?: []);
@@ -224,7 +237,86 @@ final class PointInTimeCapture
             }
         }
 
-        return ['capture_id' => $built['capture_id'], 'dir' => $dir, 'manifest' => $built['manifest']];
+        return ['capture_id' => $built['capture_id'], 'dir' => $dir, 'manifest' => $built['manifest'], 'publish_attempts' => $attempts];
+    }
+
+    /**
+     * Seam OS untuk uji: rename dan jeda dapat diganti. Produksi memakai rename() dan usleep().
+     *
+     * @param  \Closure(string, string): array{ok: bool, error: ?string}  $renamer
+     * @param  \Closure(int): void  $sleeper  menerima milidetik
+     */
+    public function withFilesystem(\Closure $renamer, \Closure $sleeper): self
+    {
+        $clone = clone $this;
+        $clone->renamer = $renamer;
+        $clone->sleeper = $sleeper;
+
+        return $clone;
+    }
+
+    /**
+     * Publikasi atomik folder sementara yang sudah terverifikasi menjadi capture.
+     *
+     * - Tujuan yang sudah ada tidak pernah ditimpa (di POSIX rename() mengganti folder kosong).
+     * - Hanya kegagalan yang aman diulang yang di-retry, terbatas PUBLISH_ATTEMPTS: Windows
+     *   "Access is denied" (5) / "used by another process" (32) selagi folder sementara masih ada
+     *   dan tujuan belum ada. Kegagalan lain, atau batas percobaan habis, tetap error (fail-closed).
+     * - Pesan error memuat pesan OS dan nomor percobaan, tanpa isi berkas.
+     */
+    private function publish(string $tmp, string $dir): int
+    {
+        $rename = $this->renamer ?? static function (string $from, string $to): array {
+            // Handler lokal: handler error Laravel menelan peringatan @rename sehingga
+            // error_get_last() kosong; pesan OS (mis. "Access is denied (code: 5)") harus tertangkap.
+            $message = null;
+            set_error_handler(static function (int $level, string $text) use (&$message): bool {
+                $message = $text;
+
+                return true;
+            });
+            try {
+                $ok = rename($from, $to);
+            } finally {
+                restore_error_handler();
+            }
+
+            return ['ok' => $ok, 'error' => $ok ? null : ($message ?? 'rename gagal tanpa pesan OS')];
+        };
+        $sleep = $this->sleeper ?? static fn (int $ms) => usleep($ms * 1000);
+
+        for ($attempt = 1; ; $attempt++) {
+            if (file_exists($dir)) {
+                throw new RuntimeException('Capture tidak dipublikasikan: tujuan '.basename($dir).' sudah ada dan tidak ditimpa.');
+            }
+            $result = $rename($tmp, $dir);
+            if ($result['ok']) {
+                return $attempt;
+            }
+            $error = (string) $result['error'];
+            if (file_exists($dir)) {
+                throw new RuntimeException('Capture tidak dipublikasikan: tujuan '.basename($dir).' muncul saat rename, sudah ada dan tidak ditimpa.');
+            }
+            $transient = is_dir($tmp) && ! file_exists($dir) && self::isTransientRenameError($error);
+            if (! $transient || $attempt >= self::PUBLISH_ATTEMPTS) {
+                throw new RuntimeException(sprintf(
+                    'Capture gagal dipindahkan (%s, percobaan %d/%d): %s; tidak ada capture yang dibuat.',
+                    $transient ? 'sementara, batas percobaan habis' : 'permanen', $attempt, self::PUBLISH_ATTEMPTS, self::safeOsMessage($error, $tmp, $dir),
+                ));
+            }
+            $sleep(self::PUBLISH_BACKOFF_MS * $attempt);
+        }
+    }
+
+    public static function isTransientRenameError(string $error): bool
+    {
+        return preg_match('/\(code: (5|32)\)|Access is denied|being used by another process/i', $error) === 1;
+    }
+
+    /** Pesan OS tanpa path absolut (hanya nama folder). */
+    private static function safeOsMessage(string $error, string $tmp, string $dir): string
+    {
+        return str_replace([$tmp, $dir, str_replace('/', '\\', $tmp), str_replace('/', '\\', $dir)], [basename($tmp), basename($dir), basename($tmp), basename($dir)], $error);
     }
 
     /**

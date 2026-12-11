@@ -57,7 +57,7 @@ class PointInTimeCaptureTest extends OperationsTestCase
         @rmdir($dir);
     }
 
-    /** @return array{capture_id: string, dir: string, manifest: array<string, mixed>} */
+    /** @return array{capture_id: string, dir: string, manifest: array<string, mixed>, publish_attempts: int} */
     private function capture(): array
     {
         $capture = app(PointInTimeCapture::class);
@@ -166,5 +166,150 @@ class PointInTimeCaptureTest extends OperationsTestCase
 
         $this->artisan('ml:capture-pit')->assertSuccessful()->expectsOutputToContain('tidak berlaku surut');
         $this->assertCount(1, glob($this->storage.'/'.PointInTimeCapture::DIR.'/pit-*', GLOB_ONLYDIR));
+    }
+
+    /**
+     * @param  array<int, array{ok: bool, error: ?string}|'real'|callable>  $script  hasil per percobaan rename
+     * @return array{0: PointInTimeCapture, 1: \ArrayObject}
+     */
+    private function scripted(array $script): array
+    {
+        $log = new \ArrayObject(['renames' => 0, 'sleeps' => []]);
+        $capture = app(PointInTimeCapture::class)->withFilesystem(
+            function (string $from, string $to) use (&$script, $log): array {
+                $log['renames']++;
+                $step = array_shift($script) ?? 'real';
+                if ($step === 'real') {
+                    $message = null;
+                    set_error_handler(function (int $level, string $text) use (&$message): bool {
+                        $message = $text;
+
+                        return true;
+                    });
+                    try {
+                        $ok = rename($from, $to);
+                    } finally {
+                        restore_error_handler();
+                    }
+
+                    return ['ok' => $ok, 'error' => $message];
+                }
+
+                return is_callable($step) ? $step($from, $to) : $step;
+            },
+            function (int $ms) use ($log): void {
+                $sleeps = $log['sleeps'];
+                $sleeps[] = $ms;
+                $log['sleeps'] = $sleeps;
+            },
+        );
+
+        return [$capture, $log];
+    }
+
+    private function writeWith(PointInTimeCapture $capture): array
+    {
+        return $capture->write($this->storage, $capture->collect(SectionPoskoMap::load()), CarbonImmutable::now());
+    }
+
+    private function tmpLeft(): array
+    {
+        return glob($this->storage.'/'.PointInTimeCapture::DIR.'/.tmp-*') ?: [];
+    }
+
+    private function published(): array
+    {
+        return glob($this->storage.'/'.PointInTimeCapture::DIR.'/pit-*', GLOB_ONLYDIR) ?: [];
+    }
+
+    public function test_transient_rename_failure_is_retried_with_bounded_backoff(): void
+    {
+        $denied = ['ok' => false, 'error' => 'rename(a,b): Access is denied (code: 5)'];
+        [$capture, $log] = $this->scripted([$denied, ['ok' => false, 'error' => 'rename(a,b): The process cannot access the file because it is being used by another process (code: 32)'], 'real']);
+
+        $result = $this->writeWith($capture);
+
+        // Dua kegagalan buatan; rename nyata berikutnya boleh kena kegagalan sementara OS juga.
+        $this->assertGreaterThanOrEqual(3, $log['renames']);
+        $this->assertSame([50, 100], array_slice($log['sleeps'], 0, 2));
+        $this->assertSame($log['renames'], $result['publish_attempts']);
+        $this->assertNotNull(app(PointInTimeCapture::class)->verify($result['dir']));
+        $this->assertSame([], $this->tmpLeft());
+    }
+
+    public function test_transient_failure_that_never_clears_fails_closed_after_the_limit(): void
+    {
+        $first = $this->capture();
+        $this->travelTo(Carbon::now()->addMinute());
+        [$capture, $log] = $this->scripted(array_fill(0, 10, ['ok' => false, 'error' => 'rename(a,b): Access is denied (code: 5)']));
+
+        try {
+            $this->writeWith($capture);
+            $this->fail('Kegagalan berulang harus menjadi error.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('batas percobaan habis', $e->getMessage());
+            $this->assertStringContainsString('percobaan 5/5', $e->getMessage());
+        }
+        $this->assertSame(PointInTimeCapture::PUBLISH_ATTEMPTS, $log['renames']);
+        $this->assertSame([50, 100, 150, 200], $log['sleeps']);
+        $this->assertSame([], $this->tmpLeft());
+        // Capture valid sebelumnya tetap utuh dan tetap menjadi baseline.
+        $this->assertSame([$first['dir']], $this->published());
+        $this->assertSame($first['capture_id'], app(PointInTimeCapture::class)->latest($this->storage)['manifest']['capture_id']);
+    }
+
+    public function test_permanent_rename_failure_is_not_retried(): void
+    {
+        [$capture, $log] = $this->scripted([['ok' => false, 'error' => 'rename(C:\\x\\a,C:\\x\\b): The system cannot find the path specified (code: 3)']]);
+
+        try {
+            $this->writeWith($capture);
+            $this->fail('Kegagalan permanen harus menjadi error.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('permanen, percobaan 1/5', $e->getMessage());
+        }
+        $this->assertSame(1, $log['renames']);
+        $this->assertSame([], $log['sleeps']);
+        $this->assertSame([], $this->published());
+        $this->assertSame([], $this->tmpLeft());
+    }
+
+    public function test_destination_appearing_during_publish_is_never_overwritten(): void
+    {
+        $marker = null;
+        [$capture, $log] = $this->scripted([function (string $from, string $to) use (&$marker): array {
+            // Proses lain mempublikasikan tujuan yang sama di antara pengecekan dan rename.
+            mkdir($to, 0700);
+            $marker = $to.'/milik-proses-lain.txt';
+            file_put_contents($marker, 'jangan ditimpa');
+
+            return ['ok' => false, 'error' => 'rename(a,b): Access is denied (code: 5)'];
+        }]);
+
+        try {
+            $this->writeWith($capture);
+            $this->fail('Tujuan yang sudah ada harus menolak publikasi.');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('sudah ada dan tidak ditimpa', $e->getMessage());
+        }
+        $this->assertSame(1, $log['renames']);
+        $this->assertSame('jangan ditimpa', file_get_contents($marker));
+        $this->assertSame([], $this->tmpLeft());
+    }
+
+    public function test_invalid_manifest_is_rejected_and_skipped_as_baseline(): void
+    {
+        $first = $this->capture();
+        $manifest = json_decode(file_get_contents($first['dir'].'/manifest.json'), true);
+        $manifest['capture_version'] = 'palsu';
+        $json = json_encode($manifest);
+        file_put_contents($first['dir'].'/manifest.json', $json);
+        // Hash diperbarui agar hanya isi manifest yang tidak sah, bukan checksum-nya.
+        file_put_contents($first['dir'].'/manifest.sha256', hash('sha256', $json)."  manifest.json\n");
+
+        $this->assertNull(app(PointInTimeCapture::class)->verify($first['dir']));
+        $this->assertNull(app(PointInTimeCapture::class)->latest($this->storage));
+        $this->assertTrue(PointInTimeCapture::isTransientRenameError('Access is denied (code: 5)'));
+        $this->assertFalse(PointInTimeCapture::isTransientRenameError('Permission denied'));
     }
 }
