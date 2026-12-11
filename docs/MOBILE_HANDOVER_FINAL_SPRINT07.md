@@ -126,6 +126,7 @@ Kunci milik tim, WO, atau sesi lain dijawab dengan 404 yang sama seperti kunci y
 | 403 role | `{"message": "Hanya akun tim ... "}` | Bug aplikasi (endpoint salah untuk role); jangan retry |
 | 404 | INSPEKSI `"Kiriman dengan client_request_id ini tidak ditemukan untuk tim Anda."`; WO `"WO tidak ditemukan."` atau `"Laporan dengan client_request_id ini tidak ditemukan pada WO ini."`; PASILA `"Sesi PASILA tidak ditemukan untuk Posko tim ini."` atau `"Temuan dengan client_request_id ini tidak ditemukan pada sesi ini."` | Lihat §6. **Bukan bukti gagal** |
 | 422 | `{"message": "...", "errors": {"client_request_id": ["client_request_id maksimal 64 karakter."]}}` | Bug kunci di draf; tandai perlu pemeriksaan |
+| 413 | `{"message": "The POST data is too large."}` (`Content-Type: application/json`). Dijawab sebelum autentikasi, sehingga **tidak ada** transaksi yang tercipta | Tampilkan pesan ukuran unggahan terlalu besar; draf, foto, dan kunci tetap, tanpa kunci baru otomatis. Server tidak menyimpan apa pun dari request 413, jadi setelah foto dikompres atau dikurangi, kirim ulang dengan kunci yang sama. Pengecualian: bila kunci itu pernah "Belum pasti" sebelumnya, rekonsiliasikan dulu (§6), karena isi berbeda dengan kunci yang sudah diterima ditolak 422 |
 | 429 | `{"message": "Too Many Attempts."}` + header `Retry-After` | Tunggu `Retry-After`, kunci tetap |
 
 ### 5a. Login (`POST /auth/login`) — perubahan Sprint 07
@@ -145,7 +146,15 @@ Pesan 422 berbahasa Indonesia untuk kunci (`wajib diisi` / `maksimal 64 karakter
 
 ## 6. Kiriman yang hasilnya tidak pasti
 
-1. Timeout, jaringan putus, atau aplikasi tertutup saat POST → draf **"Belum pasti"**, bukan gagal dan bukan terkirim.
+**Kapan POST dianggap diterima.** Tidak semua 2xx adalah bukti diterima. Kiriman dianggap diterima hanya bila **semua** ini terpenuhi:
+- status sesuai kontrak endpoint (201 untuk kiriman baru maupun `meta.idempotent_replay=true`);
+- `Content-Type` adalah `application/json`;
+- body dapat di-parse sebagai envelope `{"data": {...}, "meta": {...}}`;
+- `data` memuat identitas transaksi sesuai endpoint (mis. `id`/`code` INSPEKSI, `report_id` laporan WO, `finding_id` temuan PASILA) dan `client_request_id` sama dengan kunci draf.
+
+Respons yang tidak memenuhi salah satunya (2xx berisi HTML/teks, JSON rusak atau terpotong, envelope tanpa identitas, kunci berbeda) diperlakukan sebagai **"Belum pasti"**, bukan gagal pasti. Draf, foto, dan `client_request_id` asli dipertahankan, lalu penerimaan dipastikan lewat rekonsiliasi (butir 3). Contoh nyata: sebelum perbaikan `serve-lan.ps1` (11 Des 2026), request di atas 32 MB dijawab HTTP 200 berisi warning HTML PHP; sekarang dijawab 413 JSON. Aplikasi tetap harus tahan terhadap respons seperti itu.
+
+1. Timeout, jaringan putus, aplikasi tertutup saat POST, atau respons tidak sah seperti di atas → draf **"Belum pasti"**, bukan gagal dan bukan terkirim. Jangan membuat `client_request_id` baru secara otomatis.
 2. **Payload dan semua foto utuh** → kirim ulang POST dengan kunci **dan isi identik**. Server menjawab 201 (kiriman baru atau `meta.idempotent_replay=true`). Ini cara utama.
 3. **Foto/payload rusak, hilang, atau upload ulang terlalu berat** → panggil endpoint rekonsiliasi pada 0 s, 5 s, 15 s, 45 s, 2 menit, 5 menit (dengan jitter).
    - 200 → Terkirim; simpan ID; muat ulang daftar/detail.
@@ -203,8 +212,8 @@ Database utama dibaca ulang read-only pada 11 Des 2026 (Sprint 07): 24 kode akti
 | Lapisan | Batas |
 |---|---|
 | Validasi aplikasi server (Laravel) | jpg/jpeg/png/webp/heic, maks 10 MB per foto; maks 10 foto per field (`photos_before`, `photos_after`, `photos_evidence`, PASILA `photos` 1–10, INSPEKSI `findings.*.photos`) |
-| Server LAN (`serve-lan.ps1`) | `upload_max_filesize=10M`, `post_max_size=32M`, `max_file_uploads=30` |
-| PHP bawaan (mis. `php artisan serve`) | 2 MB per file, 8 MB per request: foto lebih besar ditolak 422 "gagal diunggah", request lebih besar 413 |
+| Server LAN (`serve-lan.ps1`) | `upload_max_filesize=10M`, `post_max_size=32M`, `max_file_uploads=30`; `display_errors=0` sehingga request > 32 MB dijawab **413 JSON** (terverifikasi lewat HTTP pada `/inspections`, `/work-orders/{id}/reports`, `/pasila/{id}/findings`) |
+| PHP bawaan (mis. `php artisan serve`) | 2 MB per file, 8 MB per request: foto lebih besar ditolak 422 "gagal diunggah". Request lebih besar dapat dijawab 200 berisi warning HTML bila `display_errors` aktif; jangan dipakai untuk uji |
 | Production | Belum ditetapkan |
 
 Aplikasi perlu mengompres foto ke sisi panjang ±1600–2048 px, JPEG kualitas ±80, dan menjaga total satu request di bawah 7 MB sampai batas production pasti. Batas efektif server yang sedang berjalan tampil di Dashboard Admin (item **Server: batas ukuran unggah PHP**).
@@ -251,7 +260,9 @@ Belum ada yang diuji di HP fisik. Backend lulus uji otomatis, tetapi fitur mobil
 - [ ] Laporan P0 selesai → lookup menunjukkan `MENUNGGU_VERIFIKASI` sampai Admin memverifikasi.
 - [ ] Admin memindah WO ke tim lain → tim lama 404 → Admin menemukan laporan di Rekonsiliasi Kiriman.
 - [ ] Sesi PASILA ditutup → lookup temuan tetap 200.
-- [ ] Foto 9 MB tunggal dan request total > 32 MB → pesan galat tampil, draf tetap.
+- [ ] Foto 9 MB tunggal → diterima (201) bila total request < 32 MB.
+- [ ] Request total > 32 MB → 413 JSON → pesan ukuran unggahan tampil; draf, foto, dan kunci tetap; tidak ada kunci baru otomatis.
+- [ ] Respons 2xx yang bukan JSON atau tanpa identitas transaksi (bisa disimulasikan dengan proxy/mock di sisi aplikasi) → draf "Belum pasti" → rekonsiliasi.
 
 **Login**
 - [ ] Kata sandi salah 7× dalam satu menit dari satu HP → percobaan ke-7 mendapat 429; aplikasi menampilkan waktu tunggu dari `Retry-After` dan tidak mengulang otomatis.
@@ -271,6 +282,7 @@ powershell -ExecutionPolicy Bypass -File backend\scripts\serve-lan.ps1
 
 - Port 8000, bind `0.0.0.0`. Skrip menolak jalan bila port 8000 sudah dipakai; hentikan instance lama dulu (hanya satu server).
 - Jangan pakai `php artisan serve`: di Windows semua unggah foto gagal 422, dan batas PHP bawaannya 2 MB/foto.
+- Skrip mematikan tampilan error PHP ke klien (`display_errors=0`, `display_startup_errors=0`); warning PHP dicatat (`log_errors=1`) ke `backend/storage/logs/php-lan-errors.log` (tidak masuk Git).
 - Skrip tidak mengubah `.env`, database, firewall, atau kredensial. Ia mengosongkan `APP_ENV` sisa shell agar `.env` utama berlaku.
 - Setelah jalan: buka Dashboard Admin → Kesiapan konfigurasi; item Server harus OK. Lalu `GET {BASE}/up` dari browser HP → 200.
 - Log akses (termasuk IP HP) tampil di konsol skrip.

@@ -11,6 +11,11 @@
 # aplikasi. Aplikasi tetap wajib mengompres foto (docs/MOBILE_API_GUIDE.md §9).
 # Hasil pemeriksaan tampil di Dashboard Admin -> "Kesiapan konfigurasi" (item Server: ...).
 #
+# display_errors=0: tanpa ini, request di atas post_max_size membuat PHP mencetak warning HTML
+# sebelum Laravel berjalan; header terlanjur terkirim sehingga klien menerima HTTP 200 berisi HTML,
+# bukan 413 dari ValidatePostSize. Warning PHP tetap dicatat (log_errors=1) ke
+# storage/logs/php-lan-errors.log, bukan dikirim ke klien.
+#
 # Pemakaian (PowerShell, dari folder mana pun):
 #   powershell -ExecutionPolicy Bypass -File backend\scripts\serve-lan.ps1
 #   powershell -ExecutionPolicy Bypass -File backend\scripts\serve-lan.ps1 -Port 8000 -BindHost 0.0.0.0
@@ -43,9 +48,12 @@ if (-not (Test-Path $tmp)) { throw "Folder temp tidak ada: $tmp" }
 # APP_ENV dari shell akan menimpa .env (mis. sisa sesi gladi); kosongkan agar .env utama berlaku.
 Remove-Item Env:APP_ENV -ErrorAction SilentlyContinue
 
+$phpLog = Join-Path $backend 'storage\logs\php-lan-errors.log'
+
 Write-Host "ULP Sribhawono backend LAN -> http://${BindHost}:$Port  (upload tmp: $tmp)"
 Write-Host 'Hentikan dengan Ctrl+C.'
 Set-Location $public
 & $Php -d "upload_tmp_dir=$tmp" -d "sys_temp_dir=$tmp" `
     -d upload_max_filesize=10M -d post_max_size=32M -d max_file_uploads=30 `
+    -d display_errors=0 -d display_startup_errors=0 -d log_errors=1 -d "error_log=$phpLog" `
     -S "${BindHost}:$Port" $router
