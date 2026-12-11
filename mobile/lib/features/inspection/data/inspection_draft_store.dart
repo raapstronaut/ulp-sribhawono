@@ -12,6 +12,10 @@ class InspectionVisitDraft {
     required this.fields,
     this.retryLocked = false,
     this.serverAccepted = false,
+    this.reconcileAttempts = 0,
+    this.nextReconcileAt,
+    this.lastAttemptAt,
+    this.needsAdminCheck = false,
   });
 
   final String clientRequestId;
@@ -23,12 +27,20 @@ class InspectionVisitDraft {
 
   /// Set only after a successful 2xx response, before local cleanup.
   final bool serverAccepted;
+  final int reconcileAttempts;
+  final DateTime? nextReconcileAt;
+  final DateTime? lastAttemptAt;
+  final bool needsAdminCheck;
 
   Map<String, dynamic> toJson() => {
     'client_request_id': clientRequestId,
     'fields': fields,
     'retry_locked': retryLocked,
     'server_accepted': serverAccepted,
+    'reconcile_attempts': reconcileAttempts,
+    'next_reconcile_at': nextReconcileAt?.toUtc().toIso8601String(),
+    'last_attempt_at': lastAttemptAt?.toUtc().toIso8601String(),
+    'needs_admin_check': needsAdminCheck,
   };
 
   factory InspectionVisitDraft.fromJson(Map<String, dynamic> json) {
@@ -42,6 +54,14 @@ class InspectionVisitDraft {
       fields: Map<String, dynamic>.from(fields),
       retryLocked: json['retry_locked'] == true,
       serverAccepted: json['server_accepted'] == true,
+      reconcileAttempts: (json['reconcile_attempts'] as num?)?.toInt() ?? 0,
+      nextReconcileAt: DateTime.tryParse(
+        json['next_reconcile_at']?.toString() ?? '',
+      )?.toUtc(),
+      lastAttemptAt: DateTime.tryParse(
+        json['last_attempt_at']?.toString() ?? '',
+      )?.toUtc(),
+      needsAdminCheck: json['needs_admin_check'] == true,
     );
   }
 }

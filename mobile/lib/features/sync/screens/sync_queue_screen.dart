@@ -87,7 +87,11 @@ class _SyncQueueScreenState extends State<SyncQueueScreen> {
   }
 
   Future<void> _retry(OutboxEntry entry) async {
-    await _outbox.retryNow(entry.id);
+    if (entry.uncertain) {
+      await _outbox.requestReconciliationNow(entry.id);
+    } else {
+      await _outbox.retryNow(entry.id);
+    }
     await _syncNow();
   }
 
@@ -200,7 +204,11 @@ class _EntryCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(
-                  status.label,
+                  entry.needsAdmin
+                      ? 'Perlu Pemeriksaan Admin'
+                      : entry.uncertain
+                      ? 'Hasil belum pasti'
+                      : status.label,
                   style: AppText.caption.copyWith(
                     color: foreground,
                     fontWeight: FontWeight.w700,
@@ -214,6 +222,8 @@ class _EntryCard extends StatelessWidget {
             [
               if (type != null) '$type',
               'Disimpan ${formatWibDateTime(created)}',
+              if (entry.lastAttemptAt != null)
+                'Kirim ${formatWibDateTime(entry.lastAttemptAt!.add(const Duration(hours: 7)))}',
               if (entry.media.isNotEmpty) '${entry.media.length} foto',
             ].join(' · '),
             style: AppText.caption,
@@ -222,6 +232,19 @@ class _EntryCard extends StatelessWidget {
             entry.state.label,
             style: AppText.caption.copyWith(color: AppColors.textMuted),
           ),
+          if (entry.uncertain) ...[
+            const SizedBox(height: 6),
+            SelectableText(
+              'client_request_id: ${entry.clientRequestId}',
+              style: AppText.caption,
+            ),
+            if (entry.path.startsWith('work-orders/') ||
+                entry.path.startsWith('pasila/'))
+              SelectableText(
+                'Target: ${entry.path.split('/')[1]}',
+                style: AppText.caption,
+              ),
+          ],
           if (entry.lastError != null) ...[
             const SizedBox(height: 6),
             Text(
@@ -239,7 +262,11 @@ class _EntryCard extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: onRetry,
               icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: const Text('Kirim ulang'),
+              label: Text(
+                entry.uncertain
+                    ? 'Periksa status (tanpa upload)'
+                    : 'Kirim ulang',
+              ),
             ),
           ],
           if (entry.state == OutboxState.rejectedValidation) ...[

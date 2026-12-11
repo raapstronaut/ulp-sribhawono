@@ -17,11 +17,32 @@ class InspectionApi {
   Future<ApiEnvelope<Map<String, dynamic>>> submit({
     required Map<String, Object?> fields,
     required List<ApiUploadFile> files,
-  }) => api.upload(
-    'inspections',
+  }) async {
+    final result = await api.upload(
+      'inspections',
+      token: token,
+      fields: fields,
+      files: files,
+      parse: asJsonObject,
+    );
+    final data = result.data;
+    final key = fields['client_request_id']?.toString();
+    if (result.statusCode != 201 ||
+        !result.hasEnvelope ||
+        !result.contentType.toLowerCase().startsWith('application/json') ||
+        data['id'] == null ||
+        data['code'] == null ||
+        data['client_request_id'] != null && data['client_request_id'] != key) {
+      throw const ApiFormatException();
+    }
+    return result;
+  }
+
+  Future<ApiEnvelope<Map<String, dynamic>>> reconcile(
+    String clientRequestId,
+  ) => api.get(
+    'inspections/by-client-request-id/${Uri.encodeComponent(clientRequestId)}',
     token: token,
-    fields: fields,
-    files: files,
     parse: asJsonObject,
   );
 }

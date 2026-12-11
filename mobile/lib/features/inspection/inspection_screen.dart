@@ -36,6 +36,10 @@ class _InspectionScreenState extends State<InspectionScreen>
   bool _draftLoading = true;
   bool _draftBlocked = false;
   bool _retryLocked = false;
+  int _reconcileAttempts = 0;
+  DateTime? _nextReconcileAt;
+  DateTime? _lastAttemptAt;
+  bool _needsAdminCheck = false;
   String? _message;
   List<Map<String, dynamic>> _history = [];
   final _section = TextEditingController();
@@ -132,6 +136,10 @@ class _InspectionScreenState extends State<InspectionScreen>
         final fields = draft.fields;
         _pendingRequestId = draft.clientRequestId;
         _retryLocked = draft.retryLocked;
+        _reconcileAttempts = draft.reconcileAttempts;
+        _nextReconcileAt = draft.nextReconcileAt;
+        _lastAttemptAt = draft.lastAttemptAt;
+        _needsAdminCheck = draft.needsAdminCheck;
         _feeder = fields['penyulang_id']?.toString();
         _section.text = fields['section_name']?.toString() ?? '';
         _summary.text = fields['summary']?.toString() ?? '';
@@ -206,6 +214,10 @@ class _InspectionScreenState extends State<InspectionScreen>
     clientRequestId: _pendingRequestId,
     retryLocked: retryLocked ?? _retryLocked,
     serverAccepted: serverAccepted,
+    reconcileAttempts: _reconcileAttempts,
+    nextReconcileAt: _nextReconcileAt,
+    lastAttemptAt: _lastAttemptAt,
+    needsAdminCheck: _needsAdminCheck,
     fields: {
       'penyulang_id': _feeder,
       'section_name': _section.text,
@@ -312,9 +324,159 @@ class _InspectionScreenState extends State<InspectionScreen>
     return true;
   }
 
+  Future<void> _reconcilePendingVisit() async {
+    if (_busy || !_retryLocked || _draftBlocked || _draftLoading) return;
+    if (_needsAdminCheck) {
+      setState(
+        () => _message = 'Perlu Pemeriksaan Admin. Sampaikan ID kiriman dan waktu percobaan terakhir; tidak ada pengiriman ulang otomatis.',
+      );
+      return;
+    }
+    final eligibleAt = _nextReconcileAt;
+    if (eligibleAt != null && DateTime.now().isBefore(eligibleAt)) {
+      final wait = eligibleAt.difference(DateTime.now()).inSeconds;
+      setState(
+        () => _message =
+            'Pemeriksaan berikutnya tersedia dalam $wait detik. Data dan ID tetap disimpan.',
+      );
+      return;
+    }
+    final fieldApi = AppScope.of(context).fieldApi;
+    setState(() {
+      _busy = true;
+      _message = 'Memeriksa status kiriman tanpa mengunggah foto…';
+    });
+    try {
+      _reconcileAttempts++;
+      final response = await InspectionApi(
+        api: fieldApi,
+        token: widget.session.token,
+      ).reconcile(_pendingRequestId);
+      _nextReconcileAt = DateTime.now().add(
+        _reconcileDelay(_reconcileAttempts),
+      );
+      final data = response.data;
+      if (response.statusCode != 200 ||
+          !response.hasEnvelope ||
+          !response.contentType.toLowerCase().startsWith('application/json') ||
+          response.meta['server_time'] == null ||
+          data['client_request_id'] != _pendingRequestId ||
+          data['submission_status'] != 'DITERIMA' ||
+          data['id'] == null ||
+          data['code'] == null ||
+          data['visited_at'] == null ||
+          data['findings'] is! List) {
+        throw const ApiFormatException();
+      }
+      await _draftStore.clearAfterServerAccepted();
+      for (final finding in _findings) {
+        finding.dispose();
+      }
+      if (!mounted) return;
+      setState(() {
+        _findings.clear();
+        _feeder = null;
+        _section.clear();
+        _summary.clear();
+        _personnel.clear();
+        _lat = null;
+        _lon = null;
+        _accuracy = null;
+        _pendingRequestId = newClientRequestId();
+        _retryLocked = false;
+        _reconcileAttempts = 0;
+        _nextReconcileAt = null;
+        _lastAttemptAt = null;
+        _needsAdminCheck = false;
+        _message =
+            'Kunjungan ${data['code']} sudah diterima server (${data['visited_at']}).';
+      });
+    } on ApiHttpException catch (e) {
+      if (e.statusCode == 404) {
+        _recordReconciliationFailure();
+        await _flushDraft(retryLocked: true);
+        if (mounted) {
+          setState(
+            () => _message = _needsAdminCheck
+                ? 'Perlu Pemeriksaan Admin. HTTP 404 bukan bukti kiriman gagal; ID dan waktu kirim terakhir tetap tersedia.'
+                : 'Belum ditemukan. HTTP 404 bukan bukti kiriman gagal; periksa lagi sesuai jadwal. ID dan data tetap disimpan.',
+          );
+        }
+      } else if (e.statusCode == 429) {
+        _recordReconciliationFailure(
+          delay: e.retryAfter ?? const Duration(minutes: 1),
+        );
+        await _flushDraft(retryLocked: true);
+        if (mounted) {
+          setState(
+            () => _message =
+                'Server membatasi pemeriksaan. Coba lagi setelah ${e.retryAfter?.inSeconds ?? 60} detik.',
+          );
+        }
+      } else if (e.statusCode == 403) {
+        _needsAdminCheck = true;
+        await _flushDraft(retryLocked: true);
+        if (mounted) {
+          setState(
+            () => _message = 'Perlu Pemeriksaan Admin: akses rekonsiliasi ditolak. Draft tetap tersimpan.',
+          );
+        }
+      } else {
+        if (!mounted) return;
+        final handled = await _endIfSessionInvalid(e);
+        if (!handled) {
+          _recordReconciliationFailure();
+          await _flushDraft(retryLocked: true);
+          if (mounted) {
+            setState(
+              () => _message =
+                  'Status kiriman belum dapat dipastikan: ${e.message}',
+            );
+          }
+        }
+      }
+    } on ApiException catch (e) {
+      _recordReconciliationFailure();
+      await _flushDraft(retryLocked: true);
+      if (mounted) {
+        setState(
+          () => _message =
+              'Status kiriman belum dapat dipastikan: ${e.message}. Data dan ID tetap disimpan.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _recordReconciliationFailure({Duration? delay}) {
+    _needsAdminCheck = _reconcileAttempts >= 6;
+    _nextReconcileAt = _needsAdminCheck
+        ? null
+        : DateTime.now().add(delay ?? _reconcileDelay(_reconcileAttempts));
+  }
+
+  Duration _reconcileDelay(int attempt) => switch (attempt) {
+    <= 0 => Duration.zero,
+    1 => const Duration(seconds: 5),
+    2 => const Duration(seconds: 15),
+    3 => const Duration(seconds: 45),
+    4 => const Duration(minutes: 2),
+    _ => const Duration(minutes: 5),
+  };
+
   Future<void> _submit() async {
     if (_busy || _draftLoading || _draftBlocked) return;
     final fieldApi = AppScope.of(context).fieldApi;
+    if (_retryLocked) {
+      for (final finding in _findings) {
+        final photo = _photoFor(finding);
+        if (photo == null || !await photo.file.exists()) {
+          await _reconcilePendingVisit();
+          return;
+        }
+      }
+    }
     if (_feeder == null || _personnel.isEmpty || _lat == null || _lon == null) {
       setState(
         () => _message = 'Pilih penyulang, petugas, dan ambil GPS kunjungan.',
@@ -354,7 +516,7 @@ class _InspectionScreenState extends State<InspectionScreen>
     );
     if (totalPhotoBytes > PhotoLimits.maxBytesPerRequest) {
       setState(
-        () => _message = 'Total ukuran foto melebihi batas satu kiriman. Kurangi jumlah foto sebelum mengirim.',
+        () => _message = 'Ukuran total foto melebihi batas aman 6 MB per kiriman. Kurangi jumlah foto sebelum mengirim.',
       );
       return;
     }
@@ -399,6 +561,7 @@ class _InspectionScreenState extends State<InspectionScreen>
         );
       }
       requestStarted = true;
+      _lastAttemptAt = DateTime.now().toUtc();
       await InspectionApi(
         api: fieldApi,
         token: widget.session.token,
@@ -433,11 +596,14 @@ class _InspectionScreenState extends State<InspectionScreen>
       final ambiguous =
           e.kind == ApiErrorKind.server ||
           e.kind == ApiErrorKind.tooManyRequests;
-      final retainRequestId = ambiguous || retryingFrozenRequest;
+      final tooLarge = e.kind == ApiErrorKind.payloadTooLarge;
+      final retainRequestId = ambiguous || retryingFrozenRequest || tooLarge;
       setState(() {
-        _retryLocked = retainRequestId;
+        _retryLocked = retryingFrozenRequest || ambiguous;
         if (!retainRequestId) _pendingRequestId = newClientRequestId();
-        _message = retainRequestId
+        _message = tooLarge && !retryingFrozenRequest
+            ? 'Ukuran unggahan melebihi batas. Kurangi/perbaiki foto lalu kirim ulang dengan ID yang sama.'
+            : retainRequestId
             ? '${e.message} Data dan ID kiriman dipertahankan; kirim ulang hanya dengan request yang sama.'
             : e.firstError;
       });
@@ -654,6 +820,21 @@ class _InspectionScreenState extends State<InspectionScreen>
                 : 'Kirim kunjungan',
           ),
         ),
+        if (_retryLocked)
+          TextButton.icon(
+            onPressed: _busy || _draftLoading ? null : _reconcilePendingVisit,
+            icon: const Icon(Icons.fact_check_outlined),
+            label: const Text('Periksa status kiriman tanpa unggah foto'),
+          ),
+        if (_retryLocked) ...[
+          SelectableText('client_request_id: $_pendingRequestId'),
+          if (_lastAttemptAt != null)
+            Text('Percobaan kirim terakhir: ${_lastAttemptAt!.toLocal()}'),
+          if (_needsAdminCheck)
+            const Text(
+              'Perlu Pemeriksaan Admin. Jangan membuat kiriman baru sebelum transaksi lama ditelusuri.',
+            ),
+        ],
       ],
     ),
   );

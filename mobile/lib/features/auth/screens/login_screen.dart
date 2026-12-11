@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'dart:async';
+
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/role_router.dart';
 import 'package:mobile/core/theme/app_colors.dart';
@@ -34,6 +36,8 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _hidePassword = true;
   bool _busy = false;
   String? _error;
+  int _cooldownSeconds = 0;
+  Timer? _cooldownTimer;
   late final FieldAuth _auth;
 
   @override
@@ -47,11 +51,14 @@ class _LoginScreenState extends State<LoginScreen> {
   void dispose() {
     _usernameController.dispose();
     _passwordController.dispose();
+    _cooldownTimer?.cancel();
     super.dispose();
   }
 
   Future<void> _submit() async {
-    if (_busy || !_formKey.currentState!.validate()) return;
+    if (_busy || _cooldownSeconds > 0 || !_formKey.currentState!.validate()) {
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -77,7 +84,22 @@ class _LoginScreenState extends State<LoginScreen> {
         MaterialPageRoute<void>(builder: (_) => homeForSession(session, _auth)),
       );
     } on FieldAuthError catch (error) {
-      if (mounted) setState(() => _error = error.message);
+      if (mounted) {
+        setState(() => _error = error.message);
+        final seconds = error.retryAfter?.inSeconds;
+        if (seconds != null && seconds > 0) {
+          _cooldownTimer?.cancel();
+          setState(() => _cooldownSeconds = seconds);
+          _cooldownTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+            if (!mounted || _cooldownSeconds <= 1) {
+              timer.cancel();
+              if (mounted) setState(() => _cooldownSeconds = 0);
+            } else {
+              setState(() => _cooldownSeconds--);
+            }
+          });
+        }
+      }
     } on Exception {
       if (mounted) {
         setState(() => _error = 'Login gagal. Periksa koneksi dan coba lagi.');
@@ -220,14 +242,18 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 12),
             ],
             FilledButton(
-              onPressed: _busy ? null : _submit,
+              onPressed: _busy || _cooldownSeconds > 0 ? null : _submit,
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   // Flexible: teks tidak meluber di HP sempit/font besar.
                   Flexible(
                     child: Text(
-                      _busy ? 'Menghubungkan...' : 'Masuk',
+                      _busy
+                          ? 'Menghubungkan...'
+                          : _cooldownSeconds > 0
+                          ? 'Coba lagi dalam ${_cooldownSeconds}s'
+                          : 'Masuk',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),

@@ -95,10 +95,16 @@ abstract class _PasilaFormState<T extends StatefulWidget> extends State<T> {
     final messenger = ScaffoldMessenger.of(context);
     try {
       await enqueue();
-    } on Object {
+    } on Object catch (error) {
       if (mounted) setState(() => submitting = false);
       messenger.showSnackBar(
-        SnackBar(content: Text('$label gagal disimpan di HP. Coba lagi.')),
+        SnackBar(
+          content: Text(
+            error.toString().contains('Total ukuran foto')
+                ? error.toString()
+                : '$label gagal disimpan di HP. Coba lagi.',
+          ),
+        ),
       );
       return;
     }

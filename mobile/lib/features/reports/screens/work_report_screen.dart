@@ -387,12 +387,12 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
               : _notes.text,
         ),
       );
-    } on Object {
+    } on Object catch (error) {
       if (mounted) setState(() => _submitting = false);
       messenger.showSnackBar(
-        const SnackBar(
+        SnackBar(
           content: Text(
-            'Laporan gagal disimpan di HP. Foto tetap ada; tekan Kirim lagi.',
+            error.toString().contains('Total ukuran foto') ? error.toString() : 'Laporan gagal disimpan di HP. Foto tetap ada; tekan Kirim lagi.',
           ),
         ),
       );

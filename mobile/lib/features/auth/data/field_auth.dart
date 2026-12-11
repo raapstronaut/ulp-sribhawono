@@ -25,9 +25,14 @@ enum FieldAuthFailure {
 
 /// Galat login/logout dengan pesan yang layak ditampilkan ke petugas.
 class FieldAuthError implements Exception {
-  const FieldAuthError(this.message, {this.failure = FieldAuthFailure.other});
+  const FieldAuthError(
+    this.message, {
+    this.failure = FieldAuthFailure.other,
+    this.retryAfter,
+  });
   final String message;
   final FieldAuthFailure failure;
+  final Duration? retryAfter;
   @override
   String toString() => message;
 }
@@ -187,6 +192,9 @@ class HttpFieldAuth implements FieldAuth {
           ApiErrorKind.tooManyRequests => FieldAuthFailure.network,
           _ => FieldAuthFailure.other,
         },
+        retryAfter: e.kind == ApiErrorKind.tooManyRequests
+            ? e.retryAfter
+            : null,
       );
     } on ApiConnectionException {
       throw const FieldAuthError(

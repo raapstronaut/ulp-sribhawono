@@ -72,8 +72,8 @@ class PhotoRequirement {
         .fold<int>(0, (sum, p) => sum + p.sizeBytes);
     if (total > PhotoLimits.maxBytesPerRequest && errors.isEmpty) {
       errors[groups.last] =
-          'Total ukuran foto terlalu besar untuk satu kiriman. '
-          'Kurangi jumlah foto.';
+          'Ukuran total foto melebihi batas aman 6 MB per kiriman. '
+          'Kurangi jumlah foto sebelum mengirim.';
     }
     return errors;
   }
