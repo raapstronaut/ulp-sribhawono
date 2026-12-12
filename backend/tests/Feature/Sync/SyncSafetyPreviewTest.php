@@ -101,7 +101,10 @@ class SyncSafetyPreviewTest extends TestCase
 
         [$code, $output] = $this->runSync('gangguan:sync', ['--dry-run' => true]);
 
-        $this->assertSame(0, $code, $output);
+        // APKT-9 hilang dari sumber: diagnostik tetap lengkap, tetapi snapshot ditahan (exit 1, tanpa fingerprint).
+        $this->assertSame(1, $code, $output);
+        $this->assertStringContainsString('INTEGRITY_BLOCKERS=MISSING_IDENTITIES', $output);
+        $this->assertStringNotContainsString('PREVIEW_FINGERPRINT=', $output);
         $this->assertMatchesRegularExpression('/Baru\s*\|\s*1/', $output);
         $this->assertMatchesRegularExpression('/klasifikasi penyebab berubah\s*\|\s*1/', $output);
         $this->assertMatchesRegularExpression('/hilang dari sumber \(tetap disimpan\)\s*\|\s*1/', $output);

@@ -97,6 +97,33 @@ fingerprint lama.
 - Run `STARTED` yang tidak selesai lebih dari 30 menit dilaporkan "hasil tidak diketahui"
   (`ops:sync-status`).
 
+### 5a. Penahan integritas sumber gangguan (hotfix setelah preview 11 Des 2026)
+
+Preview pertama menemukan ID APKT kejadian Oktober dikosongkan di sheet dan teks `#REF!` masuk
+sebagai nilai, sementara pengaman jumlah baris tetap lulus. `gangguan:sync` kini menampilkan tabel
+"Integritas sumber" dan baris `INTEGRITY_BLOCKERS=` pada setiap dry-run/apply. Penahan:
+
+| Kode | Arti |
+|---|---|
+| `MISSING_IDENTITIES` | ID yang sudah ada di PostgreSQL tidak ditemukan di sumber (dirinci per bulan kejadian) |
+| `INVALID_KNOWN_IDENTITY` | ID yang sudah ada muncul dengan baris sumber tidak valid |
+| `VALID_RATIO_BELOW_MIN` | record ber-ID valid / baris sumber ULP < `sps_sync.gangguan.min_valid_ratio` (usulan 0,95) |
+| `FORMULA_ERROR_INTRODUCED` | nilai PostgreSQL akan diganti teks error spreadsheet (`#REF!`, `#N/A`, `#VALUE!`, …) |
+| `NEW_RECORD_FORMULA_ERROR` | record baru membawa teks error spreadsheet |
+
+Penyebab kosong **bukan** penahan (kejadian baru boleh belum berlabel).
+
+- Dry-run dengan penahan: diagnostik tetap lengkap, **tanpa** `PREVIEW_FINGERPRINT`, exit 1, run
+  `FAILED` tahap `SNAPSHOT_GUARD`.
+- Apply terkendali (`--preview` atau `SPS_SYNC_REQUIRE_PREVIEW=true`) dengan penahan: ditolak sebelum
+  menulis.
+- Jalur cron lama tanpa preview: hanya peringatan; perilaku lama tidak diubah. Kebijakan khusus
+  `SPS_GANGGUAN_INTEGRITY_BLOCKS_UNPREVIEWED=true` membuat jalur itu ikut ditahan. **Tidak
+  diaktifkan**; perlu keputusan.
+- Kontrak preview menjadi `gangguan.preview.v3`: fingerprint gangguan sebelum hotfix tidak berlaku.
+- Tidak ada ID sintetis, pencocokan identitas berdasarkan tanggal/peralatan, pengisian label, atau
+  penghapusan kejadian lama. Penahan selesai hanya bila sumber diperbaiki pemilik data.
+
 ## 6. Sesudah
 
 - Bandingkan ringkasan tabel bisnis dengan langkah 1. Setelah dry-run, yang boleh bertambah hanya

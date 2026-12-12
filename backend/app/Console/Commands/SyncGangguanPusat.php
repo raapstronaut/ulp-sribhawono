@@ -6,6 +6,7 @@ use App\Console\Commands\Concerns\ControlledSourceSync;
 use App\Console\Commands\Concerns\ReportsSyncResult;
 use App\Models\SourceSyncRun;
 use App\Services\GoogleSheetValues;
+use App\Services\Sync\GangguanSourceIntegrity;
 use App\Services\Sync\GangguanSyncDiff;
 use App\Services\Sync\SourceSnapshotFingerprint;
 use App\Services\Sync\SourceSyncRunRecorder;
@@ -89,6 +90,7 @@ class SyncGangguanPusat extends Command
         $records = [];
         $ids = [];
         $withoutId = [];
+        $withoutIdDates = [];
         $badDates = [];
         $badNumbers = [];
         $total = 0;
@@ -105,6 +107,7 @@ class SyncGangguanPusat extends Command
             $id = trim((string) preg_replace('/\*+\s*$/', '', $id));
             if ($id === '' || str_starts_with($id, '#') || strlen($id) > 100) {
                 $withoutId[] = [$sheetRow, $this->text($row, 3) ?? '', $this->text($row, 0) ?? '', $this->text($row, 1) ?? ''];
+                $withoutIdDates[] = $this->dateValue($row[3] ?? null);
 
                 continue;
             }
@@ -208,8 +211,11 @@ class SyncGangguanPusat extends Command
             return self::FAILURE;
         }
 
+        $minValidRatio = (float) config('sps_sync.gangguan.min_valid_ratio', 0.95);
         $policy = [
-            'contract' => 'gangguan.preview.v2',
+            // v3: pemeriksaan integritas identitas/error formula ikut menentukan kelayakan apply.
+            'contract' => 'gangguan.preview.v3',
+            'integrity' => ['min_valid_ratio' => $minValidRatio, 'blockers' => GangguanSourceIntegrity::BLOCKERS],
             'source' => SourceSnapshotFingerprint::sourceIdentity($spreadsheetId, self::RANGE),
             'ulp' => 'SRIBAWONO',
             'drop_guard' => config('sps_sync.gangguan'),
@@ -232,8 +238,15 @@ class SyncGangguanPusat extends Command
                 return self::FAILURE;
             }
             $diff = GangguanSyncDiff::compare($records, DB::table('gangguans')->cursor(), $invalidIds);
-            $preview = $previewOf($diff);
-            $this->runAttributes['preview_fingerprint'] = $preview;
+            $integrity = GangguanSourceIntegrity::evaluate($total, $records, $withoutIdDates, $diff,
+                $this->existingValues([...array_keys($diff['changed']), ...$diff['missing_from_source']]), $minValidRatio);
+            $this->runAttributes['counts'] = array_merge($this->runAttributes['counts'], [
+                'integrity_blockers' => implode(',', $integrity['blockers']),
+                'valid_ratio' => $integrity['counts']['valid_ratio'],
+                'error_cells' => $integrity['counts']['error_cells'],
+                'error_transitions' => $integrity['counts']['error_transitions'],
+                'new_with_errors' => $integrity['counts']['new_with_errors'],
+            ]);
             $this->runAttributes['counts'] += [
                 'new' => count($diff['new']),
                 'changed' => count($diff['changed']),
@@ -245,6 +258,20 @@ class SyncGangguanPusat extends Command
                 'needs_review' => count($diff['needs_review']),
             ];
             $this->reportDiff($diff);
+            $this->reportIntegrity($integrity, $minValidRatio);
+            if ($integrity['blockers'] !== []) {
+                if ($dryRun || $this->isControlledApply() || config('sps_sync.gangguan.integrity_blocks_unpreviewed')) {
+                    // Diagnostik tetap tampil; tanpa fingerprint agar snapshot ini tidak dapat disetujui untuk apply.
+                    $this->error('SNAPSHOT SUMBER DITOLAK untuk apply terkendali: '.implode(', ', $integrity['blockers'])
+                        .'. Perbaiki sumber lalu jalankan dry-run baru. PostgreSQL tidak diubah.');
+
+                    return self::FAILURE;
+                }
+                // Jalur cron lama tanpa preview: perilaku tidak diubah diam-diam (lihat sps_sync.gangguan.integrity_blocks_unpreviewed).
+                $this->warn('PERINGATAN integritas sumber (jalur tanpa preview, perilaku lama dipertahankan): '.implode(', ', $integrity['blockers']).'.');
+            }
+            $preview = $previewOf($diff);
+            $this->runAttributes['preview_fingerprint'] = $preview;
             $this->line('PREVIEW_FINGERPRINT='.$preview);
             if ($dryRun) {
                 $this->info('DRY RUN BERHASIL. PostgreSQL tidak diubah. Untuk menerapkan tepat selisih ini: gangguan:sync --preview='.$preview);
@@ -297,6 +324,56 @@ class SyncGangguanPusat extends Command
             $this->warn('Hilang dari sumber (tidak dihapus): '.implode(', ', array_slice($diff['missing_from_source'], 0, 10)));
             $this->noteHiddenRows(count($diff['missing_from_source']), 10);
         }
+    }
+
+    /**
+     * Nilai PostgreSQL untuk ID tertentu (pembanding error formula dan periode identitas hilang).
+     *
+     * @param  array<int, string>  $ids
+     * @return array<string, array<string, mixed>>
+     */
+    private function existingValues(array $ids): array
+    {
+        $values = [];
+        foreach (array_chunk(array_values(array_unique($ids)), 500) as $chunk) {
+            foreach (DB::table('gangguans')->whereIn('id_gangguan', $chunk)->get() as $row) {
+                $values[(string) $row->id_gangguan] = (array) $row;
+            }
+        }
+
+        return $values;
+    }
+
+    /** Diagnostik integritas identitas dan error formula; tampil juga saat snapshot ditolak. */
+    private function reportIntegrity(array $integrity, float $minValidRatio): void
+    {
+        $c = $integrity['counts'];
+        $this->table(['Integritas sumber', 'Nilai'], [
+            ['Baris sumber ULP', $c['source_rows']],
+            ['Record ber-ID valid', $c['valid_records']],
+            ['Rasio valid / baris sumber (minimum '.$minValidRatio.')', $c['valid_ratio']],
+            ['Baris tanpa ID APKT', $c['without_id']],
+            ['ID di PostgreSQL tidak ditemukan di sumber', $c['missing_identities']],
+            ['ID di PostgreSQL dengan baris sumber tidak valid', $c['invalid_known_identities']],
+            ['Sel berisi error spreadsheet (record valid)', $c['error_cells']],
+            ['Nilai PostgreSQL akan diganti error formula', $c['error_transitions']],
+            ['Record baru berisi error formula', $c['new_with_errors']],
+        ]);
+        $months = fn (array $m) => implode(', ', array_map(fn ($k, $v) => "{$k}: {$v}", array_keys($m), $m));
+        if ($integrity['missing_by_month'] !== []) {
+            $this->warn('ID hilang per bulan kejadian: '.$months($integrity['missing_by_month']));
+        }
+        if ($integrity['without_id_by_month'] !== []) {
+            $this->warn('Baris tanpa ID APKT per bulan: '.$months($integrity['without_id_by_month']));
+        }
+        if ($integrity['error_cells_by_code'] !== []) {
+            $this->warn('Error spreadsheet per kode: '.$months($integrity['error_cells_by_code']));
+        }
+        foreach (array_slice($integrity['error_transitions'], 0, 10) as $t) {
+            $this->warn("Error formula: {$t['id_gangguan']} | {$t['column']} | {$t['kind']} | {$t['error_code']}");
+        }
+        $this->noteHiddenRows(count($integrity['error_transitions']), 10);
+        $this->line('INTEGRITY_BLOCKERS='.($integrity['blockers'] === [] ? 'NONE' : implode(',', $integrity['blockers'])));
     }
 
     private function noteHiddenRows(int $total, int $shown): void
