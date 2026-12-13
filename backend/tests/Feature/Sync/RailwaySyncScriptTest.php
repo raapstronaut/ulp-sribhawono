@@ -28,7 +28,7 @@ class RailwaySyncScriptTest extends TestCase
 
         $this->binDir = sys_get_temp_dir().DIRECTORY_SEPARATOR.'railway-sync-test-'.bin2hex(random_bytes(4));
         mkdir($this->binDir);
-        // php palsu: "artisan <command>"; gagal bila command ada di FAKE_FAIL; berhasil dengan
+        // php palsu: "artisan <command>"; dry-run menghasilkan fingerprint, gagal bila command ada di FAKE_FAIL; berhasil dengan
         // antrean rekonsiliasi bila command ada di FAKE_PENDING.
         file_put_contents($this->binDir.DIRECTORY_SEPARATOR.'php', <<<'SH'
 #!/bin/sh
@@ -36,6 +36,11 @@ echo "fake-php $*"
 if [ "$2" != "config:clear" ] && [ ! -s "$GOOGLE_SHEETS_CREDENTIALS_PATH" ]; then
   echo "kredensial tidak tersedia" >&2
   exit 9
+fi
+if [ "$3" = "--dry-run" ]; then
+  echo "PREVIEW_FINGERPRINT=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  echo "SYNC_RESULT command=$2 status=DRY_RUN exit=0"
+  exit 0
 fi
 case " ${FAKE_FAIL:-} " in
   *" $2 "*) exit "${FAKE_EXIT_CODE:-1}" ;;
@@ -65,7 +70,14 @@ SH);
 
         $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
         $this->assertSame(
-            ['fake-php artisan gangguan:sync', 'fake-php artisan apkuk:sync', 'fake-php artisan keypoint:sync'],
+            [
+                'fake-php artisan gangguan:sync --dry-run',
+                'fake-php artisan gangguan:sync --preview=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+                'fake-php artisan apkuk:sync --dry-run',
+                'fake-php artisan apkuk:sync --preview=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+                'fake-php artisan keypoint:sync --dry-run',
+                'fake-php artisan keypoint:sync --preview=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+            ],
             $this->syncCalls($process),
         );
         $this->assertStringEndsWith(
@@ -75,14 +87,32 @@ SH);
         $this->assertCredentialsRemoved();
     }
 
+    public function test_default_or_explicit_disabled_does_not_run_any_command(): void
+    {
+        $process = $this->runScript(['SPS_SYNC_ENABLED' => 'false']);
+
+        $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
+        $this->assertSame([], $this->syncCalls($process));
+        $this->assertStringContainsString('SYNC_SUMMARY status=DISABLED exit=0', $process->getOutput());
+    }
+
+    public function test_enabled_runner_fails_closed_without_preview_policy(): void
+    {
+        $process = $this->runScript(['SPS_SYNC_REQUIRE_PREVIEW' => 'false']);
+
+        $this->assertSame(1, $process->getExitCode());
+        $this->assertSame([], $this->syncCalls($process));
+        $this->assertStringContainsString('SPS_SYNC_REQUIRE_PREVIEW wajib true', $process->getErrorOutput());
+    }
+
     public function test_one_failure_still_runs_remaining_commands_and_exits_one(): void
     {
         $process = $this->runScript(['FAKE_FAIL' => 'apkuk:sync']);
 
         $this->assertSame(1, $process->getExitCode());
-        $this->assertCount(3, $this->syncCalls($process), 'keypoint:sync tetap dijalankan setelah apkuk:sync gagal.');
+        $this->assertCount(6, $this->syncCalls($process), 'Keypoint tetap menjalankan dry-run dan apply setelah apkuk gagal.');
         $this->assertStringContainsString(
-            'SYNC_SUMMARY status=FAILED exit=1 gangguan:sync=OK apkuk:sync=FAILED(exit=1) keypoint:sync=OK',
+            'SYNC_SUMMARY status=FAILED exit=1 gangguan:sync=OK apkuk:sync=FAILED_APPLY(exit=1) keypoint:sync=OK',
             $process->getErrorOutput(),
         );
         $this->assertStringNotContainsString('SYNC_SUMMARY', $process->getOutput());
@@ -94,7 +124,7 @@ SH);
         $process = $this->runScript(['FAKE_PENDING' => 'apkuk:sync']);
 
         $this->assertSame(0, $process->getExitCode(), $process->getErrorOutput());
-        $this->assertCount(3, $this->syncCalls($process), 'keypoint:sync tetap dijalankan.');
+        $this->assertCount(6, $this->syncCalls($process), 'Keypoint tetap menjalankan dry-run dan apply.');
         $this->assertStringContainsString('SYNC_RESULT command=apkuk:sync status=SUCCESS_WITH_PENDING_RECONCILIATION', $process->getOutput());
         $this->assertStringEndsWith(
             'SYNC_SUMMARY status=SUCCESS_WITH_PENDING_RECONCILIATION exit=0 gangguan:sync=OK apkuk:sync=SUCCESS_WITH_PENDING_RECONCILIATION keypoint:sync=OK',
@@ -110,7 +140,7 @@ SH);
 
         $this->assertSame(1, $process->getExitCode());
         $this->assertStringContainsString(
-            'SYNC_SUMMARY status=FAILED exit=1 gangguan:sync=OK apkuk:sync=SUCCESS_WITH_PENDING_RECONCILIATION keypoint:sync=FAILED(exit=1)',
+            'SYNC_SUMMARY status=FAILED exit=1 gangguan:sync=OK apkuk:sync=SUCCESS_WITH_PENDING_RECONCILIATION keypoint:sync=FAILED_APPLY(exit=1)',
             $process->getErrorOutput(),
         );
     }
@@ -121,7 +151,7 @@ SH);
 
         $this->assertSame(1, $process->getExitCode());
         $this->assertStringContainsString(
-            'gangguan:sync=FAILED(exit=255) apkuk:sync=OK keypoint:sync=FAILED(exit=255)',
+            'gangguan:sync=FAILED_APPLY(exit=255) apkuk:sync=OK keypoint:sync=FAILED_APPLY(exit=255)',
             $process->getErrorOutput(),
         );
     }
@@ -165,6 +195,8 @@ SH);
             'GOOGLE_SHEETS_CREDENTIALS_BASE64' => base64_encode('{"type":"service_account"}'),
             'DB_DATABASE' => 'ulp_sribhawono_shared_dev',
             'FAKE_FAIL' => '',
+            'SPS_SYNC_ENABLED' => 'true',
+            'SPS_SYNC_REQUIRE_PREVIEW' => 'true',
         ]);
         $process->setTimeout(60)->run();
 

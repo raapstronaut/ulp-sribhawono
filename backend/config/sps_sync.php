@@ -1,6 +1,9 @@
 <?php
 
 return [
+    // Semua jalur scheduler SPS mati secara default. Jalur manual controlled preview tetap ada.
+    'scheduler_enabled' => (bool) env('SPS_SYNC_ENABLED', false),
+
     // Bila true, gangguan:sync / keypoint:sync / apkuk:sync non-dry-run wajib --preview=<fingerprint>
     // dari dry-run yang disetujui. Default false agar jadwal cron yang ada tidak berubah perilakunya.
     'require_approved_preview' => (bool) env('SPS_SYNC_REQUIRE_PREVIEW', false),

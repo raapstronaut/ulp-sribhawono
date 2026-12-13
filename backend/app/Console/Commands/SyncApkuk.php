@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\ReportsSyncResult;
+use App\Console\Commands\Concerns\RunsScheduledSyncWithPreview;
 use App\Models\ApkukSyncRun;
 use App\Services\Apkuk\ApkukPreviewMismatch;
 use App\Services\Apkuk\ApkukSnapshotRejected;
@@ -39,9 +40,11 @@ use Throwable;
 class SyncApkuk extends Command
 {
     use ReportsSyncResult;
+    use RunsScheduledSyncWithPreview;
 
     protected $signature = 'apkuk:sync
         {--dry-run : Validasi dan tampilkan rencana saja, tanpa menyimpan ke PostgreSQL}
+        {--scheduled : Jalur scheduler: dry-run lalu apply dengan fingerprint yang sama}
         {--max-missing= : Eksekusi manual: batas identitas yang baru hilang (hanya masuk antrean, tidak dihapus)}
         {--max-new= : Eksekusi manual: batas laporan baru/muncul kembali}
         {--max-updated= : Eksekusi manual: batas laporan yang isinya berubah}
@@ -51,6 +54,10 @@ class SyncApkuk extends Command
 
     public function handle(ApkukSourceReader $reader, ApkukSyncPlanner $planner, ApkukSynchronizer $synchronizer, ApkukSyncPreview $previews): int
     {
+        if ($this->option('scheduled')) {
+            return $this->runScheduledSyncWithPreview('apkuk:sync');
+        }
+
         $overrides = $this->overrides();
         if ($overrides === null) {
             return self::FAILURE;

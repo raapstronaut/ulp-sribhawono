@@ -39,11 +39,11 @@
 
     @if ($tab !== 'vegetasi')
         <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <x-admin.stat-card label="Laporan APKUK aktif" :value="$n($summary['reports_active'])" />
-            <x-admin.stat-card label="Kandidat sah (eligible)" :value="$n($summary['eligible_total'])" hint="terpetakan + tertahan mapping" />
-            <x-admin.stat-card label="Eligible terpetakan POSKO" tone="emerald" :value="$n($summary['by_class']['ELIGIBLE'])"
+            <x-admin.stat-card label="Laporan APKUK aktif" :value="$summary['reports_active']" />
+            <x-admin.stat-card label="Kandidat sah (eligible)" :value="$summary['eligible_total']" hint="terpetakan + tertahan mapping" />
+            <x-admin.stat-card label="Eligible terpetakan POSKO" tone="emerald" :value="$summary['by_class']['ELIGIBLE']"
                 :hint="collect($summary['eligible_by_posko'])->map(fn ($v, $k) => $k.' '.$v)->implode(', ') ?: 'tidak ada'" />
-            <x-admin.stat-card label="Eligible tertahan mapping" tone="amber" :value="$n($summary['by_class']['TERTAHAN_MAPPING'])" />
+            <x-admin.stat-card label="Eligible tertahan mapping" tone="amber" :value="$summary['by_class']['TERTAHAN_MAPPING']" />
         </div>
     @endif
 
@@ -150,10 +150,10 @@
         </x-admin.notice>
 
         <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <x-admin.stat-card label="Pohon (VEGETASI_RAW)" :value="$n($v['trees'])" />
-            <x-admin.stat-card label="ID POHON unik" :value="$n($v['unique_ids'])" />
-            <x-admin.stat-card label="Risiko UNKNOWN" tone="amber" :value="$v['risk']['unknown'] === null ? null : $n($v['risk']['unknown'])" unavailable-label="Belum dihitung" />
-            <x-admin.stat-card label="Kandidat ROW sah" :value="$v['risk']['row_candidates_valid'] === null ? null : $n($v['risk']['row_candidates_valid'])" :hint="$v['risk']['held_reason']" unavailable-label="Belum dihitung" />
+            <x-admin.stat-card label="Pohon (VEGETASI_RAW)" :value="$v['trees']" />
+            <x-admin.stat-card label="ID POHON unik" :value="$v['unique_ids']" />
+            <x-admin.stat-card label="Risiko UNKNOWN" tone="amber" :value="$v['risk']['unknown']" unavailable-label="Belum dihitung" />
+            <x-admin.stat-card label="Kandidat ROW sah" :value="$v['risk']['row_candidates_valid']" :hint="$v['risk']['held_reason']" unavailable-label="Belum dihitung" />
         </div>
 
         <div class="grid grid-cols-1 gap-4 lg:grid-cols-3">

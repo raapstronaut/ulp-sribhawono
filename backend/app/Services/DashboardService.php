@@ -19,6 +19,7 @@ use App\Support\PenyulangName;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * Data Dashboard Admin dari database operasional. Tidak ada angka contoh: bila tabel
@@ -70,6 +71,7 @@ class DashboardService
             'context' => [
                 'updated_at' => $now->toIso8601String(),
                 'updated_at_label' => $now->format('d/m/Y H:i').' WIB',
+                'operational_date_label' => CarbonImmutable::parse($shift['operational_date'], ShiftService::TIMEZONE)->format('d/m/Y'),
                 'period' => $period,
                 'period_label' => self::PERIODS[$period],
                 'period_from' => $from->toDateString(),
@@ -77,7 +79,7 @@ class DashboardService
                 'active_penyulangs' => Penyulang::query()->where('is_active', true)->count(),
             ],
             'shiftData' => $shift,
-            'kpis' => $this->kpis($from, $now),
+            'kpis' => $this->kpis($from, $now, $shift['operational_date']),
             'statusGroups' => $this->statusGroups(),
             'teamSummaries' => $this->teamSummaries($from),
             'poskoStatuses' => $this->poskoStatuses($poskos, $shift, $now),
@@ -100,10 +102,9 @@ class DashboardService
      */
     private function inventory(): array
     {
-        $schema = \Illuminate\Support\Facades\Schema::class;
+        $schema = Schema::class;
 
-        $count = static fn (string $table): ?int =>
-            $schema::hasTable($table)
+        $count = static fn (string $table): ?int => $schema::hasTable($table)
                 ? DB::table($table)->count()
                 : null;
 
@@ -134,17 +135,20 @@ class DashboardService
         ];
     }
 
-
     /**
      * @return array<string, int>
      */
-    private function kpis(CarbonImmutable $from, CarbonImmutable $now): array
+    private function kpis(CarbonImmutable $from, CarbonImmutable $now, string $operationalDate): array
     {
         $values = fn (array $statuses) => array_map(fn (WorkOrderStatus $s) => $s->value, $statuses);
 
         return [
             'total' => WorkOrder::query()->count(),
             'active' => WorkOrder::query()->active()->count(),
+            // Pekerjaan hari ini = WO berjadwal pada hari operasional berjalan,
+            // semua tim dan jenis pekerjaan, tanpa WO yang dibatalkan.
+            'work_today' => WorkOrder::query()->whereDate('work_date', $operationalDate)
+                ->where('status', '!=', WorkOrderStatus::Dibatalkan->value)->count(),
             'belum' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['belum']))->count(),
             'dikerjakan' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['dikerjakan']))->count(),
             'menunggu' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['menunggu']))->count(),

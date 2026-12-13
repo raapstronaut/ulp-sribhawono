@@ -30,6 +30,26 @@
             'tone' => ($pending['reports'] + $pending['findings']) > 0 ? 'text-amber-600' : 'text-slate-800',
         ],
     ];
+    $focusCards = [
+        'today' => [
+            'title' => 'Pekerjaan hari ini',
+            'count' => $kpis['work_today'],
+            'note' => 'WO dengan tanggal operasional berjalan; WO dibatalkan tidak dihitung.',
+            'url' => route('admin.work-orders.index', ['work_date' => $shiftData['operational_date']]),
+        ],
+        'unfinished' => [
+            'title' => 'Pekerjaan belum selesai',
+            'count' => $kpis['active'],
+            'note' => 'WO berstatus aktif: ditugaskan, dikerjakan, menunggu keputusan, atau dijadwalkan ulang.',
+            'url' => route('admin.work-orders.index'),
+        ],
+        'decisions' => [
+            'title' => 'Perlu keputusan',
+            'count' => $pending['reports'] + $pending['findings'],
+            'note' => 'Laporan WO dan temuan INSPEKSI yang menunggu keputusan Admin.',
+            'url' => route('admin.reviews.index'),
+        ],
+    ];
     $lastMonth = \Carbon\CarbonImmutable::now(\App\Services\ShiftService::TIMEZONE)->startOfMonth()->subMonth();
     $awardMonths = [];
     for ($i = 0; $i < 12; $i++) {
@@ -45,7 +65,7 @@
     );
 @endphp
 
-<div class="mx-auto max-w-7xl space-y-6 pb-12">
+<div class="mx-auto flex max-w-7xl flex-col gap-6 pb-12">
     <x-admin.page-header
         section="Ringkasan"
         title="Dashboard Operasional"
@@ -55,7 +75,7 @@
 
     @php $readinessGaps = collect($readiness['items'] ?? [])->reject(fn ($item) => $item['ok']); @endphp
     @if (! empty($readiness['items']))
-        <details class="rounded-xl border {{ $readinessGaps->isNotEmpty() ? 'border-amber-200 bg-amber-50' : 'border-emerald-200 bg-emerald-50' }} shadow-sm" data-operational-readiness @if($readinessGaps->isNotEmpty()) open @endif>
+        <details class="order-50 rounded-xl border {{ $readinessGaps->isNotEmpty() ? 'border-amber-200 bg-amber-50' : 'border-emerald-200 bg-emerald-50' }} shadow-sm" data-operational-readiness @if($readinessGaps->isNotEmpty()) open @endif>
             <summary class="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 text-sm font-bold {{ $readinessGaps->isNotEmpty() ? 'text-amber-900' : 'text-emerald-900' }}">
                 <span>{{ $readinessGaps->isNotEmpty() ? 'Kesiapan konfigurasi: '.$readinessGaps->count().' prasyarat belum lengkap' : 'Prasyarat konfigurasi lengkap — bukan bukti alur kerja sudah teruji di lapangan' }}</span>
                 <span class="text-xs font-semibold text-amber-700">Lihat detail</span>
@@ -81,7 +101,7 @@
 
     {{-- Pemberitahuan rekonsiliasi APKUK --}}
     @if (($apkuk['pending_reports'] ?? 0) > 0)
-        <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
+        <div class="order-45 rounded-xl border border-amber-200 bg-amber-50 p-4 shadow-sm">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <div>
                     <h3 class="text-sm font-bold text-amber-900">
@@ -106,7 +126,7 @@
     @endif
 
     {{-- AKSES-CEPAT-DASHBOARD: BEGIN --}}
-    <section aria-label="Kondisi shift dan akses cepat" class="rounded-xl border border-blue-200 bg-blue-50/60 p-4 shadow-sm sm:p-5">
+    <section aria-label="Header operasional" class="order-1 rounded-xl border border-blue-200 bg-blue-50/60 p-4 shadow-sm sm:p-5">
         <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
             <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2">
@@ -114,18 +134,28 @@
                     <span class="rounded-md border border-blue-200 bg-white px-2.5 py-1 text-[10px] font-semibold text-blue-700">Shift {{ $shiftData['code'] }}</span>
                 </div>
                 <h2 class="mt-3 text-lg font-bold text-slate-900">Situasi operasional saat ini</h2>
-                <p class="mt-1 text-sm leading-6 text-slate-600">Shift {{ $shiftData['code'] }} ({{ $shiftData['time'] }}). Data pekerjaan, kunjungan, dan verifikasi ditampilkan sesuai sumbernya, bukan digabung sebagai jumlah pekerjaan yang sama.</p>
+                <p class="mt-1 text-sm leading-6 text-slate-600">Data pekerjaan, kunjungan, dan verifikasi ditampilkan sesuai sumbernya, bukan digabung sebagai jumlah pekerjaan yang sama.</p>
             </div>
-            <div class="grid grid-cols-2 gap-2 sm:min-w-[280px]">
+            <div class="grid grid-cols-2 gap-2 sm:min-w-[360px]">
                 <div class="rounded-lg border border-blue-100 bg-white p-3">
-                    <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">POSKO aktif</div>
-                    <div class="mt-1 text-2xl font-bold text-blue-700">{{ $context['active_poskos'] }}</div>
-                    <p class="mt-1 text-[10px] text-slate-500">Terdaftar dan aktif</p>
+                    <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Tanggal operasional</div>
+                    <div class="mt-1 text-lg font-bold text-slate-900">{{ $context['operational_date_label'] }}</div>
+                    <p class="mt-1 text-[10px] text-slate-500">Hari kerja 08.00–08.00 WIB</p>
                 </div>
                 <div class="rounded-lg border border-blue-100 bg-white p-3">
-                    <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Penyulang aktif</div>
-                    <div class="mt-1 text-2xl font-bold text-slate-900">{{ $context['active_penyulangs'] }}</div>
-                    <p class="mt-1 text-[10px] text-slate-500">Dari master penyulang</p>
+                    <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Shift aktif</div>
+                    <div class="mt-1 text-lg font-bold text-blue-700">{{ $shiftData['code'] }} · {{ $shiftData['time'] }}</div>
+                    <p class="mt-1 text-[10px] text-slate-500">Saat ini</p>
+                </div>
+                <div class="rounded-lg border border-blue-100 bg-white p-3">
+                    <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Diperbarui</div>
+                    <div class="mt-1 text-lg font-bold text-slate-900">{{ $context['updated_at_label'] }}</div>
+                    <p class="mt-1 text-[10px] text-slate-500">WIB</p>
+                </div>
+                <div class="rounded-lg border border-blue-100 bg-white p-3">
+                    <div class="text-[10px] font-bold uppercase tracking-wide text-slate-500">Jaringan aktif</div>
+                    <div class="mt-1 text-lg font-bold text-slate-900">{{ $context['active_poskos'] }} POSKO · {{ $context['active_penyulangs'] }} penyulang</div>
+                    <p class="mt-1 text-[10px] text-slate-500">Master operasional</p>
                 </div>
             </div>
         </div>
@@ -146,6 +176,25 @@
         </div>
     </section>
     {{-- AKSES-CEPAT-DASHBOARD: END --}}
+    <section aria-labelledby="focus-heading" class="order-10 space-y-3">
+        <div class="flex flex-wrap items-end justify-between gap-3">
+            <div>
+                <h2 id="focus-heading" class="text-lg font-bold text-slate-900">Fokus Utama TL Teknik</h2>
+                <p class="text-xs text-slate-500">Tiga indikator memiliki makna berbeda: WO, status penyelesaian, dan antrean keputusan.</p>
+            </div>
+            <a href="{{ route('admin.reviews.index') }}" class="text-xs font-semibold text-blue-700 hover:underline">Buka antrean keputusan</a>
+        </div>
+        <div class="grid grid-cols-1 gap-3 md:grid-cols-3">
+            @foreach ($focusCards as $card)
+                <article class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                    <h3 class="text-xs font-bold uppercase tracking-wide text-slate-500">{{ $card['title'] }}</h3>
+                    <strong class="mt-2 block text-3xl font-black text-blue-700">{{ number_format($card['count'], 0, ',', '.') }}</strong>
+                    <p class="mt-2 text-xs leading-5 text-slate-500">{{ $card['note'] }}</p>
+                    <a href="{{ $card['url'] }}" class="mt-3 inline-block text-xs font-semibold text-blue-700 hover:underline">Lihat rincian →</a>
+                </article>
+            @endforeach
+        </div>
+    </section>
     {{-- NETWORK-INVENTORY-P3: BEGIN --}}
     @php
         $inventoryCards = [
@@ -160,7 +209,7 @@
         ];
     @endphp
 
-    <section aria-labelledby="inventory-heading" class="space-y-3">
+    <section aria-labelledby="inventory-heading" class="order-60 space-y-3">
         <div class="flex flex-wrap items-end justify-between gap-3">
             <div>
                 <h2 id="inventory-heading" class="text-lg font-bold text-slate-900">
@@ -229,7 +278,7 @@
     </section>
     {{-- NETWORK-INVENTORY-P3: END --}}
     {{-- JTM-DASHBOARD-V2C2 --}}
-    <section class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+    <section class="order-70 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
                 <h2 class="text-lg font-bold text-slate-900">
@@ -273,7 +322,7 @@
 
 
     {{-- 1. Monitoring harian --}}
-    <section aria-labelledby="monitor-heading" class="space-y-3">
+    <section aria-labelledby="monitor-heading" class="order-15 space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
                 <h2 id="monitor-heading" class="text-lg font-bold text-slate-900">Monitoring Harian</h2>
@@ -305,7 +354,7 @@
     </section>
 
     {{-- 2. Bidang: empat kartu ringkas, rincian hanya saat dipilih --}}
-    <section aria-labelledby="teams-heading" class="space-y-3">
+    <section aria-labelledby="teams-heading" class="order-20 space-y-3">
         <div>
             <h2 id="teams-heading" class="text-lg font-bold text-slate-900">Ringkasan Per Bidang</h2>
             <p class="text-xs text-slate-500">Pilih bidang untuk membuka popup. Detail penuh tersedia di halaman masing-masing.</p>
@@ -330,7 +379,7 @@
     </section>
 
     {{-- 3. Analitik: empat grafik dengan satu filter bersama --}}
-    <section aria-labelledby="trends-heading" class="space-y-3">
+    <section aria-labelledby="trends-heading" class="order-30 space-y-3">
         <div class="flex flex-wrap items-end justify-between gap-3">
             <div>
                 <h2 id="trends-heading" class="text-lg font-bold text-slate-900">Analitik &amp; Tren</h2>
@@ -398,7 +447,7 @@
     </section>
 
     {{-- 4. Apresiasi: tempat tampilan saja; tidak ada ranking, input, atau pemenang palsu --}}
-    <details class="group overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+    <details class="order-40 group overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
         <summary class="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-semibold text-slate-800 [&::-webkit-details-marker]:hidden">
             <span>Apresiasi bulanan - belum memiliki parameter penilaian</span>
             <span class="text-xs text-blue-700 group-open:hidden">Lihat rancangan +</span>

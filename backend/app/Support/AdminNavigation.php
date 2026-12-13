@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Models\WorkOrder;
+
 /**
  * Satu sumber navigasi Web Admin (desktop + mobile).
  * POSKO hanya satu item di sidebar; WO APKUK / PASILA / P0 / Kuota Shift
@@ -30,12 +32,12 @@ final class AdminNavigation
                     [
                         'label' => 'POSKO',
                         'route' => 'admin.work-orders.index',
-                        'active' => ['admin.work-orders.*', 'admin.pasila.*', 'admin.p0.*', 'admin.shift-quota.*'],
+                        'active' => self::workOrderActiveRoutes(WorkOrder::TEAM_POSKO),
                         'related_routes' => ['admin.pasila.index', 'admin.p0.index', 'admin.shift-quota.index'],
                         'icon' => 'PO',
                     ],
-                    ['label' => 'ROW', 'route' => 'admin.row.index', 'active' => 'admin.row.*', 'icon' => 'RW'],
-                    ['label' => 'HARSUS', 'route' => 'admin.harsus.index', 'active' => 'admin.harsus.*', 'icon' => 'HS'],
+                    ['label' => 'ROW', 'route' => 'admin.row.index', 'active' => self::workOrderActiveRoutes(WorkOrder::TEAM_ROW, 'admin.row.*'), 'icon' => 'RW'],
+                    ['label' => 'HARSUS', 'route' => 'admin.harsus.index', 'active' => self::workOrderActiveRoutes(WorkOrder::TEAM_HARSUS, 'admin.harsus.*'), 'icon' => 'HS'],
                     ['label' => 'INSPEKSI', 'route' => 'admin.inspeksi.index', 'active' => ['admin.inspeksi.index', 'admin.inspeksi.create', 'admin.inspeksi.show', 'admin.inspeksi.findings.*'], 'icon' => 'IN'],
                     ['label' => 'Antrean Temuan ACC', 'route' => 'admin.inspeksi.queue', 'active' => 'admin.inspeksi.queue', 'icon' => 'AT'],
                 ],
@@ -103,5 +105,33 @@ final class AdminNavigation
             ->unique()
             ->values()
             ->all();
+    }
+
+    /** @return array<int, string> */
+    private static function workOrderActiveRoutes(string $team, string ...$base): array
+    {
+        $routes = $base;
+        if ($team === WorkOrder::TEAM_POSKO) {
+            $routes = array_merge($routes, ['admin.pasila.*', 'admin.p0.*', 'admin.shift-quota.*']);
+        }
+
+        // Detail/edit WO memakai route generik. Resolusi aktif harus mengikuti WO
+        // yang sudah di-bind, bukan mengaktifkan POSKO untuk semua detail.
+        if (self::boundWorkOrderTeam() === $team) {
+            $routes = array_merge($routes, ['admin.work-orders.show', 'admin.work-orders.edit']);
+        }
+
+        return $routes;
+    }
+
+    private static function boundWorkOrderTeam(): ?string
+    {
+        if (! app()->bound('request')) {
+            return null;
+        }
+
+        $workOrder = request()->route('workOrder');
+
+        return $workOrder instanceof WorkOrder ? $workOrder->team_type : null;
     }
 }

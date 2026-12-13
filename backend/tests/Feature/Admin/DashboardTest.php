@@ -49,6 +49,7 @@ class DashboardTest extends TestCase
             ->assertOk()
             ->assertJsonPath('kpis.total', 0)
             ->assertJsonPath('kpis.active', 0)
+            ->assertJsonPath('kpis.work_today', 0)
             ->assertJsonPath('kpis.terlambat', 0)
             ->assertJsonCount(3, 'teamSummaries')
             ->assertJsonCount(1, 'poskoStatuses')
@@ -98,6 +99,7 @@ class DashboardTest extends TestCase
             $response
                 ->assertJsonPath('kpis.total', 4)
                 ->assertJsonPath('kpis.active', 3)
+                ->assertJsonPath('kpis.work_today', 4)
                 ->assertJsonPath('kpis.belum', 1)
                 ->assertJsonPath('kpis.dikerjakan', 1)
                 ->assertJsonPath('kpis.menunggu', 1)
@@ -115,6 +117,7 @@ class DashboardTest extends TestCase
 
             DB::table('work_orders')->where('id', $done->id)->update(['status' => WorkOrderStatus::Dibatalkan->value, 'completed_at' => null]);
             $this->actingAs($admin)->getJson('/admin/dashboard')
+                ->assertJsonPath('kpis.work_today', 3)
                 ->assertJsonPath('kpis.selesai_periode', 0)
                 ->assertJsonPath('statusGroups.batal', 1)
                 ->assertJsonPath('insights.charts.POSKO.total_second', 0);
@@ -136,11 +139,21 @@ class DashboardTest extends TestCase
         $this->actingAs($admin)->get('/admin/dashboard')
             ->assertOk()
             ->assertSee('Monitoring Harian')
+            ->assertSee('Header operasional', false)
+            ->assertSee('Fokus Utama TL Teknik')
+            ->assertSee('Pekerjaan hari ini')
+            ->assertSee('Pekerjaan belum selesai')
+            ->assertSee('Perlu keputusan')
             ->assertSee('Ringkasan Per Bidang')
             ->assertSee('Analitik &amp; Tren', false)
             ->assertSee('Apresiasi Bulanan')
             ->assertSee('data-dashboard-open=', false)
-            ->assertSee('<dialog', false);
+            ->assertSee('<dialog', false)
+            ->assertSee('class="order-10', false)
+            ->assertSee('class="order-15', false)
+            ->assertSee('class="order-20', false)
+            ->assertSee('class="order-30', false)
+            ->assertSee('class="order-60', false);
     }
 
     public function test_forwarded_work_is_separate_from_physical_completion_in_summaries_and_trends(): void

@@ -70,6 +70,18 @@ class DataQualityTest extends OperationsTestCase
         $this->page()->assertOk()->assertSee('Kualitas Data Operasional');
     }
 
+    public function test_stat_card_formats_raw_numbers_once_and_preserves_numeric_text(): void
+    {
+        $integer = view('components.admin.stat-card', ['label' => 'Laporan', 'value' => 4731])->render();
+        $decimal = view('components.admin.stat-card', ['label' => 'Rasio', 'value' => 12.5])->render();
+        $formattedText = view('components.admin.stat-card', ['label' => 'Tampilan', 'value' => '4.731'])->render();
+
+        $this->assertStringContainsString('4.731', $integer);
+        $this->assertStringContainsString('12,5', $decimal);
+        $this->assertStringContainsString('4.731', $formattedText);
+        $this->assertStringNotContainsString('4.731,0', $formattedText);
+    }
+
     public function test_apkuk_rows_are_classified_without_treating_need_zero_as_a_definite_error(): void
     {
         $eligible = $this->apkuk(['no_tiang' => 'T-ELIGIBLE']);

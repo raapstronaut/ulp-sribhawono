@@ -241,13 +241,21 @@ class WorkModulesTest extends FoundationTestCase
     {
         $row = $this->makeWorkOrder(['team_type' => WorkOrder::TEAM_ROW, 'work_type' => WorkOrder::TYPE_PANGKAS]);
 
-        $this->actingAs($this->admin)
+        $rowResponse = $this->actingAs($this->admin)
             ->get(route('admin.work-orders.show', $row))
             ->assertOk()
             ->assertSee(route('admin.row.index'), false)
             ->assertDontSee('Realisasi APKUK')
             ->assertSee('id="laporan"', false)
             ->assertSee('id="reschedule"', false);
+        $this->assertMatchesRegularExpression(
+            '/href="'.preg_quote(route('admin.row.index'), '/').'" class="sidebar-link[^>]*"[^>]*aria-current="page"/s',
+            $rowResponse->getContent(),
+        );
+        $this->assertDoesNotMatchRegularExpression(
+            '/href="'.preg_quote(route('admin.work-orders.index'), '/').'" class="sidebar-link[^>]*"[^>]*aria-current="page"/s',
+            $rowResponse->getContent(),
+        );
 
         $apkuk = $this->makeWorkOrder();
         $this->actingAs($this->admin)
@@ -255,6 +263,13 @@ class WorkModulesTest extends FoundationTestCase
             ->assertOk()
             ->assertSee(route('admin.work-orders.index'), false)
             ->assertSee('Realisasi APKUK');
+
+        $harsus = $this->makeWorkOrder(['team_type' => WorkOrder::TEAM_HARSUS, 'work_type' => WorkOrder::TYPE_PEKERJAAN_KHUSUS]);
+        $harsusResponse = $this->actingAs($this->admin)->get(route('admin.work-orders.show', $harsus))->assertOk();
+        $this->assertMatchesRegularExpression(
+            '/href="'.preg_quote(route('admin.harsus.index'), '/').'" class="sidebar-link[^>]*"[^>]*aria-current="page"/s',
+            $harsusResponse->getContent(),
+        );
     }
 
     public function test_admin_can_cancel_manual_row_and_harsus_but_not_escalation_or_system_work_orders(): void

@@ -17,7 +17,7 @@ class AdminNavigationPoskoTest extends TestCase
         $posko = $work['items'][0];
         $this->assertSame('admin.work-orders.index', $posko['route']);
         $this->assertSame([
-            'admin.work-orders.*', 'admin.pasila.*', 'admin.p0.*', 'admin.shift-quota.*',
+            'admin.pasila.*', 'admin.p0.*', 'admin.shift-quota.*',
         ], $posko['active']);
     }
 

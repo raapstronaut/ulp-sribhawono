@@ -71,6 +71,8 @@ jobs:
           DB_SSLMODE: require
           GOOGLE_SHEETS_SPREADSHEET_ID: ${{ secrets.SPS_GOOGLE_SHEETS_SPREADSHEET_ID }}
           GOOGLE_SHEETS_CREDENTIALS_BASE64: ${{ secrets.SPS_GOOGLE_SHEETS_CREDENTIALS_BASE64 }}
+          SPS_SYNC_ENABLED: 'true'
+          SPS_SYNC_REQUIRE_PREVIEW: 'true'
         run: |
           set -euo pipefail
 
@@ -206,6 +208,8 @@ jobs:
           DB_SSLMODE: require
           GOOGLE_SHEETS_SPREADSHEET_ID: ${{ secrets.SPS_GOOGLE_SHEETS_SPREADSHEET_ID }}
           GOOGLE_SHEETS_CREDENTIALS_BASE64: ${{ secrets.SPS_GOOGLE_SHEETS_CREDENTIALS_BASE64 }}
+          SPS_SYNC_ENABLED: 'true'
+          SPS_SYNC_REQUIRE_PREVIEW: 'true'
         shell: bash
         run: |
           set -euo pipefail

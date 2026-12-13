@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\ControlledSourceSync;
 use App\Console\Commands\Concerns\ReportsSyncResult;
+use App\Console\Commands\Concerns\RunsScheduledSyncWithPreview;
 use App\Models\SourceSyncRun;
 use App\Services\GoogleSheetValues;
 use App\Services\Sync\KeypointSyncDiff;
@@ -17,9 +18,11 @@ class SyncKeypoint extends Command
 {
     use ControlledSourceSync;
     use ReportsSyncResult;
+    use RunsScheduledSyncWithPreview;
 
     protected $signature = 'keypoint:sync
         {--dry-run : Periksa sumber dan identitas, tanpa menyimpan ke PostgreSQL}
+        {--scheduled : Jalur scheduler: dry-run lalu apply dengan fingerprint yang sama}
         {--preview= : Fingerprint preview dry-run yang disetujui; ditolak bila sumber, data PostgreSQL, dampak, atau kebijakan berubah}';
 
     protected $description = 'Sinkronisasi KEYPOINT_RAW MASTER_DATA ke tabel keypoints';
@@ -30,6 +33,10 @@ class SyncKeypoint extends Command
 
     public function handle(GoogleSheetValues $sheets, SourceSyncRunRecorder $runs): int
     {
+        if ($this->option('scheduled')) {
+            return $this->runScheduledSyncWithPreview('keypoint:sync');
+        }
+
         return $this->runControlled(SourceSyncRun::SOURCE_KEYPOINT, $runs, fn (bool $dryRun) => $this->sync($sheets, $dryRun));
     }
 

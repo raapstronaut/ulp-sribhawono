@@ -4,6 +4,7 @@ namespace App\Console\Commands;
 
 use App\Console\Commands\Concerns\ControlledSourceSync;
 use App\Console\Commands\Concerns\ReportsSyncResult;
+use App\Console\Commands\Concerns\RunsScheduledSyncWithPreview;
 use App\Models\SourceSyncRun;
 use App\Services\GoogleSheetValues;
 use App\Services\Sync\GangguanSourceIntegrity;
@@ -18,9 +19,11 @@ class SyncGangguanPusat extends Command
 {
     use ControlledSourceSync;
     use ReportsSyncResult;
+    use RunsScheduledSyncWithPreview;
 
     protected $signature = 'gangguan:sync
         {--dry-run : Periksa data tanpa menulis ke PostgreSQL}
+        {--scheduled : Jalur scheduler: dry-run lalu apply dengan fingerprint yang sama}
         {--preview= : Fingerprint preview dry-run yang disetujui; ditolak bila sumber, data PostgreSQL, dampak, atau kebijakan berubah}';
 
     protected $description = 'Sinkronkan gangguan PLN pusat dari Google Sheets ke PostgreSQL';
@@ -29,6 +32,10 @@ class SyncGangguanPusat extends Command
 
     public function handle(GoogleSheetValues $sheets, SourceSyncRunRecorder $runs): int
     {
+        if ($this->option('scheduled')) {
+            return $this->runScheduledSyncWithPreview('gangguan:sync');
+        }
+
         return $this->runControlled(SourceSyncRun::SOURCE_GANGGUAN, $runs, fn (bool $dryRun) => $this->sync($sheets, $dryRun));
     }
 

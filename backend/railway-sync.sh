@@ -9,6 +9,20 @@
 set -eu
 umask 077
 
+# Railway adalah jalur otomatis terpisah dari Laravel scheduler. Ia harus
+# diaktifkan eksplisit dan selalu memakai dry-run → fingerprint → apply.
+SPS_SYNC_ENABLED=${SPS_SYNC_ENABLED:-false}
+if [ "$SPS_SYNC_ENABLED" != "true" ]; then
+  echo 'SYNC_SUMMARY status=DISABLED exit=0 reason="SPS_SYNC_ENABLED bukan true; tidak ada command dijalankan."'
+  exit 0
+fi
+
+SPS_SYNC_REQUIRE_PREVIEW=${SPS_SYNC_REQUIRE_PREVIEW:-false}
+if [ "$SPS_SYNC_REQUIRE_PREVIEW" != "true" ]; then
+  echo 'SYNC_SUMMARY status=FAILED exit=1 reason="SPS_SYNC_REQUIRE_PREVIEW wajib true untuk jalur otomatis."' >&2
+  exit 1
+fi
+
 CREDENTIALS_FILE=/tmp/ulp-google-credentials.json
 SYNC_OUTPUT=/tmp/ulp-sync-output.txt
 
@@ -40,25 +54,50 @@ failed=0
 pending=0
 summary=""
 
-run_sync() {
+run_artisan() {
   rm -f "$SYNC_OUTPUT" "$SYNC_OUTPUT.code"
-  # stdout tetap tampil di log sekaligus disimpan untuk membaca status SYNC_RESULT;
-  # stderr tidak dialihkan. Exit code php disimpan karena pipa mengambil exit code tee.
-  { php artisan "$1" || echo "$?" > "$SYNC_OUTPUT.code"; } | tee "$SYNC_OUTPUT"
+  # stdout tetap tampil di log sekaligus disimpan; stderr tetap tampil di log runner.
+  { php artisan "$@" || echo "$?" > "$SYNC_OUTPUT.code"; } | tee "$SYNC_OUTPUT"
 
   code=0
   if [ -s "$SYNC_OUTPUT.code" ]; then
     code=$(cat "$SYNC_OUTPUT.code")
   fi
 
-  if [ "$code" -ne 0 ]; then
-    summary="$summary $1=FAILED(exit=$code)"
+  return "$code"
+}
+
+run_sync() {
+  name=$1
+  if ! run_artisan "$name" --dry-run; then
+    code=1
+    if [ -s "$SYNC_OUTPUT.code" ]; then
+      code=$(cat "$SYNC_OUTPUT.code")
+    fi
+    summary="$summary $name=FAILED_DRY_RUN(exit=$code)"
+    failed=1
+    return
+  fi
+
+  preview=$(grep -E '^PREVIEW_FINGERPRINT=[0-9a-f]{64}$' "$SYNC_OUTPUT" | tail -n 1 | cut -d= -f2)
+  if [ -z "$preview" ]; then
+    summary="$summary $name=FAILED_NO_PREVIEW"
+    failed=1
+    return
+  fi
+
+  if ! run_artisan "$name" "--preview=$preview"; then
+    code=1
+    if [ -s "$SYNC_OUTPUT.code" ]; then
+      code=$(cat "$SYNC_OUTPUT.code")
+    fi
+    summary="$summary $name=FAILED_APPLY(exit=$code)"
     failed=1
   elif grep -q '^SYNC_RESULT .* status=SUCCESS_WITH_PENDING_RECONCILIATION ' "$SYNC_OUTPUT"; then
-    summary="$summary $1=SUCCESS_WITH_PENDING_RECONCILIATION"
+    summary="$summary $name=SUCCESS_WITH_PENDING_RECONCILIATION"
     pending=1
   else
-    summary="$summary $1=OK"
+    summary="$summary $name=OK"
   fi
 }
 

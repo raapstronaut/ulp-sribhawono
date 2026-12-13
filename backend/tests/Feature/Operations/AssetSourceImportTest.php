@@ -334,7 +334,8 @@ class AssetSourceImportTest extends OperationsTestCase
     {
         Artisan::call('schedule:list');
         $schedule = Artisan::output();
-        $this->assertStringContainsString('apkuk:sync', $schedule, 'Daftar jadwal benar-benar terbaca.');
+        // Scheduler SPS default-off; bila diaktifkan, task-nya tetap bukan import source.
+        $this->assertStringNotContainsString('apkuk:sync', $schedule);
         $this->assertStringNotContainsString('sources:import', $schedule);
         $this->assertStringNotContainsString('sources:import', (string) file_get_contents(base_path('railway-sync.sh')));
 
