@@ -1,6 +1,6 @@
 # WP-02 — Siklus Operasional POSKO
 
-Status: implementasi lokal di branch `main`, 13 Desember 2026. Dokumen ini adalah handover teknis-operasional; bukan persetujuan PLN dan bukan bukti GO LIVE.
+Status: implementasi lokal di branch `main`; migration ledger diterapkan pada database development lokal 14 Desember 2026. Dokumen ini adalah handover teknis-operasional; bukan persetujuan PLN dan bukan bukti GO LIVE.
 
 ## Keputusan yang dipakai
 
@@ -18,7 +18,7 @@ Hari operasional tetap 08:00–08:00 WIB dengan A 08:00–16:00, B 16:00–00:00
 
 Per Posko dan shift, target rutin adalah enam slot. Carry-over reschedule efektif mendapat prioritas kuota, lalu generator mengisi slot kosong dengan kandidat valid. Run yang tidak menghasilkan kandidat dicatat sebagai `EMPTY`; run ulang setelah alokasi selesai dicatat sebagai `ALREADY_DONE`. Status `NOT_YET` dan `CUTOFF` dicatat tanpa menerbitkan WO.
 
-`apkuk_quota_ledger_entries` adalah migrasi aditif dan append-only. Event key unik membuat pencatatan retry aman. Kolom `counts_toward_routine` membedakan pemakaian enam slot dari pekerjaan manual/di luar kuota. Sampai migrasi diaktifkan pada lingkungan target, service tetap memakai allocation dan data WO legacy sebagai fallback baca.
+`apkuk_quota_ledger_entries` adalah migrasi aditif dan append-only. Event key unik membuat pencatatan retry aman. Kolom `counts_toward_routine` membedakan pemakaian enam slot dari pekerjaan manual/di luar kuota. Migration ini sudah diterapkan pada `ulp_sribhawono_dev`; ledger tetap kosong karena tidak ada backfill dan tidak ada ledger historis fiktif. Service tetap memakai allocation dan data WO legacy sebagai fallback baca untuk histori sebelum migration.
 
 ## Reschedule
 
@@ -39,11 +39,14 @@ Jika generator gagal, belum berjalan, atau cutoff tanpa run sukses untuk Posko, 
 
 ## Aktivasi dan batasan handover
 
-- Migrasi ledger **belum dijalankan** pada database dev bersama.
+- Migrasi ledger **sudah dijalankan** pada database development lokal `ulp_sribhawono_dev`; migration lain tidak dijalankan.
+- Tidak ada backfill dan ledger tetap kosong setelah penerapan; histori WO lama tetap dibaca melalui fallback legacy.
 - Flag generator dan opener tetap nonaktif di lingkungan lokal; scheduler tidak dijalankan selama pekerjaan ini.
 - Tidak ada sync/apply SPS, generator produksi, perubahan data bisnis, atau perubahan Flutter.
-- Sebelum aktivasi: review Rafi, migrasi terencana, snapshot/backup, uji restore, joint test Web Admin–Android, dan persetujuan aktivasi flag wajib selesai.
+- Sebelum aktivasi operasional/produksi: snapshot/checksum, uji restore environment target, smoke test, joint test Web Admin–Android, dan persetujuan aktivasi flag wajib selesai.
 
 ## Bukti pengujian lokal
 
-Targeted suite WP-02: **94 tests passed, 1.080 assertions**. Full backend regression: **982 tests passed, 9.438 assertions**. Cakupan meliputi generator, idempotensi, lock, cutoff, kuota manual, reschedule efektif, gate PASILA, opener, snapshot penutupan, dan kontrak API mobile. Verifikasi environment tetap menjadi gate terpisah.
+Targeted closeout suite WP-02: **169 tests passed, 2.133 assertions**. Smoke/render contract suite terisolasi: **103 tests passed, 1.381 assertions**. Full backend regression: **982 tests passed, 9.438 assertions**. Cakupan meliputi generator, idempotensi, lock, cutoff, kuota manual, reschedule efektif, gate PASILA, opener, snapshot penutupan, halaman Admin, dan kontrak API mobile. Tidak ada klaim concurrency PostgreSQL penuh atau kompatibilitas Android sebelum joint test.
+
+Post-migration PostgreSQL: migration tercatat pada batch 12, tidak ada migration pending, ledger memiliki 0 entry, dan checksum/jumlah tabel bisnis tidak berubah. Status WO tetap `DIBATALKAN=1`, `DITUGASKAN=3`; status PASILA tetap `DIBUKA=6`.

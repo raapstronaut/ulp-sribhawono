@@ -5,9 +5,9 @@
 | Disusun | 12 Desember 2026 |
 | Acuan | `FINAL_OPERATIONAL_BLUEPRINT.md` (aturan) dan `WORKFLOW_GAP_AUDIT.md` (gap, dengan ID seperti C5 atau H1) |
 | Target internal | GO LIVE 28 Desember 2026, sekitar 16 hari kalender dari tanggal penyusunan |
-| Status | WP-01 dan implementasi lokal WP-02 tersedia untuk review. Belum ada aktivasi produksi. |
+| Status | WP-01 dan WP-02 tersedia di `main`; migration ledger WP-02 sudah diterapkan pada database development lokal. Belum ada aktivasi produksi. |
 
-Checkpoint kerja saat ini: branch `main`; WP-01 dan WP-02 telah diimplementasikan lokal untuk review. Tidak ada migrasi, generator, sync/apply, scheduler, atau perubahan data bisnis yang dijalankan pada environment bersama. Target 28 Desember tetap target internal, bukan jaminan GO LIVE.
+Checkpoint kerja saat ini: branch `main`; WP-01 dan WP-02 telah diimplementasikan lokal. Hanya migration ledger WP-02 yang disetujui dan diterapkan pada database development lokal; tidak ada migration production/Neon, generator, sync/apply, scheduler, atau perubahan data bisnis yang dijalankan. Target 28 Desember tetap target internal, bukan jaminan GO LIVE.
 
 ## 0. Penilaian jujur terhadap target 28 Desember
 
@@ -219,8 +219,10 @@ WP-01 → (D-01 sampai D-04 dijawab) → WP-02 → WP-03 → WP-04, dengan WP-10
 
 Setelah GO LIVE: WP-06 → WP-05 (setelah D-06) → WP-07 → WP-08 → WP-09.
 
-## WP-02 handoff update (13 Desember 2026)
+## WP-02 final checkpoint (14 Desember 2026)
 
-WP-02 telah diimplementasikan secara lokal untuk review. D-01, D-02, D-03, D-04, dan D-10 dipakai sebagai keputusan pengembangan pada branch ini: reschedule baru efektif langsung, ledger kuota bersifat append-only, WO manual berada di luar kuota, cutoff generator adalah dua jam sebelum akhir shift, dan `SELESAI_DITERUSKAN` dipertahankan untuk limpahan utama.
+WP-02 telah diimplementasikan pada `main` dan migration ledger telah diterapkan secara terkontrol pada `ulp_sribhawono_dev`. D-01, D-02, D-03, D-04, dan D-10 dipakai sebagai keputusan pengembangan pada branch ini: reschedule baru efektif langsung, ledger kuota bersifat append-only, WO manual berada di luar kuota, cutoff generator adalah dua jam sebelum akhir shift, dan `SELESAI_DITERUSKAN` dipertahankan untuk limpahan utama.
 
-Implementasi tidak berarti paket siap produksi. Migrasi ledger, aktivasi flag, scheduler, snapshot/backup, restore test, keputusan data historis, dan joint test Android tetap menjadi prasyarat GO LIVE. Handover: `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` dan `docs/MOBILE_HANDOVER_WP02.md`.
+Post-check: migration tidak memiliki pending lain, ledger kosong, dan checksum/jumlah tabel bisnis tidak berubah. Smoke/render contract terisolasi lulus 103/103 test dengan 1.381 assertion. Smoke render langsung pada server PostgreSQL tidak dijalankan karena tidak ada server existing yang aman tanpa membuat port baru; statusnya UNVERIFIED. Tidak ada klaim concurrency PostgreSQL penuh.
+
+Implementasi dan migration development tidak berarti paket siap produksi. Aktivasi flag, scheduler, snapshot/restore test, keputusan data historis, smoke test environment target, dan joint test Android tetap menjadi prasyarat GO LIVE. Handover: `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` dan `docs/MOBILE_HANDOVER_WP02.md`.
