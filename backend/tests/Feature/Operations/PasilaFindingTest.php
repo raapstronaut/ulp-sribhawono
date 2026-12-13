@@ -64,6 +64,7 @@ class PasilaFindingTest extends OperationsTestCase
         ReferenceCode::create(['category' => ReferenceCode::CATEGORY_PASILA_FINDING, 'code' => 'ISOLATOR_RETAK', 'label' => 'Isolator retak']);
         ReferenceCode::create(['category' => ReferenceCode::CATEGORY_PASILA_FINDING, 'code' => 'KODE_LAMA', 'label' => 'Kode nonaktif', 'is_active' => false]);
 
+        $this->seedGeneratorReadinessForCurrentShift();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
         $this->pugungSession = PasilaSession::query()->where('posko_id', $this->posko->id)->sole();
         $this->pugungAccount = $this->fieldAccount($this->poskoTeam, 'posko_pugung_app');
@@ -104,7 +105,7 @@ class PasilaFindingTest extends OperationsTestCase
         $this->assertSame(PasilaSession::PATROL_ADA_TEMUAN, $this->pugungSession->refresh()->patrolStatus());
 
         // PASILA tidak menyentuh WO APKUK, kuota, maupun P0.
-        $this->assertSame([0, 0], [DB::table('work_orders')->count(), DB::table('apkuk_shift_allocations')->count()]);
+        $this->assertSame([0, 3], [DB::table('work_orders')->count(), DB::table('apkuk_shift_allocations')->count()]);
 
         $this->api($this->pugungAccount)->getJson("/api/v1/mobile/pasila/{$this->pugungSession->id}")
             ->assertOk()

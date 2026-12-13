@@ -65,6 +65,10 @@ class GenerateApkukShiftWorkOrders extends Command
             }
         }
 
-        return $run->status === ApkukGenerationRun::STATUS_COMPLETED ? self::SUCCESS : self::FAILURE;
+        return in_array($run->status, [
+            ApkukGenerationRun::STATUS_COMPLETED,
+            ApkukGenerationRun::STATUS_COMPLETED_EMPTY,
+            ApkukGenerationRun::STATUS_ALREADY_DONE,
+        ], true) ? self::SUCCESS : self::FAILURE;
     }
 }

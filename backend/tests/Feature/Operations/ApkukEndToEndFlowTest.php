@@ -4,6 +4,7 @@ namespace Tests\Feature\Operations;
 
 use App\Enums\WorkOrderStatus;
 use App\Models\WorkOrder;
+use App\Models\WorkOrderReschedule;
 use App\Models\WorkOrderReport;
 use App\Models\WorkOrderStatusLog;
 use Illuminate\Support\Facades\DB;
@@ -168,11 +169,8 @@ class ApkukEndToEndFlowTest extends OperationsTestCase
         $this->postJson("/api/v1/mobile/work-orders/{$wo->id}/reschedules", [
             'client_request_id' => 'rs-1', 'reason_code' => 'CUACA', 'note' => 'Hujan deras sejak pagi', 'proposed_work_date' => '2026-10-29', 'proposed_shift_code' => 'A',
         ])->assertCreated();
-        $this->assertSame(WorkOrderStatus::RescheduleDiajukan, $wo->refresh()->status);
+        $this->assertSame(WorkOrderStatus::DijadwalkanUlang, $wo->refresh()->status);
 
-        $reschedule = $wo->reschedules()->sole();
-        auth()->forgetGuards();
-        $this->actingAs($this->admin)->post(route('admin.reviews.reschedules.approve', $reschedule))->assertSessionHasNoErrors();
         $wo->refresh();
         $this->assertSame(WorkOrderStatus::DijadwalkanUlang, $wo->status);
         $this->assertSame('2026-10-29', $wo->work_date->toDateString());
@@ -185,10 +183,8 @@ class ApkukEndToEndFlowTest extends OperationsTestCase
             'client_request_id' => 'rs-2', 'reason_code' => 'CUACA', 'note' => 'Masih hujan', 'proposed_work_date' => '2026-10-30', 'proposed_shift_code' => 'B',
         ])->assertCreated();
         auth()->forgetGuards();
-        $second = $wo->reschedules()->where('status', 'MENUNGGU_ACC')->sole();
-        $this->actingAs($this->admin)->post(route('admin.reviews.reschedules.reject', $second), ['review_note' => 'Tetap dikerjakan sesuai jadwal'])->assertSessionHasNoErrors();
-        $this->assertSame(WorkOrderStatus::Ditugaskan, $wo->refresh()->status);
-        $this->assertSame('2026-10-29', $wo->work_date->toDateString());
+        $this->assertSame(2, $wo->reschedules()->where('status', WorkOrderReschedule::STATUS_EFEKTIF)->count());
+        $this->assertSame('2026-10-30', $wo->refresh()->work_date->toDateString());
     }
 
     public function test_admin_schedule_edit_requires_reason_and_records_before_after(): void

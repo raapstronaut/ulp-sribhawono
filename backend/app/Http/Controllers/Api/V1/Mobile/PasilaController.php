@@ -13,6 +13,7 @@ use App\Models\WorkOrder;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\Pasila\PasilaFindingService;
 use App\Services\Pasila\PasilaCrewReportReview;
+use App\Services\Pasila\PasilaReadinessGate;
 use App\Services\ShiftService;
 use App\Services\Work\FieldWorkScope;
 use App\Services\Work\MediaStore;
@@ -31,7 +32,7 @@ use Illuminate\Validation\ValidationException;
  */
 class PasilaController extends Controller
 {
-    public function index(Request $request, ShiftService $shifts): JsonResponse
+    public function index(Request $request, ShiftService $shifts, PasilaReadinessGate $readiness): JsonResponse
     {
         $team = $this->poskoTeam($request);
         $current = $shifts->instanceAt();
@@ -39,25 +40,25 @@ class PasilaController extends Controller
             ->where('posko_id', $team->posko_id)
             ->join('shift_instances as s', 's.id', '=', 'pasila_sessions.shift_instance_id')
             ->select('pasila_sessions.*')
-            ->with(['shiftInstance', 'penyulang', 'nilReport', 'closure'])
+            ->with(['shiftInstance', 'posko', 'penyulang', 'nilReport', 'closure'])
             ->withCount('findings')
             ->orderByDesc('s.starts_at')
             ->paginate(30);
 
         return response()->json([
-            'data' => $page->getCollection()->map(fn (PasilaSession $session) => $this->sessionSummary($session, $current))->all(),
+            'data' => $page->getCollection()->map(fn (PasilaSession $session) => $this->sessionSummary($session, $current, $readiness))->all(),
             'meta' => ['page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'server_time' => now()->toIso8601String()],
         ]);
     }
 
-    public function show(Request $request, string $pasilaSession, ShiftService $shifts, PasilaCrewReportReview $reviewer): JsonResponse
+    public function show(Request $request, string $pasilaSession, ShiftService $shifts, PasilaCrewReportReview $reviewer, PasilaReadinessGate $readiness): JsonResponse
     {
         $team = $this->poskoTeam($request);
-        $session = $this->scoped($pasilaSession, $team)->load(['shiftInstance', 'penyulang', 'nilReport.personnel', 'closure'])->loadCount('findings');
+        $session = $this->scoped($pasilaSession, $team)->load(['shiftInstance', 'posko', 'penyulang', 'nilReport.personnel', 'closure'])->loadCount('findings');
         $findings = $session->findings()->with(['personnel', 'media'])->orderBy('sequence')->get();
 
         return response()->json([
-            'data' => $this->sessionSummary($session, $shifts->instanceAt()) + [
+            'data' => $this->sessionSummary($session, $shifts->instanceAt(), $readiness) + [
                 // Pilihan Section temuan: hanya Section terverifikasi milik Posko ini (bisa beberapa penyulang).
                 'sections' => array_map(fn (array $entry) => ['section' => $entry['section'], 'penyulang' => $entry['penyulang']], SectionPoskoMap::load()->sectionsForPosko($team->posko_id)),
                 'finding_codes' => ReferenceCode::query()->activeFor(ReferenceCode::CATEGORY_PASILA_FINDING, WorkOrder::TEAM_POSKO)->get(['code', 'label'])
@@ -168,7 +169,7 @@ class PasilaController extends Controller
         ], 201);
     }
 
-    public function close(Request $request, string $pasilaSession, PasilaFindingService $service, ShiftService $shifts): JsonResponse
+    public function close(Request $request, string $pasilaSession, PasilaFindingService $service, ShiftService $shifts, PasilaReadinessGate $readiness): JsonResponse
     {
         $team = $this->poskoTeam($request);
         $session = $this->scoped($pasilaSession, $team);
@@ -184,7 +185,7 @@ class PasilaController extends Controller
         ]);
 
         $closure = $service->close($session, $request->user(), $data);
-        $session = $session->fresh(['shiftInstance', 'penyulang', 'nilReport', 'closure'])->loadCount('findings');
+        $session = $session->fresh(['shiftInstance', 'posko', 'penyulang', 'nilReport', 'closure'])->loadCount('findings');
         $snapshot = $closure->snapshot;
         // Peringatan tidak memblokir penutupan; kewajiban tetap berjalan terpisah.
         $warnings = array_filter([
@@ -193,7 +194,7 @@ class PasilaController extends Controller
         ]);
 
         return response()->json([
-            'data' => $this->sessionSummary($session, $shifts->instanceAt()),
+            'data' => $this->sessionSummary($session, $shifts->instanceAt(), $readiness),
             // Selalu objek JSON ({} bila tanpa peringatan), bukan array kosong.
             'meta' => ['server_time' => now()->toIso8601String(), 'idempotent_replay' => ! $closure->wasRecentlyCreated, 'warnings' => (object) $warnings],
         ], 201);
@@ -260,7 +261,7 @@ class PasilaController extends Controller
      * @param  array{operational_date: string, code: string}  $current
      * @return array<string, mixed>
      */
-    private function sessionSummary(PasilaSession $session, array $current): array
+    private function sessionSummary(PasilaSession $session, array $current, PasilaReadinessGate $readiness): array
     {
         $shift = $session->shiftInstance;
 
@@ -276,6 +277,7 @@ class PasilaController extends Controller
             'section_status' => $session->section_status,
             'section' => $session->hasSection() ? ['section' => $session->section_name, 'penyulang' => $session->penyulang?->kode_penyulang] : null,
             'patrol_status' => $session->patrolStatus(),
+            'readiness' => $readiness->assess($shift, $session->posko),
             'finding_count' => (int) ($session->findings_count ?? $session->findings()->count()),
             'closure' => ($closure = $session->relationLoaded('closure') ? $session->closure : $session->closure()->first()) ? [
                 'outcome' => $closure->outcome,

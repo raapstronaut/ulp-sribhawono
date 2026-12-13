@@ -48,6 +48,7 @@ class PasilaFindingReconciliationApiTest extends OperationsTestCase
             DB::table('section_pic_source_rows')->insert(['penyulang_raw' => $p, 'pemutus_raw' => $s, 'posko_pic_raw' => $k, 'source_row_number' => $i + 2, 'created_at' => now(), 'updated_at' => now()]);
         }
         ReferenceCode::create(['category' => ReferenceCode::CATEGORY_PASILA_FINDING, 'code' => 'POHON_DEKAT_JTM', 'label' => 'Pohon dekat JTM']);
+        $this->seedGeneratorReadinessForCurrentShift();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
         $this->session = PasilaSession::query()->where('posko_id', $this->posko->id)->sole();
         $this->otherPoskoSession = PasilaSession::query()->where('posko_id', $other->id)->sole();
@@ -215,6 +216,7 @@ class PasilaFindingReconciliationApiTest extends OperationsTestCase
         // Sesi lain milik Posko yang sama: shift berikutnya dibuka lewat opener yang ada.
         $this->travelTo(Carbon::create(2026, 10, 29, 17, 0, 0, ShiftService::TIMEZONE));
         config(['pasila.opener.enabled' => true]);
+        $this->seedGeneratorReadinessForCurrentShift();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
         config(['pasila.opener.enabled' => false]);
         $previousSession = PasilaSession::query()->where('posko_id', $this->posko->id)->whereKeyNot($this->session->id)->sole();

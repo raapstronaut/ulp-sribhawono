@@ -16,6 +16,7 @@ use App\Services\Apkuk\Generation\ApkukShiftQuota;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\Pasila\P0Service;
 use App\Services\Pasila\PasilaSectionService;
+use App\Services\Pasila\PasilaReadinessGate;
 use App\Services\Pasila\PasilaShiftOpener;
 use App\Services\Pasila\PoskoCrewPreview;
 use App\Services\Pasila\PasilaCrewReportReview;
@@ -45,7 +46,7 @@ class PasilaController extends Controller
     /** Batas baris daftar sesi yang belum ditutup setelah shift berakhir (terlama lebih dulu). */
     public const UNCLOSED_LIMIT = 50;
 
-    public function index(Request $request, ShiftService $shifts, PasilaShiftOpener $opener, DataLoader $load): View
+    public function index(Request $request, ShiftService $shifts, PasilaShiftOpener $opener, PasilaReadinessGate $readinessGate, DataLoader $load): View
     {
         $context = $this->shiftContext($request, $shifts);
         $poskoId = QueryInput::uuid($request, 'posko_id');
@@ -94,7 +95,7 @@ class PasilaController extends Controller
 
         $rows = $poskos
             ->when($poskoId !== '', fn ($collection) => $collection->where('id', $poskoId))
-            ->map(function (Posko $posko) use ($progressRows, $pendingReschedules, $sessions, $map): array {
+            ->map(function (Posko $posko) use ($progressRows, $pendingReschedules, $sessions, $map, $context, $readinessGate): array {
                 $statusRows = $progressRows->where('posko_id', $posko->id);
                 $session = $sessions->get($posko->id);
 
@@ -107,6 +108,12 @@ class PasilaController extends Controller
                     'selesai' => (int) $statusRows->filter(fn ($row) => $row->status === WorkOrderStatus::Selesai)->sum('total'),
                     'aktif' => (int) $statusRows->filter(fn ($row) => $row->status->isActive())->sum('total'),
                     'reschedule' => (int) ($pendingReschedules[$posko->id] ?? 0),
+                    'readiness' => $context['instance'] ? $readinessGate->assess($context['instance'], $posko) : [
+                        'ready' => false,
+                        'status' => PasilaReadinessGate::WAITING_GENERATOR,
+                        'label' => 'PASILA belum tersedia',
+                        'reason' => 'Menunggu penerbitan WO.',
+                    ],
                 ];
             })
             ->values();
@@ -221,7 +228,9 @@ class PasilaController extends Controller
         $redirect = redirect()->route('admin.pasila.index', ['work_date' => $current['operational_date'], 'shift_code' => $current['code']]);
 
         if ($result['status'] !== 'COMPLETED') {
-            return $redirect->withErrors(['opener' => $result['message']]);
+            $detail = collect($result['blocked'] ?? [])->map(fn (array $row) => $row['posko'].': '.$row['reason'])->implode(' | ');
+
+            return $redirect->withErrors(['opener' => trim(($result['message'] ?? 'PASILA belum tersedia.').' '.$detail)]);
         }
 
         return $redirect->with('flash', count($result['created']) > 0
@@ -263,6 +272,7 @@ class PasilaController extends Controller
             // Fase shift terhadap sekarang: BELUM_MULAI | BERJALAN | BERAKHIR.
             'phase' => $now->lt($window['start']) ? 'BELUM_MULAI' : ($now->lt($window['end']) ? 'BERJALAN' : 'BERAKHIR'),
             'window' => $window,
+            'instance' => ShiftInstance::query()->whereDate('operational_date', $workDate)->where('shift_code', $shiftCode)->first(),
         ];
     }
 

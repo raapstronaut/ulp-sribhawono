@@ -7,7 +7,8 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Pengajuan reschedule dari petugas: alasan dropdown + catatan wajib, lalu ACC Admin.
+ * Reschedule dari petugas: pengajuan yang valid langsung efektif pada WP-02. Status MENUNGGU_ACC
+ * tetap dibaca untuk histori legacy dan masih dapat diputuskan Admin.
  */
 class WorkOrderReschedule extends Model
 {
@@ -15,6 +16,9 @@ class WorkOrderReschedule extends Model
 
     public const STATUS_MENUNGGU_ACC = 'MENUNGGU_ACC';
     public const STATUS_DISETUJUI = 'DISETUJUI';
+
+    /** Status baru: jadwal tujuan efektif sejak request petugas berhasil disimpan. */
+    public const STATUS_EFEKTIF = 'EFEKTIF';
     public const STATUS_DITOLAK = 'DITOLAK';
 
     protected $fillable = [
@@ -41,6 +45,23 @@ class WorkOrderReschedule extends Model
             'proposed_work_date' => 'date',
             'reviewed_at' => 'datetime',
         ];
+    }
+
+    /** @return array<int, string> */
+    public static function effectiveStatuses(): array
+    {
+        return [self::STATUS_EFEKTIF, self::STATUS_DISETUJUI];
+    }
+
+    public function statusLabel(): string
+    {
+        return match ($this->status) {
+            self::STATUS_EFEKTIF => 'Efektif langsung',
+            self::STATUS_DISETUJUI => 'Disetujui (legacy)',
+            self::STATUS_MENUNGGU_ACC => 'Menunggu review legacy',
+            self::STATUS_DITOLAK => 'Ditolak',
+            default => $this->status,
+        };
     }
 
     public function workOrder(): BelongsTo

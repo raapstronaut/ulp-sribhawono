@@ -109,7 +109,7 @@
 
     @if ($show['reschedules'])
         <div @if ($activeCategory !== 'reschedules') hidden @endif>
-        <x-admin.panel flush title="Pengajuan reschedule" description="ACC memindahkan jadwal WO; Tolak mempertahankan jadwal/status sesuai alur sebelumnya.">
+        <x-admin.panel flush title="Pengajuan reschedule legacy" description="Reschedule mobile baru efektif langsung setelah validasi server. Antrean ini hanya berisi pengajuan legacy yang masih MENUNGGU_ACC.">
             @if ($load->failed('reschedules'))
                 <x-admin.error-state />
             @elseif ($reschedules->isEmpty())

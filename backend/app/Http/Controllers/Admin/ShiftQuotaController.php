@@ -45,35 +45,42 @@ class ShiftQuotaController extends Controller
             ->map(function (Posko $posko) use ($scheduled, $allocations, $territory): array {
                 $carry = $scheduled[$posko->id]['carry_over'] ?? collect();
                 $existing = $scheduled[$posko->id]['existing'] ?? collect();
+                $manual = $scheduled[$posko->id]['manual'] ?? collect();
+                $outsideQuota = $scheduled[$posko->id]['outside_quota'] ?? collect();
                 $generated = $existing->whereNotNull('generation_run_id');
-                $total = $carry->count() + $existing->count();
-                $overload = max(0, $total - ApkukShiftQuota::TARGET_PER_SHIFT);
+                $routineTotal = $carry->count() + $existing->count();
+                $total = $routineTotal + $manual->count();
+                $overload = max(0, $routineTotal - ApkukShiftQuota::TARGET_PER_SHIFT);
                 $allocation = $allocations->get($posko->id);
-                $open = max(0, ApkukShiftQuota::TARGET_PER_SHIFT - $total);
+                $open = max(0, ApkukShiftQuota::TARGET_PER_SHIFT - $routineTotal);
                 $available = is_array($territory) ? ($territory['mapped_by_posko'][$posko->id] ?? 0) : null;
 
                 return [
                     'posko' => $posko,
                     'carry_over' => $carry,
-                    'manual' => $existing->whereNull('generation_run_id'),
+                    'reschedule' => $carry,
+                    'manual' => $manual,
+                    'outside_quota' => $outsideQuota,
                     'generated' => $generated,
+                    'routine_total' => $routineTotal,
                     'total' => $total,
                     'open_slots' => $open,
                     'available_candidates' => $available,
                     // Alasan patokan belum terpenuhi, dari data nyata; tidak ada pengisian otomatis.
                     'quota_reason' => match (true) {
-                        $open === 0 => 'Patokan terpenuhi.',
+                        $open === 0 => 'Slot rutin terpenuhi; WO manual tetap di luar kuota.',
                         $available === null => 'Kandidat tidak dapat dihitung saat ini.',
                         $available === 0 => 'Tidak ada kandidat APKUK valid yang terpetakan ke POSKO ini.',
                         $available < $open => "Kandidat terpetakan hanya {$available}, kurang dari sisa slot {$open}. Generator otomatis nonaktif.",
-                        default => "{$available} kandidat terpetakan tersedia. Generator otomatis nonaktif; terbitkan lewat WO manual.",
+                        default => "{$available} kandidat terpetakan tersedia untuk {$open} slot rutin.",
                     },
                     'overload' => $overload,
                     // WO non-limpahan dibatasi enam, jadi kelebihan yang sah tidak pernah melebihi jumlah limpahan.
                     'overload_from_carry_over' => $overload <= $carry->count(),
                     'allocation' => $allocation,
-                    // Selisih WO nyata sekarang terhadap angka beku alokasi (WO manual, limpahan, pembatalan setelah generate).
-                    'allocation_drift' => $allocation ? $total - $allocation->total_count : null,
+                    // Selisih slot rutin nyata sekarang terhadap angka beku alokasi.
+                    'allocation_drift' => $allocation ? $routineTotal - $allocation->total_count : null,
+                    'late_reschedule' => $allocation ? max(0, $carry->count() - (int) $allocation->carry_over_count) : 0,
                 ];
             });
 
@@ -104,6 +111,7 @@ class ShiftQuotaController extends Controller
             'code' => $code,
             'shift' => $shifts->describe($code),
             'window' => $window,
+            'generatorSchedule' => $shifts->generatorWindow($date, $code),
             'isCurrent' => $date === $current['operational_date'] && $code === $current['code'],
             'shiftOptions' => collect($shifts->codes())->mapWithKeys(fn ($c) => [$c => 'Shift '.$c.' ('.$shifts->describe($c)['time'].')'])->all(),
             'rows' => $rows,
@@ -133,13 +141,17 @@ class ShiftQuotaController extends Controller
             ApkukGenerationRun::STATUS_COMPLETED => $run->isPreview()
                 ? 'Pratinjau selesai. Tidak ada WO yang dibuat.'
                 : 'Generate selesai: '.collect($run->summary)->sum(fn ($row) => count($row['created'] ?? [])).' WO baru dibuat.',
+            ApkukGenerationRun::STATUS_COMPLETED_EMPTY => 'Generator selesai tanpa kandidat valid yang dapat diterbitkan.',
+            ApkukGenerationRun::STATUS_ALREADY_DONE => 'Run shift ini sudah selesai; tidak ada batch tambahan.',
+            ApkukGenerationRun::STATUS_NOT_YET => 'Belum waktunya penerbitan WO otomatis.',
+            ApkukGenerationRun::STATUS_CUTOFF => 'Batas catch-up sudah terlewati; tidak ada WO otomatis diterbitkan.',
             ApkukGenerationRun::STATUS_REFUSED => 'Ditolak pengaman: '.$run->message,
             default => 'Eksekusi gagal: '.$run->message,
         };
 
         $redirect = redirect()->route('admin.shift-quota.index', ['operational_date' => $data['operational_date'], 'shift_code' => $data['shift_code']]);
 
-        return $run->status === ApkukGenerationRun::STATUS_COMPLETED
+        return in_array($run->status, [ApkukGenerationRun::STATUS_COMPLETED, ApkukGenerationRun::STATUS_COMPLETED_EMPTY, ApkukGenerationRun::STATUS_ALREADY_DONE], true)
             ? $redirect->with('flash', $message)
             : $redirect->withErrors(['generator' => $message]);
     }

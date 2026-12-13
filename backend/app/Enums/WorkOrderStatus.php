@@ -52,8 +52,18 @@ enum WorkOrderStatus: string
     public function allowedTransitions(): array
     {
         return match ($this) {
-            self::Ditugaskan, self::DijadwalkanUlang => [
+            self::Ditugaskan => [
                 self::Dikerjakan,
+                self::Selesai,
+                self::MenungguVerifikasi,
+                self::RescheduleDiajukan,
+                self::DijadwalkanUlang,
+                self::SelesaiDiteruskan,
+                self::Dibatalkan,
+            ],
+            self::DijadwalkanUlang => [
+                self::Dikerjakan,
+                self::DijadwalkanUlang,
                 self::Selesai,
                 self::MenungguVerifikasi,
                 self::RescheduleDiajukan,
@@ -64,6 +74,7 @@ enum WorkOrderStatus: string
                 self::Selesai,
                 self::MenungguVerifikasi,
                 self::RescheduleDiajukan,
+                self::DijadwalkanUlang,
                 self::SelesaiDiteruskan,
                 self::Dibatalkan,
             ],

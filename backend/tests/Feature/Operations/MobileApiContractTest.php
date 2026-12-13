@@ -3,6 +3,8 @@
 namespace Tests\Feature\Operations;
 
 use App\Models\FieldTeam;
+use App\Models\ApkukGenerationRun;
+use App\Models\ApkukShiftAllocation;
 use App\Models\PasilaFinding;
 use App\Models\PasilaSession;
 use App\Models\Posko;
@@ -28,7 +30,7 @@ class MobileApiContractTest extends OperationsTestCase
 
     private const SESSION_SUMMARY = [
         'id', 'code', 'operational_date', 'shift_code', 'starts_at', 'ends_at', 'is_current', 'status', 'section_status',
-        'section', 'patrol_status', 'finding_count', 'closure',
+        'section', 'patrol_status', 'finding_count', 'closure', 'readiness',
     ];
 
     private const NOT_FOUND_SESSION = ['message' => 'Sesi PASILA tidak ditemukan untuk Posko tim ini.'];
@@ -51,10 +53,45 @@ class MobileApiContractTest extends OperationsTestCase
             DB::table('section_pic_source_rows')->insert(['penyulang_raw' => $p, 'pemutus_raw' => $s, 'posko_pic_raw' => $k, 'source_row_number' => $i + 2, 'created_at' => now(), 'updated_at' => now()]);
         }
         ReferenceCode::create(['category' => ReferenceCode::CATEGORY_PASILA_FINDING, 'code' => 'POHON_DEKAT_JTM', 'label' => 'Pohon dekat JTM']);
+        $this->seedGeneratorReadiness();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
         $this->session = PasilaSession::query()->where('posko_id', $this->posko->id)->sole();
         $this->otherSession = PasilaSession::query()->where('posko_id', $other->id)->sole();
         $this->account = $this->fieldAccount($this->poskoTeam, 'posko_pugung_app');
+    }
+
+    private function seedGeneratorReadiness(): void
+    {
+        $shifts = app(\App\Services\ShiftService::class);
+        $current = $shifts->instanceAt();
+        $shift = \App\Models\ShiftInstance::ensure($shifts, $current['operational_date'], $current['code']);
+        $run = ApkukGenerationRun::create([
+            'shift_instance_id' => $shift->id,
+            'mode' => ApkukGenerationRun::MODE_GENERATE,
+            'status' => ApkukGenerationRun::STATUS_COMPLETED_EMPTY,
+            'trigger' => ApkukGenerationRun::TRIGGER_CLI,
+            'strategy' => 'TEST',
+            'strategy_version' => 'TEST-1',
+            'is_machine_learning' => false,
+            'app_environment' => 'testing',
+            'started_at' => now(),
+            'finished_at' => now(),
+        ]);
+        foreach (Posko::query()->where('is_active', true)->get() as $posko) {
+            ApkukShiftAllocation::create([
+                'shift_instance_id' => $shift->id,
+                'posko_id' => $posko->id,
+                'generation_run_id' => $run->id,
+                'target_count' => 6,
+                'carry_over_count' => 0,
+                'existing_count' => 0,
+                'generated_count' => 0,
+                'total_count' => 0,
+                'shortfall_count' => 6,
+                'overload_count' => 0,
+                'generated_at' => now(),
+            ]);
+        }
     }
 
     public function test_login_me_logout_and_error_envelopes(): void
@@ -117,7 +154,7 @@ class MobileApiContractTest extends OperationsTestCase
 
         $this->api()->postJson("/api/v1/mobile/work-orders/{$later->id}/reschedules", [
             'client_request_id' => 'rs-1', 'reason_code' => 'CUACA', 'note' => 'Hujan deras, jalan licin', 'proposed_work_date' => '2026-10-28', 'proposed_shift_code' => 'B',
-        ])->assertCreated()->assertJsonStructure(['data' => ['reschedule_id', 'status'], 'meta' => ['server_time', 'idempotent_replay']])->assertJsonPath('data.status', 'MENUNGGU_ACC');
+        ])->assertCreated()->assertJsonStructure(['data' => ['reschedule_id', 'status'], 'meta' => ['server_time', 'idempotent_replay']])->assertJsonPath('data.status', 'EFEKTIF');
 
         $this->api()->getJson('/api/v1/mobile/work-feed?scope=history')->assertOk()->assertJsonPath('meta.scope', 'history')->assertJsonPath('data.0.code', $done->code);
         $this->api()->getJson('/api/v1/mobile/work-orders/00000000-0000-0000-0000-000000000000')->assertNotFound()->assertExactJson(['message' => 'WO tidak ditemukan.']);

@@ -3,6 +3,8 @@
 namespace App\Services\Apkuk\Generation;
 
 use App\Enums\WorkOrderStatus;
+use App\Models\ApkukQuotaLedgerEntry;
+use App\Models\ApkukShiftAllocation;
 use App\Models\Posko;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderReschedule;
@@ -11,6 +13,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -19,11 +22,9 @@ use Illuminate\Validation\ValidationException;
  * - Limpahan sah: WO yang jadwalnya saat ini adalah shift ini karena reschedule DISETUJUI
  *   (approveReschedule memindahkan work_date/shift_code WO yang sama; ID dan histori tetap).
  *   WO yang sekadar belum selesai tetap berada di shift asalnya, sehingga tidak terhitung.
- * - WO lain yang sudah terjadwal di shift ini (manual Admin, atau hasil generate sebelumnya) juga
- *   menempati slot: generator hanya mengisi slot yang masih kosong. WO DIBATALKAN tidak menempati slot.
- * - Setiap WO dihitung sekali (per ID), berapa pun riwayat reschedule-nya.
- * - Hanya limpahan sah yang boleh membuat shift melebihi kuota. Generator, WO manual Admin, dan
- *   pemindahan jadwal oleh Admin memeriksa slot di bawah lock() (assertSlotAvailable).
+ * - Hanya alokasi rutin generator dan reschedule efektif yang memakai enam slot.
+ * - WO manual Admin, P0, reopen, dan penggantian target berada di luar kuota.
+ * - Pembatalan/penyelesaian tidak menghapus catatan slot; ledger bersifat append-only.
  */
 final class ApkukShiftQuota
 {
@@ -62,9 +63,8 @@ final class ApkukShiftQuota
     }
 
     /**
-     * Menolak WO APKUK biasa (buat manual atau pindah jadwal oleh Admin) bila Posko + shift sudah
-     * terisi TARGET_PER_SHIFT WO. Tidak ada override; kelebihan hanya boleh berasal dari limpahan sah.
-     * Dipanggil setelah lock() di transaksi yang sama.
+     * Dipertahankan sebagai guard kompatibilitas untuk pemanggil lama. WO manual tidak memanggil
+     * guard ini pada WP-02; hanya alokasi yang memang menghitung slot yang diperiksa.
      */
     public function assertSlotAvailable(Posko $posko, string $operationalDate, string $shiftCode): void
     {
@@ -76,33 +76,111 @@ final class ApkukShiftQuota
         }
 
         throw ValidationException::withMessages(['shift_code' => sprintf(
-            'Kuota WO APKUK Posko %s Shift %s hari operasional %s sudah penuh (kuota %d, terisi %d: limpahan sah %d, WO lain %d). WO tidak ditempatkan di shift ini; pilih shift lain atau batalkan WO yang tidak diperlukan.',
+            'Slot rutin WO APKUK Posko %s Shift %s hari operasional %s sudah penuh (kuota %d, terpakai %d: reschedule %d, generator %d). WO manual tetap dapat dibuat di luar kuota.',
             $posko->nama_posko, $shiftCode, CarbonImmutable::parse($operationalDate)->format('d/m/Y'), self::TARGET_PER_SHIFT, $carry + $other, $carry, $other,
         )]);
     }
 
     /**
-     * @return array<string, array{carry_over: Collection<int, WorkOrder>, existing: Collection<int, WorkOrder>}> per posko_id
+     * `existing` hanya generator rutin; `carry_over` hanya reschedule efektif. `manual` dan
+     * `outside_quota` disediakan untuk monitor agar total pekerjaan tidak disalahartikan sebagai
+     * slot generator.
+     *
+     * @return array<string, array{carry_over: Collection<int, WorkOrder>, existing: Collection<int, WorkOrder>, manual: Collection<int, WorkOrder>, outside_quota: Collection<int, WorkOrder>}> per posko_id
      */
     public function scheduled(string $operationalDate, string $shiftCode, ?string $poskoId = null): array
     {
         $workOrders = WorkOrder::query()->apkuk()
             ->whereDate('work_date', $operationalDate)
             ->where('shift_code', $shiftCode)
-            ->where('status', '!=', WorkOrderStatus::Dibatalkan->value)
             ->whereNotNull('posko_id')
             ->when($poskoId !== null, fn ($query) => $query->where('posko_id', $poskoId))
-            ->with(['reschedules' => fn ($query) => $query->where('status', WorkOrderReschedule::STATUS_DISETUJUI)])
+            ->with(['reschedules' => fn ($query) => $query->whereIn('status', WorkOrderReschedule::effectiveStatuses())])
             ->orderBy('code')
             ->get();
 
         $result = [];
         foreach ($workOrders as $workOrder) {
-            $result[$workOrder->posko_id] ??= ['carry_over' => collect(), 'existing' => collect()];
-            $result[$workOrder->posko_id][self::isCarryOver($workOrder) ? 'carry_over' : 'existing']->push($workOrder);
+            $result[$workOrder->posko_id] ??= [
+                'carry_over' => collect(),
+                'existing' => collect(),
+                'manual' => collect(),
+                'outside_quota' => collect(),
+            ];
+
+            if (self::isCarryOver($workOrder)) {
+                $result[$workOrder->posko_id]['carry_over']->push($workOrder);
+            } elseif ($workOrder->generation_run_id !== null || $workOrder->source === WorkOrder::SOURCE_SYSTEM) {
+                $result[$workOrder->posko_id]['existing']->push($workOrder);
+            } elseif ($workOrder->source === WorkOrder::SOURCE_ADMIN_MANUAL) {
+                $result[$workOrder->posko_id]['manual']->push($workOrder);
+                $result[$workOrder->posko_id]['outside_quota']->push($workOrder);
+            } else {
+                $result[$workOrder->posko_id]['outside_quota']->push($workOrder);
+            }
+        }
+
+        // Legacy allocation rows remain evidence that a canceled/completed generator slot was
+        // issued, even if the WO is no longer present in the current schedule query.
+        if (self::ledgerAvailable()) {
+            foreach (ApkukQuotaLedgerEntry::query()
+                ->whereDate('operational_date', $operationalDate)
+                ->where('shift_code', $shiftCode)
+                ->when($poskoId !== null, fn ($query) => $query->where('posko_id', $poskoId))
+                ->where('counts_toward_routine', true)
+                ->where('allocation_type', self::generatorType())
+                ->with('workOrder')
+                ->get() as $entry) {
+                $result[$entry->posko_id] ??= ['carry_over' => collect(), 'existing' => collect(), 'manual' => collect(), 'outside_quota' => collect()];
+                if ($entry->workOrder && ! $result[$entry->posko_id]['existing']->contains('id', $entry->workOrder->id)
+                    && ! $result[$entry->posko_id]['carry_over']->contains('id', $entry->workOrder->id)) {
+                    $result[$entry->posko_id]['existing']->push($entry->workOrder);
+                }
+            }
         }
 
         return $result;
+    }
+
+    /**
+     * Catat satu penggunaan/penempatan tanpa pernah menghapus atau mengurangi entry lama.
+     */
+    public function record(WorkOrder $workOrder, string $allocationType, string $operationalDate, string $shiftCode, ?string $eventKey = null, ?WorkOrderReschedule $reschedule = null, array $metadata = []): void
+    {
+        if (! self::ledgerAvailable() || $workOrder->posko_id === null) {
+            return;
+        }
+
+        $counts = in_array($allocationType, [ApkukQuotaLedgerEntry::GENERATOR, ApkukQuotaLedgerEntry::RESCHEDULE], true);
+        ApkukQuotaLedgerEntry::query()->firstOrCreate(
+            ['event_key' => $eventKey ?? $allocationType.'|'.$workOrder->getKey().'|'.$operationalDate.'|'.$shiftCode],
+            [
+                'work_order_id' => $workOrder->getKey(),
+                'reschedule_id' => $reschedule?->getKey(),
+                'posko_id' => $workOrder->posko_id,
+                'operational_date' => $operationalDate,
+                'shift_code' => $shiftCode,
+                'allocation_type' => $allocationType,
+                'quantity' => 1,
+                'counts_toward_routine' => $counts,
+                'metadata' => $metadata,
+                'allocated_at' => now(),
+            ],
+        );
+    }
+
+    public static function ledgerAvailable(): bool
+    {
+        try {
+            return Schema::hasTable('apkuk_quota_ledger_entries');
+        } catch (QueryException) {
+            return false;
+        }
+    }
+
+    private static function generatorType(): string
+    {
+        return ApkukQuotaLedgerEntry::GENERATOR;
     }
 
     /**
@@ -140,7 +218,8 @@ final class ApkukShiftQuota
     {
         $date = $workOrder->work_date?->toDateString();
 
-        return $workOrder->reschedules->contains(fn (WorkOrderReschedule $reschedule) => $reschedule->proposed_work_date?->toDateString() === $date
+        return $workOrder->reschedules->contains(fn (WorkOrderReschedule $reschedule) => in_array($reschedule->status, WorkOrderReschedule::effectiveStatuses(), true)
+            && $reschedule->proposed_work_date?->toDateString() === $date
             && ($reschedule->proposed_shift_code ?? $workOrder->shift_code) === $workOrder->shift_code);
     }
 }

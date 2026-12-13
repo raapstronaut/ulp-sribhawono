@@ -44,6 +44,7 @@ class SubmissionReconciliationTest extends OperationsTestCase
         config(['pasila.opener.enabled' => true]);
         DB::table('section_pic_source_rows')->insert(['penyulang_raw' => 'REOG', 'pemutus_raw' => 'LBSM GUNUNG MAS', 'posko_pic_raw' => 'PUGUNG', 'source_row_number' => 2, 'created_at' => now(), 'updated_at' => now()]);
         ReferenceCode::create(['category' => ReferenceCode::CATEGORY_PASILA_FINDING, 'code' => 'POHON_DEKAT_JTM', 'label' => 'Pohon dekat JTM']);
+        $this->seedGeneratorReadinessForCurrentShift();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
         config(['pasila.opener.enabled' => false]);
         $this->session = PasilaSession::query()->where('posko_id', $this->posko->id)->sole();

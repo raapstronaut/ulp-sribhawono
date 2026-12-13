@@ -2,13 +2,17 @@
 
 namespace Tests\Feature\Operations;
 
+use App\Models\ApkukGenerationRun;
+use App\Models\ApkukShiftAllocation;
 use App\Models\FieldPersonnel;
 use App\Models\FieldTeam;
 use App\Models\Penyulang;
 use App\Models\Posko;
 use App\Models\ReferenceCode;
+use App\Models\ShiftInstance;
 use App\Models\User;
 use App\Models\WorkOrder;
+use App\Services\ShiftService;
 use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -149,5 +153,43 @@ abstract class OperationsTestCase extends TestCase
         ])->assertSessionHasNoErrors();
 
         return WorkOrder::query()->whereHas('apkukTarget', fn ($target) => $target->where('apkuk_id', $apkukId))->sole();
+    }
+
+    /** Seed only the isolated test DB so PASILA tests can exercise the post-generator gate. */
+    protected function seedGeneratorReadinessForCurrentShift(): void
+    {
+        $current = app(ShiftService::class)->instanceAt();
+        $window = app(ShiftService::class)->window($current['operational_date'], $current['code']);
+        $shift = ShiftInstance::firstOrCreate(
+            ['operational_date' => $current['operational_date'], 'shift_code' => $current['code']],
+            ['starts_at' => $window['start']->utc(), 'ends_at' => $window['end']->utc(), 'timezone' => ShiftService::TIMEZONE],
+        );
+        $run = ApkukGenerationRun::create([
+            'shift_instance_id' => $shift->id,
+            'mode' => ApkukGenerationRun::MODE_GENERATE,
+            'status' => ApkukGenerationRun::STATUS_COMPLETED_EMPTY,
+            'trigger' => ApkukGenerationRun::TRIGGER_CLI,
+            'strategy' => 'TEST',
+            'strategy_version' => 'TEST',
+            'is_machine_learning' => false,
+            'app_environment' => 'testing',
+            'started_at' => now(),
+            'finished_at' => now(),
+        ]);
+        foreach (Posko::query()->where('is_active', true)->get() as $posko) {
+            ApkukShiftAllocation::create([
+                'shift_instance_id' => $shift->id,
+                'posko_id' => $posko->id,
+                'generation_run_id' => $run->id,
+                'target_count' => 6,
+                'carry_over_count' => 0,
+                'existing_count' => 0,
+                'generated_count' => 0,
+                'total_count' => 0,
+                'shortfall_count' => 6,
+                'overload_count' => 0,
+                'generated_at' => now(),
+            ]);
+        }
     }
 }

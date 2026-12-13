@@ -17,8 +17,9 @@ use Illuminate\Validation\ValidationException;
  * mengenal "dijadwalkan ulang" tanpa pengajuan petugas). Alasan wajib; nilai sebelum
  * dan sesudah tercatat di work_order_status_logs.
  *
- * Memindah WO PEMASANGAN_APKUK ke shift lain menempati kuota shift tujuan seperti WO manual baru
- * (ApkukShiftQuota); bukan limpahan sah, jadi ditolak bila shift tujuan sudah penuh.
+ * Koreksi Admin tidak menghapus ledger alokasi lama dan tidak membuat slot generator baru.
+ * Bila Admin memang memindahkan jadwal, perubahan tetap tercatat sebagai koreksi audit; reschedule
+ * petugas adalah jalur terpisah yang menambah entry alokasi shift tujuan.
  */
 class WorkOrderEditor
 {
@@ -134,11 +135,8 @@ class WorkOrderEditor
         }
 
         ApkukShiftQuota::lock($workDate, $shiftCode);
-        // WO manual Admin tidak dibatasi target otomatis enam WO.
-        // WO non-manual sementara tetap memakai pengaman kuota lama.
-        if ($workOrder->source !== WorkOrder::SOURCE_ADMIN_MANUAL) {
-            $this->quota->assertSlotAvailable($workOrder->posko, $workDate, $shiftCode);
-        }
+        // Kunci tetap dipakai untuk serialisasi dengan generator, tetapi tidak ada penolakan
+        // berdasarkan angka enam: koreksi Admin bukan generator baru dan tidak menambah slot.
     }
 
     private function plain(mixed $value): mixed

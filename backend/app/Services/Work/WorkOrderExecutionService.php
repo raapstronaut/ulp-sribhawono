@@ -14,6 +14,7 @@ use App\Models\WorkOrderReport;
 use App\Models\WorkOrderReportPersonnel;
 use App\Models\WorkOrderReschedule;
 use App\Models\WorkOrderStatusLog;
+use App\Services\Apkuk\Generation\ApkukShiftQuota;
 use App\Services\ShiftService;
 use App\Services\WorkOrderLifecycleService;
 use Carbon\CarbonImmutable;
@@ -30,7 +31,7 @@ use Throwable;
  * - TEMUAN_SUDAH_LENGKAP (APKUK): MENUNGGU_VERIFIKASI Admin.
  * - PEKERJAAN_SELESAI (HARSUS/ROW): langsung SELESAI tanpa ACC Admin; P0 tetap memerlukan ACC.
  * - Penyelesaian wajib foto BEFORE + AFTER; temuan minimal satu foto; minimal satu petugas.
- * - Reschedule: alasan dropdown + catatan wajib, ACC Admin.
+ * - Reschedule valid langsung efektif; status legacy MENUNGGU_ACC tetap dapat ditinjau Admin.
  * - Permintaan yang diulang dengan client_request_id sama tidak membuat data ganda, termasuk
  *   bila dua request datang bersamaan (IdempotentSubmission); isi berbeda dengan kunci sama → 422.
  * - Mulai pekerjaan idempoten: WO yang sudah DIKERJAKAN dikembalikan apa adanya.
@@ -43,6 +44,8 @@ class WorkOrderExecutionService
         private readonly WorkOrderLifecycleService $lifecycle,
         private readonly MediaStore $media,
         private readonly ShiftService $shifts,
+        private readonly WorkSchedule $schedule,
+        private readonly ApkukShiftQuota $quota,
     ) {}
 
     /**
@@ -295,6 +298,13 @@ class WorkOrderExecutionService
         }
 
         return DB::transaction(function () use ($workOrder, $actor, $data, $note, $proposedShift): WorkOrderReschedule {
+            /** @var WorkOrder $workOrder */
+            $workOrder = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->getKey());
+            $this->assertWorkable($workOrder, self::WORKABLE);
+            if ($proposedShift !== null) {
+                ApkukShiftQuota::lock((string) $data['proposed_work_date'], $proposedShift);
+            }
+
             $reschedule = WorkOrderReschedule::create([
                 'work_order_id' => $workOrder->getKey(),
                 'requested_by_field_team_id' => $actor->team?->getKey(),
@@ -305,23 +315,41 @@ class WorkOrderExecutionService
                 'from_shift_code' => $workOrder->shift_code,
                 'proposed_work_date' => $data['proposed_work_date'],
                 'proposed_shift_code' => $proposedShift,
-                'status' => WorkOrderReschedule::STATUS_MENUNGGU_ACC,
+                'status' => WorkOrderReschedule::STATUS_EFEKTIF,
                 'client_request_id' => $data['client_request_id'] ?? null,
             ]);
 
+            $schedule = $proposedShift !== null
+                ? $this->schedule->forShift((string) $data['proposed_work_date'], $proposedShift, null, 'reschedule')
+                : $this->schedule->forDates((string) $data['proposed_work_date'], (string) $data['proposed_work_date'], null, 'reschedule');
+
             $this->lifecycle->transition(
                 $workOrder,
-                WorkOrderStatus::RescheduleDiajukan,
+                WorkOrderStatus::DijadwalkanUlang,
                 $actor->user,
                 WorkOrderStatusLog::ACTION_RESCHEDULE_REQUESTED,
                 $note,
-                [],
+                [
+                    'work_date' => $data['proposed_work_date'],
+                    'shift_code' => $proposedShift ?? $workOrder->shift_code,
+                ] + $schedule,
                 $actor->payload() + [
                     'reschedule_id' => $reschedule->getKey(),
                     'reason_code' => $data['reason_code'],
                     'proposed_work_date' => $data['proposed_work_date'],
                     'proposed_shift_code' => $proposedShift,
+                    'effective_immediately' => true,
                 ],
+            );
+
+            $this->quota->record(
+                $workOrder->fresh(),
+                \App\Models\ApkukQuotaLedgerEntry::RESCHEDULE,
+                (string) $data['proposed_work_date'],
+                (string) ($proposedShift ?? $workOrder->shift_code),
+                'RESCHEDULE|'.$reschedule->getKey(),
+                $reschedule,
+                ['effective_immediately' => true],
             );
 
             return $reschedule;

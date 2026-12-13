@@ -51,6 +51,8 @@ final class ApkukShiftGenerator
 
     public const POSKO_ALREADY_GENERATED = 'SUDAH_DIGENERATE';
 
+    public const POSKO_COMPLETED_EMPTY = 'SELESAI_TANPA_KANDIDAT';
+
     public function __construct(
         private readonly ShiftService $shifts,
         private readonly ApkukCandidateService $candidates,
@@ -95,9 +97,16 @@ final class ApkukShiftGenerator
         ]);
 
         if ($mode === ApkukGenerationRun::MODE_GENERATE) {
-            $blocked = $this->blockedReason() ?? ($shift->ends_at->lte($now) ? 'Shift sudah berakhir; WO tidak dibuat untuk shift lampau.' : null);
-            if ($blocked !== null) {
+            if ($blocked = $this->blockedReason()) {
                 return $this->finish($run, ApkukGenerationRun::STATUS_REFUSED, [], [], null, $blocked);
+            }
+
+            $readiness = $this->shifts->generatorReadiness($operationalDate, $shiftCode, $now);
+            if ($readiness['status'] === 'NOT_YET') {
+                return $this->finish($run, ApkukGenerationRun::STATUS_NOT_YET, [], [], null, $readiness['reason']);
+            }
+            if ($readiness['status'] === 'CUTOFF') {
+                return $this->finish($run, ApkukGenerationRun::STATUS_CUTOFF, [], [], null, $readiness['reason']);
             }
         }
 
@@ -106,7 +115,21 @@ final class ApkukShiftGenerator
                 ? $this->evaluate($shift, $run, $now, false)
                 : DB::transaction(fn () => $this->evaluate($shift, $run, $now, true));
 
-            return $this->finish($run, ApkukGenerationRun::STATUS_COMPLETED, $summary, $held, $breakdown, null);
+            $status = ApkukGenerationRun::STATUS_COMPLETED;
+            $message = null;
+            if ($mode === ApkukGenerationRun::MODE_GENERATE) {
+                $allAlready = $summary !== [] && collect($summary)->every(fn (array $row) => ($row['status'] ?? null) === self::POSKO_ALREADY_GENERATED);
+                $newCount = collect($summary)->sum(fn (array $row) => count($row['created'] ?? []));
+                if ($allAlready) {
+                    $status = ApkukGenerationRun::STATUS_ALREADY_DONE;
+                    $message = 'Run generator untuk seluruh Posko pada shift ini sudah selesai; tidak ada batch tambahan.';
+                } elseif ($newCount === 0) {
+                    $status = ApkukGenerationRun::STATUS_COMPLETED_EMPTY;
+                    $message = 'Generator selesai tanpa WO baru; kandidat valid memang tidak mencukupi atau tidak tersedia.';
+                }
+            }
+
+            return $this->finish($run, $status, $summary, $held, $breakdown, $message);
         } catch (UniqueConstraintViolationException) {
             // Eksekusi lain mengklaim alokasi shift + Posko yang sama lebih dulu; transaksi ini dibatalkan utuh.
             return $this->finish($run, ApkukGenerationRun::STATUS_REFUSED, [], [], null, 'Alokasi shift ini baru saja dibuat eksekusi lain; tidak ada WO ganda yang dibuat.');
@@ -189,7 +212,7 @@ final class ApkukShiftGenerator
                     'status' => self::POSKO_ALREADY_GENERATED,
                     'generated_by_run_id' => $allocation->generation_run_id,
                     // WO nyata saat ini (dapat berbeda dari angka beku: WO manual, limpahan, pembatalan).
-                    'current_total' => $carry->count() + $existing->count(),
+                    'current_total' => $carry->count() + $existing->count() + ($scheduled[$posko->id]['manual'] ?? collect())->count(),
                     'new_this_run' => 0,
                     'planned' => [],
                     'created' => [],
@@ -260,6 +283,15 @@ final class ApkukShiftGenerator
                     'reasons' => $item->reasons,
                     'posko_mapping' => ['dasar' => 'SECTION_PIC_RAW', 'section' => $sections[$item->candidate->apkuk->id] ?? null],
                 ], $now);
+                $this->quota->record(
+                    $workOrder,
+                    \App\Models\ApkukQuotaLedgerEntry::GENERATOR,
+                    $shift->operational_date->toDateString(),
+                    $shift->shift_code,
+                    'GENERATOR|'.$run->getKey().'|'.$posko->getKey().'|'.$workOrder->getKey(),
+                    null,
+                    ['generation_run_id' => $run->getKey()],
+                );
                 $created[] = ['code' => $workOrder->code] + $item->toArray();
             } catch (ValidationException $e) {
                 $skipped[] = ['reason' => collect($e->errors())->flatten()->first()] + $item->toArray();

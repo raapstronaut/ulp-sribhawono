@@ -121,7 +121,11 @@ class PasilaFindingService
 
             $date = $shift->operational_date->toDateString();
             $apkuk = $this->quota->scheduled($date, $shift->shift_code, $session->posko_id)[$session->posko_id] ?? null;
-            $workOrders = $apkuk ? $apkuk['carry_over']->concat($apkuk['existing']) : collect();
+            // Snapshot kewajiban mencakup WO rutin dan pekerjaan di luar kuota (manual/P0).
+            // PASILA tidak mengubahnya; hanya merekam keadaan saat penutupan.
+            $workOrders = $apkuk
+                ? $apkuk['carry_over']->concat($apkuk['existing'])->concat($apkuk['outside_quota'])
+                : collect();
             $p0 = P0Service::obligation($session->p0Items()->with('workOrder')->get());
 
             $closure = PasilaClosure::create([

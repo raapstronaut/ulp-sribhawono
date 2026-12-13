@@ -21,7 +21,7 @@
         default => ['admin.work-orders.index', 'Work Order'],
     };
     $reportTone = ['TIDAK_PERLU' => 'emerald', 'MENUNGGU_VERIFIKASI' => 'amber', 'DISETUJUI' => 'emerald', 'DITOLAK' => 'red'];
-    $decisionTone = ['MENUNGGU_ACC' => 'amber', 'DISETUJUI' => 'emerald', 'DITOLAK' => 'red', 'TERBUKA' => 'amber', 'SELESAI' => 'emerald'];
+    $decisionTone = ['MENUNGGU_ACC' => 'amber', 'EFEKTIF' => 'emerald', 'DISETUJUI' => 'emerald', 'DITOLAK' => 'red', 'TERBUKA' => 'amber', 'SELESAI' => 'emerald'];
 @endphp
 <div class="mx-auto max-w-7xl space-y-6 pb-12">
     @if ($wo->team_type === \App\Models\WorkOrder::TEAM_POSKO && $wo->work_type === \App\Models\WorkOrder::TYPE_PEMASANGAN_APKUK)
@@ -207,7 +207,7 @@
         <x-admin.panel title="Reschedule" id="reschedule">
             @forelse ($wo->reschedules as $reschedule)
                 <div class="mb-3 rounded-lg border border-slate-100 p-3 text-xs">
-                    <div class="flex justify-between gap-2"><strong>{{ \App\Models\ReferenceCode::labelFor('RESCHEDULE_REASON', $reschedule->reason_code) ?? $reschedule->reason_code }}</strong><x-admin.status-badge :tone="$decisionTone[$reschedule->status] ?? 'slate'">{{ $reschedule->status }}</x-admin.status-badge></div>
+                    <div class="flex justify-between gap-2"><strong>{{ \App\Models\ReferenceCode::labelFor('RESCHEDULE_REASON', $reschedule->reason_code) ?? $reschedule->reason_code }}</strong><x-admin.status-badge :tone="$decisionTone[$reschedule->status] ?? 'slate'">{{ $reschedule->statusLabel() }}</x-admin.status-badge></div>
                     <div class="mt-1 text-slate-500">{{ $reschedule->from_work_date?->format('d/m/Y') }} {{ $reschedule->from_shift_code }} → {{ $reschedule->proposed_work_date?->format('d/m/Y') }} {{ $reschedule->proposed_shift_code }}</div>
                     <div class="mt-1 text-slate-600">{{ $reschedule->note }}</div>
                     @if ($reschedule->reviewed_at)<div class="mt-1 text-slate-500">Keputusan {{ $reschedule->reviewedBy?->displayName() }}: {{ $reschedule->review_note ?? '-' }}</div>@endif

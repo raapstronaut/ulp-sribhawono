@@ -39,6 +39,7 @@ class PasilaUnclosedMonitorTest extends OperationsTestCase
         }
         ReferenceCode::create(['category' => ReferenceCode::CATEGORY_PASILA_FINDING, 'code' => 'POHON_DEKAT_JTM', 'label' => 'Pohon dekat JTM']);
 
+        $this->seedGeneratorReadinessForCurrentShift();
         $this->openAt(28, 2, 0);
         $this->openAt(29, 9, 0);
 
@@ -138,6 +139,7 @@ class PasilaUnclosedMonitorTest extends OperationsTestCase
     private function openAt(int $day, int $hour, int $minute): void
     {
         $this->travelTo(Carbon::create(2026, 10, $day, $hour, $minute, 0, ShiftService::TIMEZONE));
+        $this->seedGeneratorReadinessForCurrentShift();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
     }
 

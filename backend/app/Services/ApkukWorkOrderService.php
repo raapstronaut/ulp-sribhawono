@@ -106,10 +106,23 @@ class ApkukWorkOrderService
         // WO manual Admin boleh melebihi kuota 6; lock dan validasi lain tetap berlaku.
 
 
-        return $this->store($candidate, $posko, $input['work_date'], $input['shift_code'], $window, $now, $admin, [
+        $workOrder = $this->store($candidate, $posko, $input['work_date'], $input['shift_code'], $window, $now, $admin, [
             'source' => WorkOrder::SOURCE_ADMIN_MANUAL,
             'notes' => filled($input['notes'] ?? null) ? trim($input['notes']) : null,
         ]);
+
+        // Manual Admin tetap tercatat untuk rekonsiliasi, tetapi tidak mengurangi enam slot generator.
+        $this->quota->record(
+            $workOrder,
+            \App\Models\ApkukQuotaLedgerEntry::MANUAL,
+            (string) $input['work_date'],
+            (string) $input['shift_code'],
+            'MANUAL|'.$workOrder->getKey(),
+            null,
+            ['outside_routine_quota' => true],
+        );
+
+        return $workOrder;
     }
 
     /**

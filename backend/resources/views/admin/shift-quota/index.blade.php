@@ -17,14 +17,14 @@
         'open' => $rows->sum('open_slots'),
         'overload' => $rows->sum('overload'),
     ];
-    $statusTone = [ApkukGenerationRun::STATUS_COMPLETED => 'emerald', ApkukGenerationRun::STATUS_REFUSED => 'amber', ApkukGenerationRun::STATUS_FAILED => 'red'];
-    $poskoStatus = [ApkukShiftGenerator::POSKO_PREVIEW => 'Pratinjau', ApkukShiftGenerator::POSKO_GENERATED => 'Digenerate', ApkukShiftGenerator::POSKO_ALREADY_GENERATED => 'Sudah digenerate sebelumnya'];
+    $statusTone = [ApkukGenerationRun::STATUS_COMPLETED => 'emerald', ApkukGenerationRun::STATUS_COMPLETED_EMPTY => 'amber', ApkukGenerationRun::STATUS_ALREADY_DONE => 'slate', ApkukGenerationRun::STATUS_NOT_YET => 'amber', ApkukGenerationRun::STATUS_CUTOFF => 'amber', ApkukGenerationRun::STATUS_REFUSED => 'amber', ApkukGenerationRun::STATUS_FAILED => 'red'];
+    $poskoStatus = [ApkukShiftGenerator::POSKO_PREVIEW => 'Pratinjau', ApkukShiftGenerator::POSKO_GENERATED => 'Digenerate', ApkukShiftGenerator::POSKO_ALREADY_GENERATED => 'Sudah digenerate sebelumnya', ApkukShiftGenerator::POSKO_COMPLETED_EMPTY => 'Selesai tanpa kandidat valid'];
 @endphp
 <div class="mx-auto max-w-7xl space-y-3 pb-6" data-quota-shift-compact="v3">
     <x-admin.posko-tabs />
 
     <x-admin.page-header section="Pekerjaan" title="Kuota Shift APKUK" state="partial" :state-note="'Generator INSPEKSI belum tersedia'.(isset($territory['held']) ? '; '.$territory['held'].' kandidat tertahan karena wilayah Section–POSKO belum terbukti' : '').'.'"
-        description="Pantau patokan enam WO otomatis per POSKO/shift, total pekerjaan, dan tambahan WO manual Admin. Generator INSPEKSI belum tersedia.">
+        description="Pantau enam slot rutin per POSKO/shift, pekerjaan manual di luar kuota, carry-over reschedule, dan status run generator.">
         <x-slot:actions>
             <x-admin.status-badge tone="slate">Lingkungan: {{ $environment }}</x-admin.status-badge>
         </x-slot:actions>
@@ -39,7 +39,7 @@
                     <span class="rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[10px] font-semibold text-emerald-700">{{ $isCurrent ? 'Shift berjalan' : 'Shift terpilih' }}</span>
                     <span class="text-xs font-semibold text-slate-700">Shift {{ $code }} · {{ $shift['name'] ?? 'APKUK' }} · {{ \Illuminate\Support\Carbon::parse($date)->format('d/m/Y') }}</span>
                 </div>
-                <p class="mt-2 text-xs text-slate-600">{{ $fmt($window['start']) }} – {{ $fmt($window['end']) }} · Angka WO menunjukkan pekerjaan nyata, bukan unit APKUK atau simulasi. Enam adalah patokan otomatis, bukan batas total WO manual Admin.</p>
+                <p class="mt-2 text-xs text-slate-600">{{ $fmt($window['start']) }} – {{ $fmt($window['end']) }} · Generator normal {{ $fmt($generatorSchedule['normal_at']) }}, catch-up sampai {{ $fmt($generatorSchedule['cutoff_at']) }}. Setelah cutoff tidak ada penerbitan otomatis.</p>
             </div>
             <div class="rounded-lg border border-blue-100 bg-white px-3 py-2 text-right">
                 <div class="text-[10px] font-bold uppercase text-slate-500">Patokan otomatis / POSKO</div>
@@ -51,6 +51,17 @@
             <span class="font-semibold {{ $blockedReason ? 'text-amber-800' : 'text-blue-700' }}">Generator otomatis nonaktif di tampilan Web Admin: sumber INSPEKSI belum tersedia · Backend: {{ $blockedReason ?: 'jalur legacy masih ada, jangan digunakan' }}</span>
         </div>
     </section>
+
+    @if ($latestGenerate)
+        <section class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-sm" aria-label="Run generator terakhir">
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="font-bold text-slate-800">Run generator terakhir #{{ $latestGenerate->id }}</span>
+                <x-admin.status-badge :tone="$statusTone[$latestGenerate->status] ?? 'slate'">{{ $latestGenerate->statusLabel() }}</x-admin.status-badge>
+                <span class="text-slate-500">{{ $latestGenerate->trigger }} · {{ $fmt($latestGenerate->finished_at ?? $latestGenerate->started_at) }}</span>
+            </div>
+            @if ($latestGenerate->message)<p class="mt-1 text-slate-600">{{ $latestGenerate->message }}</p>@endif
+        </section>
+    @endif
 
     {{-- Empat tahap yang berbeda: kandidat tersedia, kandidat tertahan, rencana distribusi (pratinjau), WO diterbitkan. --}}
     <section class="grid grid-cols-2 gap-2 lg:grid-cols-4" aria-label="Tahapan dari kandidat ke WO" data-quota-stages>
@@ -122,9 +133,9 @@
                         <td class="px-4 py-3 text-right text-xs">{{ $row['generated']->count() }}</td>
                         <td class="px-4 py-3 text-xs">
                             <div class="flex min-w-[135px] items-center gap-2">
-                                <span class="w-12 shrink-0 font-bold text-slate-900">{{ $row['total'] }}/{{ $target }}</span>
+                                <span class="w-12 shrink-0 font-bold text-slate-900">{{ $row['routine_total'] }}/{{ $target }}</span>
                                 <div class="h-2 flex-1 overflow-hidden rounded-full bg-slate-100" role="progressbar" aria-label="Kuota {{ $row['posko']->nama_posko }}" aria-valuemin="0" aria-valuenow="{{ min($row['total'], $target) }}" aria-valuemax="{{ $target }}">
-                                    <div class="h-full rounded-full bg-blue-600" style="width: {{ $target > 0 ? min(100, round(100 * $row['total'] / $target)) : 0 }}%"></div>
+                                    <div class="h-full rounded-full bg-blue-600" style="width: {{ $target > 0 ? min(100, round(100 * $row['routine_total'] / $target)) : 0 }}%"></div>
                                 </div>
                             </div>
                         </td>
@@ -144,7 +155,10 @@
                                 <div class="text-slate-500" data-allocation-frozen>Saat generate: limpahan {{ $row['allocation']->carry_over_count }} + lain {{ $row['allocation']->existing_count }} + dibuat {{ $row['allocation']->generated_count }} = {{ $row['allocation']->total_count }}</div>
                                 @if ($row['allocation']->shortfall_count > 0)<div class="text-amber-700">Kekurangan kandidat {{ $row['allocation']->shortfall_count }} (tidak diisi ulang otomatis)</div>@endif
                                 @if ($row['allocation_drift'])
-                                    <div class="text-blue-700" data-allocation-drift="{{ $row['allocation_drift'] }}">Berubah setelah generate: WO nyata kini {{ $row['total'] }} ({{ $row['allocation_drift'] > 0 ? '+' : '' }}{{ $row['allocation_drift'] }})</div>
+                                    <div class="text-blue-700" data-allocation-drift="{{ $row['allocation_drift'] }}">Berubah setelah generate: slot rutin kini {{ $row['routine_total'] }} ({{ $row['allocation_drift'] > 0 ? '+' : '' }}{{ $row['allocation_drift'] }})</div>
+                                @endif
+                                @if (($row['late_reschedule'] ?? 0) > 0)
+                                    <div class="font-semibold text-amber-700">Reschedule masuk terlambat: {{ $row['late_reschedule'] }}; cek kelebihan alokasi.</div>
                                 @endif
                             @else
                                 <span class="text-slate-400">Belum digenerate</span>

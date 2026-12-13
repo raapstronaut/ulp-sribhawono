@@ -14,6 +14,7 @@ use App\Models\WorkOrderReport;
 use App\Models\WorkOrderReschedule;
 use App\Models\WorkOrderStatusLog;
 use App\Services\Audit\AuditLogger;
+use App\Services\Apkuk\Generation\ApkukShiftQuota;
 use App\Services\WorkOrderLifecycleService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
@@ -32,6 +33,7 @@ class WorkOrderReviewService
         private readonly TeamWorkOrderCreator $creator,
         private readonly LocationTargetResolver $targets,
         private readonly AuditLogger $audit,
+        private readonly ApkukShiftQuota $quota,
     ) {}
 
     public function approveReport(WorkOrderReport $report, User $admin, ?string $note = null): WorkOrderReport
@@ -92,6 +94,10 @@ class WorkOrderReviewService
             $workOrder = $reschedule->workOrder;
             $proposedDate = $reschedule->proposed_work_date->toDateString();
 
+            if ($reschedule->proposed_shift_code !== null) {
+                ApkukShiftQuota::lock($proposedDate, $reschedule->proposed_shift_code);
+            }
+
             $schedule = $reschedule->proposed_shift_code !== null
                 ? $this->schedule->forShift($proposedDate, $reschedule->proposed_shift_code, null, 'reschedule')
                 : $this->schedule->forDates($proposedDate, $proposedDate, null, 'reschedule');
@@ -113,6 +119,16 @@ class WorkOrderReviewService
                 'to_work_date' => $proposedDate,
                 'to_shift_code' => $reschedule->proposed_shift_code,
             ]);
+
+            $this->quota->record(
+                $workOrder->fresh(),
+                \App\Models\ApkukQuotaLedgerEntry::RESCHEDULE,
+                $proposedDate,
+                (string) ($reschedule->proposed_shift_code ?? $workOrder->shift_code),
+                'RESCHEDULE|'.$reschedule->getKey(),
+                $reschedule,
+                ['effective_immediately' => true, 'legacy_review' => true],
+            );
 
             return $reschedule;
         });

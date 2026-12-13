@@ -66,6 +66,7 @@ class P0WorkflowTest extends OperationsTestCase
         }
         ReferenceCode::create(['category' => ReferenceCode::CATEGORY_PASILA_FINDING, 'code' => 'POHON_DEKAT_JTM', 'label' => 'Pohon dekat JTM']);
 
+        $this->seedGeneratorReadinessForCurrentShift();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
         $this->session = PasilaSession::query()->where('posko_id', $this->posko->id)->with('shiftInstance')->sole();
         $this->wayJeparaSession = PasilaSession::query()->where('posko_id', $this->wayJepara->id)->sole();
@@ -152,6 +153,7 @@ class P0WorkflowTest extends OperationsTestCase
     {
         // Masalah tercatat sebelumnya: temuan PASILA dari sesi kemarin.
         $this->travelTo(Carbon::create(2026, 10, 28, 16, 5, 0, ShiftService::TIMEZONE));
+        $this->seedGeneratorReadinessForCurrentShift();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
         $yesterday = PasilaSession::query()->where('posko_id', $this->posko->id)->whereHas('shiftInstance', fn ($q) => $q->where('shift_code', 'B'))->sole();
         $earlier = $this->finding($yesterday, 'LBSM GUNUNG MAS');

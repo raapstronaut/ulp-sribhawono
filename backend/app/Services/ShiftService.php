@@ -38,6 +38,12 @@ class ShiftService
 
     private const SHIFT_HOURS = 8;
 
+    /** Menit setelah awal shift ketika penerbitan generator normal diperbolehkan. */
+    public const GENERATOR_DELAY_MINUTES = 15;
+
+    /** Catch-up hanya boleh dilakukan bila sisa shift sekurang-kurangnya dua jam. */
+    public const GENERATOR_MIN_REMAINING_MINUTES = 120;
+
     /**
      * @return array{code: string, name: string, time: string, index: string}
      */
@@ -101,6 +107,58 @@ class ShiftService
         )->startOfDay()->addHours(self::OPERATIONAL_DAY_START_HOUR + self::SHIFTS[$code]['offset']);
 
         return ['start' => $start, 'end' => $start->addHours(self::SHIFT_HOURS)];
+    }
+
+    /**
+     * Jadwal generator dalam zona WIB. Batas akhir adalah tepat dua jam sebelum akhir shift;
+     * penerbitan pada menit batas masih sah, sesudahnya ditolak.
+     *
+     * @return array{normal_at: CarbonImmutable, cutoff_at: CarbonImmutable, shift_start: CarbonImmutable, shift_end: CarbonImmutable}
+     */
+    public function generatorWindow(CarbonInterface|string $operationalDate, string $code): array
+    {
+        $window = $this->window($operationalDate, $code);
+
+        return [
+            'normal_at' => $window['start']->addMinutes(self::GENERATOR_DELAY_MINUTES),
+            'cutoff_at' => $window['end']->subMinutes(self::GENERATOR_MIN_REMAINING_MINUTES),
+            'shift_start' => $window['start'],
+            'shift_end' => $window['end'],
+        ];
+    }
+
+    /**
+     * @return array{status: string, normal_at: CarbonImmutable, cutoff_at: CarbonImmutable, reason: ?string}
+     */
+    public function generatorReadiness(CarbonInterface|string $operationalDate, string $code, ?CarbonInterface $now = null): array
+    {
+        $now = CarbonImmutable::instance($now ?? Carbon::now())->setTimezone(self::TIMEZONE);
+        $schedule = $this->generatorWindow($operationalDate, $code);
+
+        if ($now->lt($schedule['normal_at'])) {
+            return [
+                'status' => 'NOT_YET',
+                'normal_at' => $schedule['normal_at'],
+                'cutoff_at' => $schedule['cutoff_at'],
+                'reason' => 'Belum waktunya penerbitan WO otomatis.',
+            ];
+        }
+
+        if ($now->gt($schedule['cutoff_at'])) {
+            return [
+                'status' => 'CUTOFF',
+                'normal_at' => $schedule['normal_at'],
+                'cutoff_at' => $schedule['cutoff_at'],
+                'reason' => 'Batas catch-up dua jam sebelum akhir shift sudah terlewati.',
+            ];
+        }
+
+        return [
+            'status' => 'OPEN',
+            'normal_at' => $schedule['normal_at'],
+            'cutoff_at' => $schedule['cutoff_at'],
+            'reason' => null,
+        ];
     }
 
     /**

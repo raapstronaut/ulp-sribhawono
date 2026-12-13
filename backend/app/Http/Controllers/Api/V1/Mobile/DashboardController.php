@@ -33,7 +33,7 @@ class DashboardController extends Controller
 
         // Execution follows the current schedule and exactly the existing field authorization scope.
         $scheduled = FieldWorkScope::query($account)->whereDate('work_date', $date)->where('shift_code', $shift)
-            ->with(['reschedules' => fn ($q) => $q->where('status', WorkOrderReschedule::STATUS_DISETUJUI)])
+            ->with(['reschedules' => fn ($q) => $q->whereIn('status', WorkOrderReschedule::effectiveStatuses())])
             ->get(['id', 'work_type', 'source', 'status', 'work_date', 'shift_code']);
         $apkuk = $scheduled->where('work_type', WorkOrder::TYPE_PEMASANGAN_APKUK);
         $p0 = $scheduled->where('work_type', WorkOrder::TYPE_P0);

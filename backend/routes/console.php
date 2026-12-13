@@ -14,21 +14,22 @@ Artisan::command('inspire', function () {
 SpsScheduler::register(app(\Illuminate\Console\Scheduling\Schedule::class));
 
 // =====================================
-// GENERATOR WO APKUK PER SHIFT (Batch B2)
+// GENERATOR WO APKUK PER SHIFT (WP-02)
 // Hanya terdaftar bila APKUK_GENERATOR_ENABLED=true (default false). Di luar APP_ENV
 // local/testing setiap eksekusi tetap ditolak ApkukGeneratorGuard (fail-closed) sampai model ML
 // dan prosedur readiness tersedia. Railway saat ini hanya menjalankan railway-sync.sh, bukan schedule:run.
 // =====================================
 if (config('apkuk.generator.enabled')) {
     Schedule::command('apkuk:generate-shift --current --generate --trigger=SCHEDULER')
-        ->cron('5 0,8,16 * * *')
+        // Evaluasi tiap 15 menit: :15 adalah jadwal normal, sisanya hanya catch-up idempoten.
+        ->cron('0,15,30,45 * * * *')
         ->timezone('Asia/Jakarta')
         ->withoutOverlapping(30)
         ->appendOutputTo(storage_path('logs/apkuk-generator.log'));
 }
 
 // =====================================
-// PEMBUKA SESI PASILA PER SHIFT (Batch B3.1)
+// PEMBUKA SESI PASILA PER SHIFT (WP-02 readiness gate)
 // Hanya terdaftar bila PASILA_OPENER_ENABLED=true (default false). Dijalankan tepat pada awal
 // shift dan diulang tiap 15 menit: idempoten, sehingga eksekusi yang terlewat atau terlambat
 // tetap membuka sesi shift berjalan (keterlambatan tercatat). Belum diaktifkan di production.

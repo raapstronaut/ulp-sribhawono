@@ -89,4 +89,34 @@ class ShiftServiceTest extends TestCase
         $this->assertSame('2026-10-20', (new ShiftService)->today(Carbon::create(2026, 10, 19, 18, 30, 0, 'UTC')));
         $this->assertSame(['A', 'B', 'C'], (new ShiftService)->codes());
     }
+
+    /**
+     * @return array<string, array{int, int, string}>
+     */
+    public static function generatorBoundaries(): array
+    {
+        return [
+            'before normal' => [8, 14, 'NOT_YET'],
+            'normal exact' => [8, 15, 'OPEN'],
+            'before cutoff' => [13, 59, 'OPEN'],
+            'cutoff exact' => [14, 0, 'OPEN'],
+            'after cutoff' => [14, 1, 'CUTOFF'],
+        ];
+    }
+
+    #[DataProvider('generatorBoundaries')]
+    public function test_generator_window_has_normal_delay_and_two_hour_cutoff(int $hour, int $minute, string $expected): void
+    {
+        $now = Carbon::create(2026, 10, 20, $hour, $minute, 0, ShiftService::TIMEZONE);
+
+        $this->assertSame($expected, (new ShiftService)->generatorReadiness('2026-10-20', 'A', $now)['status']);
+    }
+
+    public function test_generator_window_preserves_shift_c_operational_date_across_midnight(): void
+    {
+        $schedule = (new ShiftService)->generatorWindow('2026-10-20', 'C');
+
+        $this->assertSame('2026-10-21 00:15', $schedule['normal_at']->format('Y-m-d H:i'));
+        $this->assertSame('2026-10-21 06:00', $schedule['cutoff_at']->format('Y-m-d H:i'));
+    }
 }

@@ -66,7 +66,7 @@ class WorkModulesTest extends FoundationTestCase
         // Tanggal PASILA memakai nama bulan Indonesia, bukan "Oct".
         $this->actingAs($this->admin)->get(route('admin.pasila.index'))->assertOk()
             ->assertSee('20 Okt 2026')->assertDontSee('20 Oct 2026')
-            ->assertSee('Pembukaan sesi otomatis nonaktif; sesi dibuka manual oleh Admin.')
+            ->assertSee('Pembukaan mengikuti gate generator dan pekerjaan aktif per POSKO.')
             ->assertSee('Belum ada section terverifikasi');
 
         // Badge "Sebagian data tersedia" tetap tampil, kini dengan penjelasan alasannya.

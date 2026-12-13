@@ -457,7 +457,7 @@
                         <td class="px-4 py-3"><a href="{{ route('admin.work-orders.show', $reschedule->workOrder) }}" class="font-semibold text-blue-600 hover:text-blue-800">{{ $reschedule->workOrder->code }}</a></td>
                         <td class="px-4 py-3"><div class="text-xs font-semibold text-slate-800">{{ $reschedule->reason_code }}</div><div class="text-[11px] text-slate-500">{{ $reschedule->note }}</div></td>
                         <td class="px-4 py-3 text-xs">{{ $reschedule->from_work_date?->format('d/m/Y') }} {{ $reschedule->from_shift_code }} → {{ $reschedule->proposed_work_date?->format('d/m/Y') }} {{ $reschedule->proposed_shift_code }}</td>
-                        <td class="px-4 py-3"><x-admin.status-badge :tone="$reschedule->status === \App\Models\WorkOrderReschedule::STATUS_MENUNGGU_ACC ? 'amber' : 'slate'">{{ $reschedule->status }}</x-admin.status-badge></td>
+                        <td class="px-4 py-3"><x-admin.status-badge :tone="$reschedule->status === \App\Models\WorkOrderReschedule::STATUS_MENUNGGU_ACC ? 'amber' : 'slate'">{{ $reschedule->statusLabel() }}</x-admin.status-badge></td>
                     </tr>
                 @empty
                     <tr><td colspan="4"><x-admin.empty-state title="Belum ada pengajuan reschedule." description="Tidak ada reschedule untuk WO APKUK pada shift ini." /></td></tr>

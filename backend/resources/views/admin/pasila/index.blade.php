@@ -21,8 +21,8 @@
     <x-admin.page-header
         section="Pekerjaan"
         title="PASILA Monitor"
-        state="partial" state-note="Pembukaan sesi otomatis nonaktif; sesi dibuka manual oleh Admin."
-        description="Pantau sesi survei area enam POSKO, laporan patroli, serta WO P0 khusus Admin bila ada."
+        state="partial" state-note="Pembukaan mengikuti gate generator dan pekerjaan aktif per POSKO."
+        description="Pantau readiness generator, sesi PASILA, laporan patroli, serta WO P0 yang berada di luar kuota rutin."
     >
         <x-slot:actions>
             @if ($blockedReason)
@@ -181,8 +181,12 @@
                                 <x-admin.bar :value="$row['selesai']" :max="$targetPerShift" :label="$row['selesai'].' selesai dari target '.$targetPerShift" />
                             </div>
                             <div class="mt-2 text-[11px] text-slate-500">{{ $row['total'] }} WO · {{ $row['aktif'] }} aktif</div>
+                            <div class="mt-1">
+                                <x-admin.status-badge :tone="$row['readiness']['ready'] ? 'emerald' : 'amber'">{{ $row['readiness']['label'] }}</x-admin.status-badge>
+                                <div class="mt-1 max-w-[230px] text-[11px] {{ $row['readiness']['ready'] ? 'text-emerald-700' : 'text-amber-800' }}">{{ $row['readiness']['reason'] }}</div>
+                            </div>
                             @if ($row['reschedule'] > 0)
-                                <div class="mt-1"><x-admin.status-badge tone="amber">{{ $row['reschedule'] }} reschedule menunggu</x-admin.status-badge></div>
+                                <div class="mt-1"><x-admin.status-badge tone="slate">{{ $row['reschedule'] }} reschedule menunggu (legacy; review)</x-admin.status-badge></div>
                             @endif
                         </td>
                         <td class="px-4 py-4 text-[11px]" data-p0-obligation="{{ $row['p0'] === null ? '' : 'TANPA_KUOTA' }}">

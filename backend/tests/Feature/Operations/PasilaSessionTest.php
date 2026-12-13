@@ -4,6 +4,8 @@ namespace Tests\Feature\Operations;
 
 use App\Enums\WorkOrderStatus;
 use App\Models\AuditLog;
+use App\Models\ApkukGenerationRun;
+use App\Models\ApkukShiftAllocation;
 use App\Models\PasilaSession;
 use App\Models\Penyulang;
 use App\Models\Posko;
@@ -188,6 +190,7 @@ class PasilaSessionTest extends OperationsTestCase
     public function test_late_run_records_the_delay_and_never_backfills_an_ended_shift(): void
     {
         $this->travelTo(Carbon::create(2026, 10, 29, 15, 50, 0, ShiftService::TIMEZONE));
+        $this->seedGeneratorReadiness();
 
         // Waktu pemanggil ber-zona WIB tetap disimpan UTC (ditemukan saat uji PostgreSQL).
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI, null, CarbonImmutable::now(ShiftService::TIMEZONE));
@@ -216,6 +219,7 @@ class PasilaSessionTest extends OperationsTestCase
 
     public function test_command_opens_sessions_and_reports_them(): void
     {
+        $this->seedGeneratorReadiness();
         $this->assertSame(0, Artisan::call('pasila:open-shift', ['--trigger' => 'SCHEDULER']));
         $output = Artisan::output();
 
@@ -237,17 +241,19 @@ class PasilaSessionTest extends OperationsTestCase
         ]);
         $before = WorkOrder::query()->orderBy('code')->get(['id', 'status', 'work_date', 'shift_code', 'updated_at'])->toArray();
 
-        $this->open();
+        $result = $this->open();
 
-        $this->assertSame(PasilaSession::STATUS_DIBUKA, $this->sessionOf($this->posko)->status);
+        $this->assertArrayHasKey($this->posko->id, $result['blocked']);
+        $this->assertSame(0, PasilaSession::query()->where('posko_id', $this->posko->id)->count());
         $this->assertSame($before, WorkOrder::query()->orderBy('code')->get(['id', 'status', 'work_date', 'shift_code', 'updated_at'])->toArray());
         $this->assertSame(WorkOrderReschedule::STATUS_MENUNGGU_ACC, WorkOrderReschedule::query()->sole()->status);
-        $this->assertSame(0, DB::table('apkuk_shift_allocations')->count());
-        $this->assertSame(0, DB::table('apkuk_generation_runs')->count());
+        $this->assertSame(4, DB::table('apkuk_shift_allocations')->count());
+        $this->assertSame(1, DB::table('apkuk_generation_runs')->count());
 
         $this->actingAs($this->admin)->get(route('admin.pasila.index'))
             ->assertOk()
-            ->assertSeeInOrder(['PUGUNG', 'Dibuka', 'PSL-20261029-A-PUGUNG', 'Rekomendasi sistem', 'LBSM BEDANA', '0/6', '2 WO · 2 aktif', '1 reschedule menunggu', 'Tidak ada kuota P0']);
+            ->assertSee('PASILA belum tersedia')
+            ->assertSee('Pengajuan penundaan belum valid');
     }
 
     public function test_sessions_are_still_recorded_when_no_section_reference_exists(): void
@@ -386,6 +392,7 @@ class PasilaSessionTest extends OperationsTestCase
 
     public function test_manual_flag_opens_only_the_admin_web_path_and_never_the_scheduler_or_cli(): void
     {
+        $this->seedGeneratorReadiness();
         config(['pasila.opener.enabled' => false, 'pasila.opener.manual_enabled' => true]);
 
         $this->assertSame('REFUSED', $this->open()['status'], 'CLI tetap ditolak dengan flag manual saja.');
@@ -413,6 +420,7 @@ class PasilaSessionTest extends OperationsTestCase
 
     public function test_admin_web_open_uses_the_same_opener_and_is_refused_when_disabled(): void
     {
+        $this->seedGeneratorReadiness();
         $this->actingAs($this->admin)->post(route('admin.pasila.open'))
             ->assertRedirect(route('admin.pasila.index', ['work_date' => '2026-10-29', 'shift_code' => 'A']))
             ->assertSessionHas('flash', '4 sesi PASILA dibuka untuk shift berjalan; 0 sesi sudah ada sebelumnya.');
@@ -479,7 +487,50 @@ class PasilaSessionTest extends OperationsTestCase
      */
     private function open(): array
     {
+        $this->seedGeneratorReadiness();
+
         return app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
+    }
+
+    private function seedGeneratorReadiness(): void
+    {
+        if (! config('pasila.opener.enabled')) {
+            return;
+        }
+
+        $current = app(ShiftService::class)->instanceAt();
+        $shift = ShiftInstance::ensure(app(ShiftService::class), $current['operational_date'], $current['code']);
+        $run = ApkukGenerationRun::query()->where('shift_instance_id', $shift->id)->where('mode', ApkukGenerationRun::MODE_GENERATE)->latest('id')->first();
+        if ($run === null) {
+            $run = ApkukGenerationRun::create([
+                'shift_instance_id' => $shift->id,
+                'mode' => ApkukGenerationRun::MODE_GENERATE,
+                'status' => ApkukGenerationRun::STATUS_COMPLETED,
+                'trigger' => ApkukGenerationRun::TRIGGER_CLI,
+                'strategy' => 'TEST',
+                'strategy_version' => 'TEST-1',
+                'is_machine_learning' => false,
+                'app_environment' => 'testing',
+                'started_at' => now(),
+                'finished_at' => now(),
+            ]);
+        }
+        foreach (Posko::query()->where('is_active', true)->get() as $posko) {
+            ApkukShiftAllocation::firstOrCreate([
+                'shift_instance_id' => $shift->id,
+                'posko_id' => $posko->id,
+            ], [
+                'generation_run_id' => $run->id,
+                'target_count' => 6,
+                'carry_over_count' => 0,
+                'existing_count' => 0,
+                'generated_count' => 0,
+                'total_count' => 0,
+                'shortfall_count' => 6,
+                'overload_count' => 0,
+                'generated_at' => now(),
+            ]);
+        }
     }
 
     private function sessionOf(Posko $posko, string $date = '2026-10-29', string $code = 'A'): PasilaSession

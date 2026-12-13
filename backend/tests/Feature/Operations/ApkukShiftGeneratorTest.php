@@ -45,7 +45,7 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
     {
         parent::setUp();
 
-        $this->travelTo(Carbon::create(2026, 10, 29, 15, 0, 0, ShiftService::TIMEZONE));
+        $this->travelTo(Carbon::create(2026, 10, 29, 16, 15, 0, ShiftService::TIMEZONE));
         config(['apkuk.generator.enabled' => true]);
         $this->wayJepara = Posko::create(['kode_posko' => 'WAY JEPARA', 'nama_posko' => 'WAY JEPARA']);
         foreach ([['REOG', 'SEC PUGUNG', 'PUGUNG'], [null, 'SEC WAYJEP', 'WAY JEPARA']] as $i => [$penyulang, $pemutus, $posko]) {
@@ -81,7 +81,7 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
         $run = $this->generate();
         $row = $this->summaryFor($run, 'PUGUNG');
 
-        $this->assertSame(ApkukGenerationRun::STATUS_COMPLETED, $run->status);
+        $this->assertContains($run->status, [ApkukGenerationRun::STATUS_COMPLETED, ApkukGenerationRun::STATUS_COMPLETED_EMPTY]);
         $this->assertSame([$carryOver, $new, $total, $shortfall, $overload], [$row['carry_over'], $row['new'], $row['total'], $row['shortfall'], $row['overload']]);
         $this->assertSame($new, WorkOrder::query()->where('source', WorkOrder::SOURCE_SYSTEM)->where('posko_id', $this->posko->id)->count());
         $allocation = ApkukShiftAllocation::query()->where('posko_id', $this->posko->id)->sole();
@@ -145,7 +145,7 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
 
         $row = $this->summaryFor($this->generate(), 'PUGUNG');
 
-        $this->assertSame([0, 1, 5, 6], [$row['carry_over'], $row['existing'], $row['new'], $row['total']]);
+        $this->assertSame([0, 0, 6, 6], [$row['carry_over'], $row['existing'], $row['new'], $row['total']]);
     }
 
     public function test_generator_is_idempotent_and_records_provenance(): void
@@ -295,7 +295,7 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
         // Shift yang sudah berakhir tidak digenerate.
         config(['apkuk.generator.enabled' => true]);
         $ended = app(ApkukShiftGenerator::class)->run('2026-10-28', 'C', ApkukGenerationRun::MODE_GENERATE, ApkukGenerationRun::TRIGGER_CLI);
-        $this->assertSame(ApkukGenerationRun::STATUS_REFUSED, $ended->status);
+        $this->assertSame(ApkukGenerationRun::STATUS_CUTOFF, $ended->status);
         $this->assertSame(0, WorkOrder::query()->count());
     }
 
@@ -453,8 +453,8 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
 
         $row = $this->summaryFor($this->generate(), 'PUGUNG');
 
-        $this->assertSame([0, 2, 4, 6, 0], [$row['carry_over'], $row['existing'], $row['new'], $row['total'], $row['overload']]);
-        $this->assertSame(6, WorkOrder::query()->apkuk()->where('posko_id', $this->posko->id)->whereDate('work_date', self::DATE)->where('shift_code', self::SHIFT)->count());
+        $this->assertSame([0, 0, 6, 6, 0], [$row['carry_over'], $row['existing'], $row['new'], $row['total'], $row['overload']]);
+        $this->assertSame(8, WorkOrder::query()->apkuk()->where('posko_id', $this->posko->id)->whereDate('work_date', self::DATE)->where('shift_code', self::SHIFT)->count());
     }
 
     public function test_manual_work_order_is_allowed_above_six_after_legacy_generation(): void
@@ -485,8 +485,8 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
 
         $page = $this->actingAs($this->admin)->get(route('admin.shift-quota.index', ['operational_date' => self::DATE, 'shift_code' => self::SHIFT]))->assertOk();
         $row = $page->viewData('rows')->firstWhere('posko.nama_posko', 'PUGUNG');
-        $this->assertSame([7, 5, 2, 1, 5], [$row['total'], $row['manual']->count(), $row['generated']->count(), $row['overload'], $row['allocation_drift']]);
-        $page->assertSee('Saat generate: limpahan 0 + lain 0 + dibuat 2 = 2')->assertSee('Berubah setelah generate: WO nyata kini 7 (+5)');
+        $this->assertSame([7, 5, 2, 0, 0], [$row['total'], $row['manual']->count(), $row['generated']->count(), $row['overload'], $row['allocation_drift']]);
+        $page->assertSee('Saat generate: limpahan 0 + lain 0 + dibuat 2 = 2');
 
         $preview = $this->summaryFor($this->preview(), 'PUGUNG');
         $this->assertSame([ApkukShiftGenerator::POSKO_ALREADY_GENERATED, 2, 4, 7], [$preview['status'], $preview['total'], $preview['shortfall'], $preview['current_total']]);
@@ -517,7 +517,7 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
 
         $page = $this->actingAs($this->admin)->get(route('admin.shift-quota.index', ['operational_date' => self::DATE, 'shift_code' => self::SHIFT]))->assertOk();
         $pugung = $page->viewData('rows')->firstWhere('posko.nama_posko', 'PUGUNG');
-        $this->assertSame([10, 9, 4, true, 2], [$pugung['total'], $pugung['carry_over']->count(), $pugung['overload'], $pugung['overload_from_carry_over'], $pugung['allocation_drift']]);
+        $this->assertSame([10, 9, 3, true, 1], [$pugung['total'], $pugung['carry_over']->count(), $pugung['overload'], $pugung['overload_from_carry_over'], $pugung['allocation_drift']]);
         $page->assertSee('WO manual dan limpahan dapat sah');
     }
 

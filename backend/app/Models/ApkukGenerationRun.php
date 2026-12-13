@@ -20,6 +20,15 @@ class ApkukGenerationRun extends Model
 
     public const STATUS_FAILED = 'FAILED';
 
+    public const STATUS_NOT_YET = 'NOT_YET';
+
+    public const STATUS_CUTOFF = 'CUTOFF';
+
+    // The original migration limits status to varchar(16); keep new values within that contract.
+    public const STATUS_COMPLETED_EMPTY = 'EMPTY';
+
+    public const STATUS_ALREADY_DONE = 'ALREADY_DONE';
+
     public const TRIGGER_ADMIN_WEB = 'ADMIN_WEB';
 
     public const TRIGGER_CLI = 'CLI';
@@ -35,6 +44,10 @@ class ApkukGenerationRun extends Model
         self::STATUS_COMPLETED => 'Selesai',
         self::STATUS_REFUSED => 'Ditolak pengaman',
         self::STATUS_FAILED => 'Gagal',
+        self::STATUS_NOT_YET => 'Belum waktunya',
+        self::STATUS_CUTOFF => 'Cutoff terlewati',
+        self::STATUS_COMPLETED_EMPTY => 'Selesai tanpa WO baru',
+        self::STATUS_ALREADY_DONE => 'Run sudah selesai',
     ];
 
     protected $fillable = [

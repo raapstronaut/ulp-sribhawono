@@ -47,6 +47,7 @@ class PasilaClosureTest extends OperationsTestCase
             DB::table('section_pic_source_rows')->insert(['penyulang_raw' => $p, 'pemutus_raw' => $s, 'posko_pic_raw' => $k, 'source_row_number' => $i + 2, 'created_at' => now(), 'updated_at' => now()]);
         }
         ReferenceCode::create(['category' => ReferenceCode::CATEGORY_PASILA_FINDING, 'code' => 'POHON_DEKAT_JTM', 'label' => 'Pohon dekat JTM']);
+        $this->seedGeneratorReadinessForCurrentShift();
         app(PasilaShiftOpener::class)->openCurrent(PasilaSession::TRIGGER_CLI);
         $this->session = PasilaSession::query()->where('posko_id', $this->posko->id)->sole();
         $this->account = $this->fieldAccount($this->poskoTeam, 'posko_pugung_app');

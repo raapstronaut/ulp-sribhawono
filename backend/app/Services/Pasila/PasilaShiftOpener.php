@@ -38,6 +38,7 @@ final class PasilaShiftOpener
         private readonly ShiftService $shifts,
         private readonly PasilaSectionStrategy $strategy,
         private readonly AuditLogger $audit,
+        private readonly PasilaReadinessGate $readiness,
     ) {}
 
     public function strategy(): PasilaSectionStrategy
@@ -65,17 +66,17 @@ final class PasilaShiftOpener
     }
 
     /**
-     * @return array{status: string, message: ?string, shift: ?ShiftInstance, created: array<int, PasilaSession>, existing: int}
+     * @return array{status: string, message: ?string, shift: ?ShiftInstance, created: array<int, PasilaSession>, existing: int, blocked: array<string, array<string,mixed>>}
      */
     public function openCurrent(string $trigger, ?User $actor = null, ?CarbonImmutable $now = null): array
     {
         if ($blocked = $this->blockedReason($trigger)) {
-            return ['status' => 'REFUSED', 'message' => $blocked, 'shift' => null, 'created' => [], 'existing' => 0];
+            return ['status' => 'REFUSED', 'message' => $blocked, 'shift' => null, 'created' => [], 'existing' => 0, 'blocked' => []];
         }
         // Jalur manual hanya untuk Admin aktif (selain middleware rute), agar flag manual tidak
         // dapat dipakai pemanggil lain.
         if ($trigger === PasilaSession::TRIGGER_ADMIN_WEB && ($actor === null || $actor->role !== User::ROLE_ADMIN || ! $actor->is_active)) {
-            return ['status' => 'REFUSED', 'message' => 'Pembukaan sesi PASILA manual hanya dapat dilakukan Admin aktif.', 'shift' => null, 'created' => [], 'existing' => 0];
+            return ['status' => 'REFUSED', 'message' => 'Pembukaan sesi PASILA manual hanya dapat dilakukan Admin aktif.', 'shift' => null, 'created' => [], 'existing' => 0, 'blocked' => []];
         }
 
         $now ??= CarbonImmutable::now();
@@ -83,22 +84,31 @@ final class PasilaShiftOpener
         $shift = ShiftInstance::ensure($this->shifts, $current['operational_date'], $current['code']);
 
         try {
-            [$created, $existing] = DB::transaction(fn () => $this->open($shift, $trigger, $actor, $now));
+            [$created, $existing, $blocked] = DB::transaction(fn () => $this->open($shift, $trigger, $actor, $now));
         } catch (UniqueConstraintViolationException) {
-            return ['status' => 'REFUSED', 'message' => 'Sesi PASILA shift ini baru saja dibuka proses lain; tidak ada sesi ganda yang dibuat.', 'shift' => $shift, 'created' => [], 'existing' => 0];
+            return ['status' => 'REFUSED', 'message' => 'Sesi PASILA shift ini baru saja dibuka proses lain; tidak ada sesi ganda yang dibuat.', 'shift' => $shift, 'created' => [], 'existing' => 0, 'blocked' => []];
         } catch (QueryException $e) {
             // 55P03 = lock_not_available: pembuka lain untuk shift ini belum selesai.
             if ($e->getCode() === '55P03') {
-                return ['status' => 'REFUSED', 'message' => 'Pembukaan sesi PASILA shift ini sedang diproses lebih dari '.ApkukSyncLock::LOCK_TIMEOUT.'. Tidak ada perubahan; coba lagi.', 'shift' => $shift, 'created' => [], 'existing' => 0];
+                return ['status' => 'REFUSED', 'message' => 'Pembukaan sesi PASILA shift ini sedang diproses lebih dari '.ApkukSyncLock::LOCK_TIMEOUT.'. Tidak ada perubahan; coba lagi.', 'shift' => $shift, 'created' => [], 'existing' => 0, 'blocked' => []];
             }
             throw $e;
         }
 
-        return ['status' => 'COMPLETED', 'message' => null, 'shift' => $shift, 'created' => $created, 'existing' => $existing];
+        $message = $blocked === [] ? null : 'Sebagian Posko belum memenuhi readiness PASILA; tidak ada sesi yang dibuka untuk Posko tersebut.';
+
+        return [
+            'status' => ($created !== [] || $existing > 0 || $blocked === []) ? 'COMPLETED' : 'BLOCKED',
+            'message' => $message,
+            'shift' => $shift,
+            'created' => $created,
+            'existing' => $existing,
+            'blocked' => $blocked,
+        ];
     }
 
     /**
-     * @return array{0: array<int, PasilaSession>, 1: int}
+     * @return array{0: array<int, PasilaSession>, 1: int, 2: array<string, array<string,mixed>>}
      */
     private function open(ShiftInstance $shift, string $trigger, ?User $actor, CarbonImmutable $now): array
     {
@@ -107,12 +117,23 @@ final class PasilaShiftOpener
         $existing = PasilaSession::query()->where('shift_instance_id', $shift->getKey())->pluck('posko_id')->all();
         $poskos = Posko::query()->where('is_active', true)->whereNotIn('id', $existing)->orderBy('nama_posko')->get();
         if ($poskos->isEmpty()) {
-            return [[], count($existing)];
+            return [[], count($existing), []];
         }
 
         $map = SectionPoskoMap::load();
         $created = [];
+        $blocked = [];
         foreach ($poskos as $posko) {
+            $readiness = $this->readiness->assess($shift, $posko, $now);
+            if (! $readiness['ready']) {
+                $blocked[$posko->getKey()] = [
+                    'posko' => $posko->nama_posko,
+                    'code' => $readiness['code'],
+                    'reason' => $readiness['reason'],
+                ];
+
+                continue;
+            }
             $sections = $map->sectionsForPosko($posko->getKey());
             $pick = $sections === [] ? null : $this->strategy->recommend($posko, $sections, $shift);
             $entry = $pick['entry'] ?? null;
@@ -157,7 +178,7 @@ final class PasilaShiftOpener
             $created[] = $session;
         }
 
-        return [$created, count($existing)];
+        return [$created, count($existing), $blocked];
     }
 
     /**

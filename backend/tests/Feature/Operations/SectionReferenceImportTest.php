@@ -155,6 +155,7 @@ class SectionReferenceImportTest extends OperationsTestCase
     {
         config(['pasila.opener.enabled' => true]);
         $this->travelTo(Carbon::create(2026, 10, 29, 8, 5, 0, ShiftService::TIMEZONE));
+        $this->seedGeneratorReadinessForCurrentShift();
         $opener = app(PasilaShiftOpener::class);
         $opener->openCurrent(PasilaSession::TRIGGER_CLI);
         $pugungSession = PasilaSession::query()->where('posko_id', $this->posko->id)->sole();
@@ -190,6 +191,7 @@ class SectionReferenceImportTest extends OperationsTestCase
 
         // Sesi shift berikutnya merekomendasikan dari referensi baru.
         $this->travelTo(Carbon::create(2026, 10, 29, 16, 5, 0, ShiftService::TIMEZONE));
+        $this->seedGeneratorReadinessForCurrentShift();
         $opener->openCurrent(PasilaSession::TRIGGER_CLI);
         $next = PasilaSession::query()->whereHas('shiftInstance', fn ($q) => $q->where('shift_code', 'B'))->with('posko')->get()->mapWithKeys(fn ($s) => [$s->posko->nama_posko => $s->section_name])->all();
         $this->assertSame('LBSM BEDANA', $next['PUGUNG']);
