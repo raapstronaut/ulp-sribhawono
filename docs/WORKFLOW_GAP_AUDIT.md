@@ -346,3 +346,11 @@ Hasil postcheck dicatat di laporan akhir sesi. Ringkasnya:
 
 - `git status` hanya bertambah tiga file dokumen ini.
 - Snapshot hitungan dan md5 tabel bisnis identik dengan snapshot awal audit.
+
+## WP-02 update (13 Desember 2026)
+
+Audit baseline di atas tetap dipertahankan sebagai histori. Implementasi lokal WP-02 sekarang menutup gap C5, C7, G1, G2, J2, dan J3 pada jalur yang disentuh: reschedule baru efektif langsung, ledger kuota aditif, generator memiliki jendela normal/cutoff dan status run yang dapat diaudit, serta opener PASILA memakai gate generator dan pekerjaan aktif per Posko.
+
+Gap berikut **belum** boleh dianggap tertutup untuk GO LIVE: migrasi ledger belum dijalankan pada DB bersama, joint test Android belum dilakukan, backup/restore belum dibuktikan pada run ini, keputusan tiga WO uji dan enam sesi PASILA historis belum diambil, dan flag produksi belum diaktifkan. Tidak ada data bisnis yang diubah untuk WP-02.
+
+Bukti teknis dan kontrak mobile ada di `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` dan `docs/MOBILE_HANDOVER_WP02.md`. Snapshot read-only tetap menunjukkan 3 WO uji `DITUGASKAN` dan 6 sesi PASILA historis `DIBUKA`; keduanya sengaja tidak disentuh.

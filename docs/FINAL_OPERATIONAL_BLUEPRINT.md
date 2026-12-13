@@ -321,3 +321,14 @@ Aturan lama di bawah ini tetap tercatat di dokumen historisnya. Mulai sekarang y
 - PLN **belum** mengesahkan keputusan [RAFI] secara resmi.
 - Blueprint ini **tidak** menyatakan bahwa sistem siap GO LIVE pada 28 Desember 2026.
 - Blueprint ini **tidak** memuat kredensial, data personel sensitif, foto, dataset, atau data mentah PLN.
+
+## 19. Addendum implementasi WP-02 (13 Desember 2026)
+
+Untuk paket kerja WP-02, keputusan pengembangan Rafi yang menggantikan status terbuka D-01, D-02, D-03, D-04, dan D-10 adalah:
+
+- reschedule baru yang valid langsung efektif; `MENUNGGU_ACC` dipertahankan hanya untuk kompatibilitas legacy;
+- kuota rutin dilacak dengan ledger append-only; generator dan reschedule efektif memakai enam slot, sedangkan manual, P0, reopen, dan penggantian target berada di luar kuota;
+- generator normal berjalan 15 menit setelah awal shift dan catch-up berhenti tepat dua jam sebelum akhir shift;
+- `SELESAI_DITERUSKAN` dipertahankan untuk limpahan utama, bukan eskalasi independen.
+
+Implementasi lokal dan handover rinci dicatat dalam `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` serta `docs/MOBILE_HANDOVER_WP02.md`. Catatan ini tidak mengubah keputusan PLN yang belum disahkan dan tidak menyatakan lingkungan produksi telah diaktifkan.

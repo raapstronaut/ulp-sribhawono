@@ -1,0 +1,49 @@
+# WP-02 — Siklus Operasional POSKO
+
+Status: implementasi lokal di branch `main`, 13 Desember 2026. Dokumen ini adalah handover teknis-operasional; bukan persetujuan PLN dan bukan bukti GO LIVE.
+
+## Keputusan yang dipakai
+
+Keputusan berikut dicatat sebagai keputusan pengembangan Rafi untuk WP-02:
+
+- **D-01:** reschedule mobile yang valid menjadi efektif langsung. `MENUNGGU_ACC` tetap dibaca sebagai status legacy; Review & Validasi tetap tersedia untuk antrean lama dan koreksi Admin.
+- **D-02:** kuota rutin memakai ledger append-only. Generator dan reschedule efektif memakai slot; pembatalan tidak menghapus histori slot. P0, reopen, penggantian target, dan WO manual berada di luar kuota rutin.
+- **D-03:** WO manual Admin boleh melebihi enam. Monitor memisahkan `routine_total` dari `manual/outside_quota`; WO manual tidak mengambil slot generator.
+- **D-04:** generator normal berjalan 15 menit setelah awal shift. Catch-up dibuka sampai tepat dua jam sebelum akhir shift; setelah cutoff tidak ada penerbitan otomatis.
+- **D-10:** `SELESAI_DITERUSKAN` tetap dipertahankan untuk limpahan utama. Temuan/eskalasi independen tidak boleh menutup WO asal.
+
+## Generator dan kuota
+
+Hari operasional tetap 08:00–08:00 WIB dengan A 08:00–16:00, B 16:00–00:00, dan C 00:00–08:00. Jadwal generator normal adalah 08:15, 16:15, dan 00:15. Scheduler mendaftarkan polling tiap 15 menit; idempotensi dan unique allocation memastikan polling catch-up tidak membuat WO ganda.
+
+Per Posko dan shift, target rutin adalah enam slot. Carry-over reschedule efektif mendapat prioritas kuota, lalu generator mengisi slot kosong dengan kandidat valid. Run yang tidak menghasilkan kandidat dicatat sebagai `EMPTY`; run ulang setelah alokasi selesai dicatat sebagai `ALREADY_DONE`. Status `NOT_YET` dan `CUTOFF` dicatat tanpa menerbitkan WO.
+
+`apkuk_quota_ledger_entries` adalah migrasi aditif dan append-only. Event key unik membuat pencatatan retry aman. Kolom `counts_toward_routine` membedakan pemakaian enam slot dari pekerjaan manual/di luar kuota. Sampai migrasi diaktifkan pada lingkungan target, service tetap memakai allocation dan data WO legacy sebagai fallback baca.
+
+## Reschedule
+
+Endpoint mobile yang ada tetap dipakai: `POST /api/v1/mobile/work-orders/{id}/reschedules`. Validasi alasan, catatan, tanggal, shift, dan `client_request_id` dilakukan server-side. Transaksi mengunci WO dan shift tujuan, memindahkan jadwal, mengubah status menjadi `DIJADWALKAN_ULANG`, lalu mencatat event `RESCHEDULE` pada ledger.
+
+Status `RESCHEDULE_DIAJUKAN` dan `DISETUJUI` tidak dihapus agar data lama dapat dibaca. Approval Admin lama bersifat kompatibilitas; pengajuan baru tidak menunggu approval untuk menjadi efektif. Setiap reschedule efektif berikutnya tetap dicatat sebagai event terpisah.
+
+## Gate PASILA
+
+Opener, Web Admin, dan API mobile memakai `PasilaReadinessGate` yang sama. Satu Posko hanya dianggap siap bila:
+
+1. ada run generator `COMPLETED`, `EMPTY`, atau `ALREADY_DONE` untuk Posko/shift tersebut;
+2. tidak ada WO aktif `DITUGASKAN` atau `DIKERJAKAN`;
+3. tidak ada pengajuan legacy `RESCHEDULE_DIAJUKAN` yang belum diputuskan;
+4. WO `DIJADWALKAN_ULANG` dengan reschedule efektif dan WO terminal tidak memblokir.
+
+Jika generator gagal, belum berjalan, atau cutoff tanpa run sukses untuk Posko, PASILA tetap tertahan. Sesi historis tidak ditutup otomatis; readiness hanya mengatur pembukaan/sajian status saat ini.
+
+## Aktivasi dan batasan handover
+
+- Migrasi ledger **belum dijalankan** pada database dev bersama.
+- Flag generator dan opener tetap nonaktif di lingkungan lokal; scheduler tidak dijalankan selama pekerjaan ini.
+- Tidak ada sync/apply SPS, generator produksi, perubahan data bisnis, atau perubahan Flutter.
+- Sebelum aktivasi: review Rafi, migrasi terencana, snapshot/backup, uji restore, joint test Web Admin–Android, dan persetujuan aktivasi flag wajib selesai.
+
+## Bukti pengujian lokal
+
+Targeted suite WP-02: **94 tests passed, 1.080 assertions**. Full backend regression: **982 tests passed, 9.438 assertions**. Cakupan meliputi generator, idempotensi, lock, cutoff, kuota manual, reschedule efektif, gate PASILA, opener, snapshot penutupan, dan kontrak API mobile. Verifikasi environment tetap menjadi gate terpisah.

@@ -5,9 +5,9 @@
 | Disusun | 12 Desember 2026 |
 | Acuan | `FINAL_OPERATIONAL_BLUEPRINT.md` (aturan) dan `WORKFLOW_GAP_AUDIT.md` (gap, dengan ID seperti C5 atau H1) |
 | Target internal | GO LIVE 28 Desember 2026, sekitar 16 hari kalender dari tanggal penyusunan |
-| Status | Usulan. **Belum ada paket yang dimulai.** Implementasi menunggu tinjauan Rafi. |
+| Status | WP-01 dan implementasi lokal WP-02 tersedia untuk review. Belum ada aktivasi produksi. |
 
-Checkpoint kerja saat ini: branch `main`, HEAD lokal `b8093aa`, `origin/main` `1f5b9d6`. WP-01 sudah diimplementasikan lokal dan menunggu review Rafi; WP-02 dan paket berikutnya belum dimulai. Target 28 Desember tetap target internal, bukan jaminan GO LIVE.
+Checkpoint kerja saat ini: branch `main`; WP-01 dan WP-02 telah diimplementasikan lokal untuk review. Tidak ada migrasi, generator, sync/apply, scheduler, atau perubahan data bisnis yang dijalankan pada environment bersama. Target 28 Desember tetap target internal, bukan jaminan GO LIVE.
 
 ## 0. Penilaian jujur terhadap target 28 Desember
 
@@ -75,6 +75,8 @@ Implementasi lokal mencakup tiga entry point SPS, guard scheduler default-off, r
 | D-12 | OPEN | Rekomendasi: histori append-only dan cegah hitung selesai ganda saat reopen. |
 | D-13 | OPEN / lokal terkonfigurasi | Local guard memakai 0,95; Rafi perlu menyetujui ambang dan prosedur aktivasi. |
 | D-14 | OPEN | Review fingerprint APKUK, rekonsiliasi #200, dan duplikat secara terpisah; tidak ada apply di WP-01. |
+
+Catatan superseding untuk WP-02: D-01, D-02, D-03, D-04, dan D-10 dipakai sebagai keputusan pengembangan lokal. Rinciannya ada di `docs/WP02_POSKO_OPERATIONAL_CYCLE.md`; status produksi tetap menunggu review dan persetujuan aktivasi.
 
 ## WP-02 — Siklus POSKO: generator, kuota, reschedule, gate PASILA
 
@@ -216,3 +218,9 @@ Bila salah satu gate tidak lulus, GO LIVE **ditunda** atau dijalankan dengan lin
 WP-01 → (D-01 sampai D-04 dijawab) → WP-02 → WP-03 → WP-04, dengan WP-10 berjalan paralel.
 
 Setelah GO LIVE: WP-06 → WP-05 (setelah D-06) → WP-07 → WP-08 → WP-09.
+
+## WP-02 handoff update (13 Desember 2026)
+
+WP-02 telah diimplementasikan secara lokal untuk review. D-01, D-02, D-03, D-04, dan D-10 dipakai sebagai keputusan pengembangan pada branch ini: reschedule baru efektif langsung, ledger kuota bersifat append-only, WO manual berada di luar kuota, cutoff generator adalah dua jam sebelum akhir shift, dan `SELESAI_DITERUSKAN` dipertahankan untuk limpahan utama.
+
+Implementasi tidak berarti paket siap produksi. Migrasi ledger, aktivasi flag, scheduler, snapshot/backup, restore test, keputusan data historis, dan joint test Android tetap menjadi prasyarat GO LIVE. Handover: `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` dan `docs/MOBILE_HANDOVER_WP02.md`.
