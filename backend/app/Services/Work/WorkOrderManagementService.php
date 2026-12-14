@@ -72,7 +72,10 @@ class WorkOrderManagementService
         if ($workOrder->isApkuk()) {
             $target = $workOrder->apkukTarget;
 
-            return $target !== null && $target->inspection_finding_id === null ? self::TARGET_APKUK : null;
+            // Hanya target SPS yang dapat diganti dengan baris SPS lain; target INSPEKSI dan kebutuhan
+            // internal TL tidak pernah ditukar menjadi baris SPS.
+            return $target !== null && $target->inspection_finding_id === null && $target->getAttribute('apkuk_internal_need_id') === null
+                ? self::TARGET_APKUK : null;
         }
 
         $location = $workOrder->locationTarget;

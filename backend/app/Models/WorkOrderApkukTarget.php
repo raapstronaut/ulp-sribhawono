@@ -18,6 +18,7 @@ class WorkOrderApkukTarget extends Model
         'work_order_id',
         'apkuk_id',
         'inspection_finding_id',
+        'apkuk_internal_need_id',
         'target_key',
         'active_target_key',
         'no_tiang',
@@ -57,6 +58,12 @@ class WorkOrderApkukTarget extends Model
     public function apkuk(): BelongsTo
     {
         return $this->belongsTo(Apkuk::class);
+    }
+
+    /** Origin of a POSKO APKUK WO created from a TL-entered internal need (no SPS row). */
+    public function internalNeed(): BelongsTo
+    {
+        return $this->belongsTo(ApkukInternalNeed::class, 'apkuk_internal_need_id');
     }
 
     /** Origin of a POSKO APKUK WO created from an approved INSPEKSI finding. */

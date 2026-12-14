@@ -108,3 +108,44 @@ Perilaku tanpa skema: halaman Data Internal menampilkan peringatan skema belum t
 - Hash semantik `poskos` (6) dan `penyulangs` (16) tanpa kolom baru **identik** sebelum/sesudah; semua baris `managed_internally=false`. Tidak ada backfill.
 - Diverifikasi: `section_alias_decisions` 1 FK + index, `vegetation_trees` 2 FK + unique `id_pohon` + index; keduanya kosong; batch 17; tidak ada migrasi pending.
 - Smoke read-only: semua tab Data Internal, halaman Aset, ekspor aset dan WO HTTP 200; banner skema hilang; empat alias tetap tanpa keputusan (USULAN).
+
+## 9. Penutupan gap (lanjutan, 14 Desember 2026)
+
+Migration baru `2026_12_19_000001_add_internal_assets_and_apkuk_needs` (aditif): `network_assets`, `apkuk_internal_needs`, kolom `work_order_apkuk_targets.apkuk_internal_need_id`. **Belum diterapkan** di DB mana pun. SQLite up/down/up lulus, dan PG pretend berisi 16 statement aditif (2 tabel baru + 1 kolom nullable + FK/index). Tanpa skema, tab terkait menampilkan banner `data-internal-asset-schema-missing`, penulisan ditolak (`INTERNAL_ASSET_SCHEMA_UNAVAILABLE`), dan pool kebutuhan kosong. Alur lama tidak berubah.
+
+### 9.1 Aset jaringan internal (tab **Aset Jaringan**)
+- Jenis: TIANG_TM, GARDU, RECLOSER, LBSM, FCO. Identitas (jenis, kode) unik, kode dinormalisasi huruf besar.
+- Provenance tercatat, bukan ditebak:
+  - kode yang ada di `keypoints` (RECLOSER/LBSM/FCO) atau `asset_source_rows` (TIANG_TM/GARDU) dicatat `SPS_REF` + id baris sumber;
+  - kode yang muncul lebih dari sekali di sumber ditolak (identitas ambigu);
+  - penyulang yang berbeda dari sumber ditolak (konflik identitas).
+- Data sinkronisasi tidak pernah diubah. `keypoints` tetap milik `keypoint:sync`, sehingga registri internal sengaja berada di tabel terpisah.
+- Aset yang sudah dipakai WO atau kebutuhan APKUK: jenis, kode dan penyulang terkunci, tidak dapat dihapus, hanya dinonaktifkan.
+- Tidak ada atribut teknis yang dikarang (hanya kode, nama opsional, koordinat opsional dalam wilayah operasi, referensi, catatan).
+- Dipakai alur penugasan: form WO HARSUS punya sumber **Aset internal** (`target_type = ASET_INTERNAL`). Aset yang merujuk keypoint memakai kunci `KEYPOINT:{id}` yang sama, sehingga tidak ada dua WO aktif untuk aset yang sama lintas sumber.
+
+### 9.2 Kebutuhan APKUK internal (tab **Kebutuhan APKUK**)
+- TL mencatat: penyulang, tiang (atau aset TIANG_TM), jumlah 1–50, alasan/dasar, referensi, Section, koordinat. **Tidak ada baris `apkuks` yang dibuat.**
+- Pencegahan hitung ganda (kunci = penyulang + tiang ternormalisasi):
+  - satu kebutuhan terbuka per tiang;
+  - ditolak bila tiang punya WO APKUK aktif atau temuan INSPEKSI POSKO tervalidasi yang belum menjadi WO;
+  - laporan SPS lama BELUM EKSEKUSI di tiang yang sama hanya dapat digantikan dengan konfirmasi eksplisit (`supersede_legacy`). Jejaknya disimpan, laporan lama tidak diubah, dan generator tidak merencanakan WO SPS untuk tiang itu.
+- Integrasi:
+  - `ApkukNeedPool` masuk ke generator APKUK (sumber `TL`, alasan `KEBUTUHAN_DICATAT_TL`) setelah temuan INSPEKSI dan sebelum ranking SPS;
+  - pemetaan POSKO memakai `SectionPoskoMap`; ditahan bila Section tidak terpetakan, WO aktif, atau tiang ganda;
+  - WO manual dari halaman kebutuhan menghormati kuota shift dan validasi tim/POSKO.
+- WO dari kebutuhan: `work_order_apkuk_targets.apkuk_id = null`, `apkuk_internal_need_id` terisi, `source_status = KEBUTUHAN_TL`; kebutuhan menjadi DITUGASKAN. Target ini tidak dapat diganti lewat "ganti target".
+- Catatan: pilot generator INSPEKSI-penuh menganggap WO kebutuhan sebagai WO sistem lama, sehingga gerbangnya tetap tertutup (fail-closed).
+
+### 9.3 Alias Section
+Tidak berubah. 4 alias usulan tetap tanpa keputusan, 134 kandidat tetap ditahan, dan keputusan tetap memerlukan referensi, pratinjau dampak dan audit, tanpa memindahkan WO aktif.
+
+### 9.4 Ekspor
+- Setiap dataset kini tersedia sebagai **CSV**, **Excel (.xlsx)** dan **Cetak/PDF**:
+  - Excel ditulis dengan `ZipArchive` bawaan PHP (`App\Support\Export\XlsxWriter`), tanpa dependensi baru;
+  - Cetak/PDF adalah halaman HTML siap cetak (simpan sebagai PDF dari browser), dibatasi 2000 baris.
+- Dataset baru: kebutuhan APKUK internal; dataset aset mencakup aset jaringan internal.
+- Rekomendasi bila PDF berkas langsung diwajibkan: `barryvdh/laravel-dompdf`. Ini perubahan dependensi, sehingga menunggu persetujuan Rafi.
+
+### 9.5 Dampak mobile
+API tidak berubah. Feed WO HARSUS dapat memuat `target_type = ASET_INTERNAL` (label "Aset internal"). Target APKUK dari kebutuhan TL bernilai `apkuk_id = null`, seperti target dari temuan INSPEKSI sejak WP-05. Klien yang sudah menangani target tanpa `apkuk_id` tidak perlu diubah.

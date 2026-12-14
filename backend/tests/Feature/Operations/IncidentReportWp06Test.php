@@ -195,9 +195,12 @@ final class IncidentReportWp06Test extends OperationsTestCase
         $this->asAdmin()->get(route('admin.incidents.show', $a))->assertOk()
             ->assertSee('data-incident-duplicates', false)->assertSee('data-duplicate-legacy="J1720001"', false)->assertSee(IncidentReport::query()->find($b)->code);
 
-        foreach ([$a, $b] as $id) {
-            $this->asAdmin()->post(route('admin.incidents.approve', $id))->assertRedirect();
-        }
+        $this->asAdmin()->post(route('admin.incidents.approve', $a))->assertRedirect();
+        // b berada di jendela waktu yang sama dengan a (sudah tervalidasi): TL wajib menyatakan berbeda.
+        $this->asAdmin()->post(route('admin.incidents.approve', $b))->assertSessionHasErrors();
+        $this->assertSame('MENUNGGU', IncidentReport::query()->find($b)->validation_status);
+        $this->asAdmin()->post(route('admin.incidents.approve', $b), ['confirm_distinct' => '1'])->assertRedirect();
+        $this->assertStringContainsString('Dikonfirmasi TL berbeda', (string) IncidentReport::query()->find($b)->validation_note);
         $reader = app(IncidentReader::class);
         $summary = $reader->summary(['from' => '2026-10-01', 'to' => '2026-10-31']);
         $this->assertSame(2, $summary['legacy']);
@@ -257,6 +260,38 @@ final class IncidentReportWp06Test extends OperationsTestCase
     }
 
     // ---------------------------------------------------------------- Helper
+
+    public function test_internal_incidents_feed_map_layer_and_analytics_breakdown_without_double_counting(): void
+    {
+        $valid = $this->report('map-a', ['apkt_number' => 'J1720001', 'occurred_at' => '2026-10-27 13:05'])->assertCreated()->json('data.id');
+        $pending = $this->report('map-b', ['occurred_at' => '2026-10-20 08:00', 'latitude' => 10.0, 'longitude' => 10.0])->assertCreated()->json('data.id');
+        $rejected = $this->report('map-c', ['occurred_at' => '2026-10-21 08:00'])->assertCreated()->json('data.id');
+        $this->asAdmin()->post(route('admin.incidents.approve', $valid))->assertRedirect();
+        $this->asAdmin()->post(route('admin.incidents.reject', $rejected), ['reason' => 'Laporan uji'])->assertRedirect();
+
+        $json = $this->asAdmin()->getJson(route('admin.maps.data'))->assertOk()->json();
+        $ids = array_column($json['incidents_internal'], 'id');
+        $this->assertSame([$valid], $ids, 'Koordinat di luar wilayah tidak ditebak; laporan ditolak tidak ditampilkan.');
+        $this->assertSame(1, $json['meta']['incident_internal_unmapped']);
+        $this->assertSame('DISETUJUI', $json['incidents_internal'][0]['validation_status']);
+        $this->assertStringContainsString('/admin/gangguan/'.$valid, $json['incidents_internal'][0]['detail_url']);
+
+        $reader = app(IncidentReader::class);
+        $rows = collect($reader->breakdown(['from' => '2026-10-01', 'to' => '2026-10-31'], 'month'))->keyBy('key');
+        $oct = $rows->first();
+        $this->assertSame(2, $oct['legacy']);
+        $this->assertSame(1, $oct['internal_validated_overlap'], 'APKT sama dengan SPS → tidak dihitung dua kali.');
+        $this->assertSame(0, $oct['internal_validated_new']);
+        $this->assertSame(1, $oct['internal_unvalidated']);
+        $this->assertSame(2, $oct['combined']);
+
+        // Label baseline WP-08 hanya legacy + internal tervalidasi yang tidak tumpang tindih.
+        $events = $reader->validatedEvents('2026-10-01', '2026-10-31');
+        $this->assertCount(2, $events);
+        $this->assertSame(['LEGACY_SPS'], array_values(array_unique(array_column($events, 'source'))));
+
+        $this->asAdmin()->get(route('admin.analytics.index', ['tab' => 'gangguan']))->assertOk()->assertSee('data-incident-summary', false);
+    }
 
     /** @param array<string, mixed> $overrides */
     private function payload(string $key, array $overrides = []): array

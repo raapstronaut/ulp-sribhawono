@@ -9,6 +9,7 @@ use App\Models\Posko;
 use App\Models\WorkOrder;
 use App\Services\Admin\WorkOrderAnalyticsService;
 use App\Services\Apkuk\ApkukSourceState;
+use App\Services\Incident\IncidentReader;
 use App\Services\ShiftService;
 use App\Support\DataLoader;
 use App\Support\PenyulangName;
@@ -32,7 +33,7 @@ class AnalyticsController extends Controller
 
     private const TOP_LIMIT = 10;
 
-    public function index(Request $request, ShiftService $shifts, DataLoader $load, WorkOrderAnalyticsService $analytics): View
+    public function index(Request $request, ShiftService $shifts, DataLoader $load, WorkOrderAnalyticsService $analytics, IncidentReader $incidents): View
     {
         $period = QueryInput::integerChoice($request, 'period', array_keys(self::PERIODS), self::DEFAULT_PERIOD);
         $range = $this->range($period, $shifts);
@@ -79,6 +80,11 @@ class AnalyticsController extends Controller
                 ->orderBy('penyebab')
                 ->limit(self::TOP_LIMIT)
                 ->get(), collect()),
+            // WP-08 C3: gangguan internal tervalidasi digabung lewat IncidentReader tanpa hitung ganda;
+            // laporan belum tervalidasi ditampilkan terpisah dan tidak masuk angka gabungan.
+            'incidentSummary' => $load->attempt('incident_summary', fn () => $incidents->summary($range), null),
+            'incidentPerMonth' => $load->attempt('incident_month', fn () => $incidents->breakdown($range, 'month'), []),
+            'incidentPerPenyulang' => $load->attempt('incident_penyulang', fn () => array_slice($incidents->breakdown($range, 'penyulang'), 0, self::TOP_LIMIT), []),
             'apkukStatus' => $load->attempt('apkuks', fn () => ApkukSourceState::active(DB::table('apkuks'))
                 ->select('status', DB::raw('count(*) as total'), DB::raw('sum(kurang_bh) as kurang'))
                 ->groupBy('status')

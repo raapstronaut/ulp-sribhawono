@@ -5,6 +5,7 @@ namespace App\Services\Inspection;
 use App\Models\InspectionFinding;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderApkukTarget;
+use App\Services\Apkuk\ApkukNeedPool;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\ApkukCandidateService;
 use App\Support\PenyulangName;
@@ -55,6 +56,11 @@ final class InspectionFullCandidatePool
             }
             $key = ApkukCandidateService::targetKey($penyulang->kode_penyulang, $pole);
             $unassignedPerPole[$key] = ($unassignedPerPole[$key] ?? 0) + 1;
+        }
+
+        // Kebutuhan APKUK internal TL yang masih terbuka pada tiang yang sama juga membuat target ambigu.
+        foreach (ApkukNeedPool::openKeys() as $key => $count) {
+            $unassignedPerPole[$key] = ($unassignedPerPole[$key] ?? 0) + $count;
         }
 
         $held = [];

@@ -115,3 +115,19 @@ Menu **Pekerjaan → Laporan Gangguan** (`/admin/gangguan`):
 - Apply `--path` khusus WP-06: batch 16. Diverifikasi: `incident_reports` 34 kolom / 7 FK / 2 unique / 8 index, `incident_report_events` 3 FK / 1 unique, `incident_report_media` 3 FK / 1 unique; tidak ada constraint yang tidak tervalidasi; ketiga tabel kosong.
 - Snapshot sesudah: hanya tiga tabel baru (kosong) dan `migrations` yang berubah. Tidak ada backfill.
 - Smoke read-only (transaksi `READ ONLY`): halaman Laporan Gangguan, validasi, riwayat SPS, form, ekspor, dasbor, Master Data HTTP 200.
+
+## 12. Penutupan gap (14 Desember 2026)
+
+- **Dedup saat validasi TL** (tidak ada penggabungan otomatis):
+  - nomor APKT yang sama dengan laporan internal lain yang sudah DISETUJUI ditolak keras (`INCIDENT_DUPLICATE_APKT`);
+  - laporan internal tervalidasi lain di penyulang dan jendela waktu yang sama, atau riwayat SPS di hari dan penyulang yang sama yang belum ditautkan, menahan validasi (`INCIDENT_POSSIBLE_DUPLICATE`) sampai TL mencentang "kejadian berbeda". Konfirmasi tercatat di catatan validasi.
+- **Analitik:**
+  - `IncidentReader::breakdown()` per bulan, penyulang dan penyebab memisahkan legacy SPS, internal tervalidasi baru, internal tervalidasi yang tumpang tindih SPS, internal belum tervalidasi, dan gabungan tanpa hitung ganda;
+  - halaman Analitik tab Gangguan menampilkan panel gabungan, sedangkan tabel lama tetap SPS-only;
+  - `validatedEvents()` menjadi satu-satunya sumber label baseline WP-08: legacy + internal DISETUJUI yang tidak tumpang tindih, tanpa laporan yang belum tervalidasi.
+- Setelah koreksi atau pemulihan, laporan kembali MENUNGGU dan otomatis keluar dari angka tervalidasi sampai divalidasi ulang. Label dataset ML (`DatasetSourceReader`) **tidak** diubah.
+- **Peta Jaringan:**
+  - layer "Gangguan internal" (default mati) dengan sub-filter "hanya tervalidasi";
+  - popup menampilkan waktu, pemulihan, penyulang, POSKO, aset/tiang, penyebab, status validasi, dan tautan detail;
+  - koordinat di luar wilayah operasi tidak ditampilkan (dihitung `incident_internal_unmapped`); laporan DITOLAK tidak ditampilkan;
+  - tanpa GPS live, dan susunan default peta tidak berubah.

@@ -10,6 +10,8 @@ const COLORS = {
     OTHER: '#64748b',
     TIANG_TM: '#dc2626',
     GARDU: '#15803d',
+    INCIDENT: '#e11d48',
+    INCIDENT_UNVALIDATED: '#f97316',
 };
 const PAGE_SIZE = 40;
 const ASSET_MARKER_LIMIT = 4000;
@@ -19,6 +21,7 @@ const text = (value) => value === null || value === undefined || value === '' ? 
 
 function markerColor(item) {
     if (item.layer === 'apkuk') return item.reconciliation_pending ? COLORS.APKUK_PENDING : COLORS.APKUK;
+    if (item.layer === 'incident') return item.validation_status === 'DISETUJUI' ? COLORS.INCIDENT : COLORS.INCIDENT_UNVALIDATED;
     return COLORS[String(item.jenis || '').trim().toUpperCase()] || COLORS.OTHER;
 }
 
@@ -47,6 +50,24 @@ function popupFor(item) {
     const content = document.createElement('div');
     content.style.minWidth = '190px';
     content.appendChild(textElement('strong', item.label, 'block mb-2 text-sm'));
+    if (item.layer === 'incident') {
+        content.appendChild(detailRow('Kategori', 'Gangguan internal'));
+        content.appendChild(detailRow('Waktu kejadian', item.occurred_at));
+        content.appendChild(detailRow('Pulih', item.recovered_at || 'Belum pulih'));
+        content.appendChild(detailRow('Penyulang', item.penyulang));
+        content.appendChild(detailRow('POSKO', item.posko));
+        content.appendChild(detailRow('Aset / tiang', [item.no_tiang, item.asset_label].filter(Boolean).join(' · ')));
+        content.appendChild(detailRow('Penyebab', item.cause || 'Belum diketahui'));
+        content.appendChild(detailRow('Validasi TL', item.validation_label));
+        const url = String(item.detail_url || '');
+        if (/^\/admin\/gangguan\/[0-9a-f-]{36}$/.test(url)) {
+            const link = textElement('a', 'Lihat Detail', 'block mt-3 rounded-md bg-blue-700 px-3 py-2 text-center font-semibold');
+            link.style.color = '#fff';
+            link.href = url;
+            content.appendChild(link);
+        }
+        return content;
+    }
     content.appendChild(detailRow('Kategori', item.layer === 'apkuk' ? 'APKUK' : text(item.jenis)));
     content.appendChild(detailRow('Penyulang', item.penyulang));
     if (item.penyulang_sumber && item.penyulang_sumber !== item.penyulang) content.appendChild(detailRow('Penyulang (sumber)', item.penyulang_sumber));
@@ -84,6 +105,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const jenis = $('maps-jenis-filter');
     const keypointToggle = $('maps-layer-keypoint');
     const apkukToggle = $('maps-layer-apkuk');
+    const incidentToggle = $('maps-layer-incident');
+    const incidentValidatedOnly = $('maps-incident-validated');
     const poleToggle = $('maps-layer-pole');
     const transformerToggle = $('maps-layer-transformer');
     const status = $('maps-filter-status');
@@ -312,6 +335,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 label: text(point.no_tiang || point.source_id || `APKUK ${point.id}`),
             });
         }
+        for (const point of payload.incidents_internal || []) {
+            data.push({ ...point, layer: 'incident', uid: `incident-${point.id}`, label: text(point.code) });
+        }
         for (const point of payload.assets || []) {
             data.push({ ...point, layer: 'asset', uid: `asset-${point.id}`, label: text(point.nama || point.source_id) });
         }
@@ -362,6 +388,8 @@ document.addEventListener('DOMContentLoaded', () => {
         currentLocations = allLocations.filter((item) => {
             if (item.layer === 'keypoint' && !keypointToggle.checked) return false;
             if (item.layer === 'apkuk' && !apkukToggle.checked) return false;
+            if (item.layer === 'incident' && (!incidentToggle || !incidentToggle.checked)) return false;
+            if (item.layer === 'incident' && incidentValidatedOnly?.checked && item.validation_status !== 'DISETUJUI') return false;
             if (item.layer === 'asset') {
                 if (item.jenis === 'TIANG_TM' && !poleToggle.checked) return false;
                 if (item.jenis === 'GARDU' && !transformerToggle.checked) return false;
@@ -405,6 +433,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 pole: poleToggle.checked, gardu: transformerToggle.checked,
                 keypoint: keypointToggle.checked, apkuk: apkukToggle.checked,
                 jtm: jtmToggle.checked,
+                incident: Boolean(incidentToggle?.checked), incidentValidated: Boolean(incidentValidatedOnly?.checked),
                 tab: activeTab, center: [center.lat, center.lng], zoom: map.getZoom(),
             }));
         } catch (_) {}
@@ -429,7 +458,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? L.marker(coordinates, { icon: assetIcon(item), pane: 'sourceAssets', keyboard: true, interactive: true, bubblingMouseEvents: false, title: item.label })
                 : L.circleMarker(coordinates, {
                 renderer: canvas,
-                radius: item.layer === 'asset' ? (item.jenis === 'TIANG_TM' ? 3 : 6) : (item.layer === 'apkuk' ? 5 : 8),
+                radius: item.layer === 'asset' ? (item.jenis === 'TIANG_TM' ? 3 : 6) : (item.layer === 'apkuk' ? 5 : (item.layer === 'incident' ? 7 : 8)),
                 color: '#ffffff',
                 weight: 1.5,
                 fillColor: markerColor(item),
@@ -462,7 +491,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const body = document.createElement('div');
         body.className = 'min-w-0';
         body.append(textElement('p', item.label, 'break-words text-sm font-semibold text-slate-900'));
-        body.append(textElement('p', `${item.layer === 'apkuk' ? 'APKUK' : text(item.jenis)} · ${text(item.penyulang)}`, 'mt-1 text-xs text-slate-500'));
+        body.append(textElement('p', `${item.layer === 'apkuk' ? 'APKUK' : (item.layer === 'incident' ? `Gangguan internal · ${text(item.occurred_at)}` : text(item.jenis))} · ${text(item.penyulang)}`, 'mt-1 text-xs text-slate-500'));
         if (item.layer === 'apkuk' && item.status) body.append(textElement('p', `Status: ${item.status}`, 'mt-1 text-xs text-slate-500'));
         if (item.reconciliation_pending) body.append(textElement('p', 'Menunggu rekonsiliasi sumber', 'mt-1 text-xs font-semibold text-amber-700'));
         top.append(dot, body);
@@ -535,7 +564,7 @@ document.addEventListener('DOMContentLoaded', () => {
         visibleRows = PAGE_SIZE;
         const selected = Boolean(feeder.value);
         $('maps-select-prompt').hidden = selected;
-        for (const control of [search, jenis, poleToggle, transformerToggle, keypointToggle, apkukToggle, jtmToggle, $('maps-fit')]) control.disabled = !selected;
+        for (const control of [search, jenis, poleToggle, transformerToggle, keypointToggle, apkukToggle, jtmToggle, incidentToggle, incidentValidatedOnly, $('maps-fit')].filter(Boolean)) control.disabled = !selected;
         filterData();
         renderMap({ fit });
         renderList();
@@ -587,6 +616,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     keypointToggle.checked = s.keypoint !== false;
                     apkukToggle.checked = s.apkuk === true;
                     jtmToggle.checked = s.jtm !== false;
+                    if (incidentToggle) incidentToggle.checked = s.incident === true;
+                    if (incidentValidatedOnly) incidentValidatedOnly.checked = s.incidentValidated === true;
                     activeTab = ['locations', 'gangguan', 'issues'].includes(s.tab) ? s.tab : 'locations';
                 }
                 const validView = feeder.value && Array.isArray(s.center) && s.center.length === 2
@@ -620,6 +651,8 @@ document.addEventListener('DOMContentLoaded', () => {
     poleToggle.addEventListener('change', () => applyFilters());
     transformerToggle.addEventListener('change', () => applyFilters());
     jtmToggle.addEventListener('change', () => applyFilters({ fit: false }));
+    incidentToggle?.addEventListener('change', () => applyFilters({ fit: false }));
+    incidentValidatedOnly?.addEventListener('change', () => applyFilters({ fit: false }));
 
     $('maps-reset-filter').addEventListener('click', () => {
         restoring = false;
@@ -631,6 +664,8 @@ document.addEventListener('DOMContentLoaded', () => {
         keypointToggle.checked = true;
         apkukToggle.checked = false;
         jtmToggle.checked = true;
+        if (incidentToggle) incidentToggle.checked = false;
+        if (incidentValidatedOnly) incidentValidatedOnly.checked = false;
         poleToggle.checked = true;
         transformerToggle.checked = true;
         activeTab = 'locations';

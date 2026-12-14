@@ -4,9 +4,9 @@
 
 @section('content')
 @php
-    $labels = ['posko' => 'POSKO', 'penyulang' => 'Penyulang', 'pohon' => 'Identitas pohon'];
+    $labels = ['posko' => 'POSKO', 'penyulang' => 'Penyulang', 'pohon' => 'Identitas pohon', 'aset' => 'Aset jaringan'];
     $v = fn (string $k, $default = null) => old($k, $model?->getAttribute($k) ?? $default);
-    $codeField = ['posko' => 'kode_posko', 'penyulang' => 'kode_penyulang', 'pohon' => 'id_pohon'][$type];
+    $codeField = ['posko' => 'kode_posko', 'penyulang' => 'kode_penyulang', 'pohon' => 'id_pohon', 'aset' => 'asset_code'][$type];
 @endphp
 <div class="mx-auto max-w-3xl space-y-4 pb-10">
     <div class="pln-workspace-panel">
@@ -14,7 +14,7 @@
         <div class="pln-panel-body">
             <h1 class="text-xl font-bold text-slate-900">{{ $model ? 'Ubah' : 'Tambah' }} {{ mb_strtolower($labels[$type]) }}</h1>
             @if ($inUse)<p class="mt-1 text-xs text-amber-800" data-in-use>Data ini sudah punya riwayat: kode/ID tidak dapat diganti dan data tidak dapat dihapus — nonaktifkan bila tidak dipakai lagi.</p>@endif
-            @unless ($ready)<p class="mt-1 text-xs text-amber-800">Skema WP-07 belum dipasang; penyimpanan akan ditolak.</p>@endunless
+            @unless ($ready)<p class="mt-1 text-xs text-amber-800">Skema {{ $type === 'aset' ? 'aset internal' : 'WP-07' }} belum dipasang; penyimpanan akan ditolak.</p>@endunless
         </div>
     </div>
     @if ($errors->any())<div class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">@foreach ($errors->all() as $e)<div>{{ $e }}</div>@endforeach</div>@endif
@@ -22,8 +22,14 @@
         @csrf
         @if ($model) @method('PUT') @endif
         <div class="pln-panel-body space-y-3">
-            <label class="block text-xs font-semibold text-slate-700">{{ $type === 'pohon' ? 'ID POHON' : 'Kode' }} *
-                <input type="text" name="{{ $codeField }}" value="{{ $v($codeField) }}" required maxlength="64" @readonly($inUse) class="mt-1 block w-full pln-field">
+            @if ($type === 'aset')
+                <label class="block text-xs font-semibold text-slate-700">Jenis aset *
+                    <select name="asset_type" required class="mt-1 block w-full pln-field" @disabled($inUse)>@foreach ($assetTypes as $code => $label)<option value="{{ $code }}" @selected($v('asset_type') === $code)>{{ $label }}</option>@endforeach</select>
+                    @if ($inUse)<input type="hidden" name="asset_type" value="{{ $model->asset_type }}">@endif
+                </label>
+            @endif
+            <label class="block text-xs font-semibold text-slate-700">{{ $type === 'pohon' ? 'ID POHON' : ($type === 'aset' ? 'Kode aset (no. tiang / ID gardu / nama keypoint)' : 'Kode') }} *
+                <input type="text" name="{{ $codeField }}" value="{{ $v($codeField) }}" required maxlength="{{ $type === 'aset' ? 100 : 64 }}" @readonly($inUse) class="mt-1 block w-full pln-field">
             </label>
             @if ($type === 'posko')
                 <label class="block text-xs font-semibold text-slate-700">Nama POSKO *<input type="text" name="nama_posko" value="{{ $v('nama_posko') }}" required maxlength="255" class="mt-1 block w-full pln-field"></label>
@@ -35,6 +41,18 @@
                         <label class="mr-4 inline-flex items-center gap-1"><input type="checkbox" name="posko_ids[]" value="{{ $p->id }}" @checked(in_array($p->id, old('posko_ids', $selectedPoskos), true))> {{ $p->nama_posko }}{{ $p->is_active ? '' : ' (nonaktif)' }}</label>
                     @endforeach
                 </fieldset>
+            @elseif ($type === 'aset')
+                <label class="block text-xs font-semibold text-slate-700">Penyulang *
+                    <select name="penyulang_id" required class="mt-1 block w-full pln-field"><option value="">Pilih</option>@foreach ($penyulangOptions as $id => $name)<option value="{{ $id }}" @selected($v('penyulang_id') === $id)>{{ $name }}</option>@endforeach</select>
+                </label>
+                <label class="block text-xs font-semibold text-slate-700">Nama / keterangan singkat<input type="text" name="name" value="{{ $v('name') }}" maxlength="255" class="mt-1 block w-full pln-field"></label>
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="block text-xs font-semibold text-slate-700">Lintang<input type="text" name="latitude" value="{{ $v('latitude') }}" class="mt-1 block w-full pln-field"></label>
+                    <label class="block text-xs font-semibold text-slate-700">Bujur<input type="text" name="longitude" value="{{ $v('longitude') }}" class="mt-1 block w-full pln-field"></label>
+                </div>
+                <label class="block text-xs font-semibold text-slate-700">Referensi dokumen sumber<input type="text" name="reference" value="{{ $v('reference') }}" maxlength="255" class="mt-1 block w-full pln-field"></label>
+                <label class="block text-xs font-semibold text-slate-700">Catatan<textarea name="note" rows="2" class="mt-1 block w-full pln-field">{{ $v('note') }}</textarea></label>
+                @if ($model)<p class="text-xs text-slate-500">Asal: {{ $model->origin === 'SPS_REF' ? 'kode ada di data sinkronisasi ('.$model->source_table.' #'.$model->source_ref.')' : 'dicatat internal' }}.</p>@endif
             @else
                 <label class="block text-xs font-semibold text-slate-700">Label<input type="text" name="label" value="{{ $v('label') }}" maxlength="255" class="mt-1 block w-full pln-field"></label>
                 <label class="block text-xs font-semibold text-slate-700">Penyulang

@@ -53,6 +53,82 @@
                 </tbody>
             </table>
         </div>
+    @elseif ($tab === 'aset')
+        <div class="pln-workspace-panel" data-internal-tab="aset">
+            <div class="pln-panel-title">ASET JARINGAN (REGISTRI INTERNAL TL)</div>
+            <div class="pln-panel-body text-xs text-slate-600">Tiang, gardu, dan keypoint yang dicatat TL Teknik. Hanya identitas (jenis, kode, nama, penyulang, koordinat) — tidak ada atribut teknis yang dikarang. Bila kode yang sama ada di data sinkronisasi, asal dicatat "Ada di SPS" beserta barisnya; data SPS tidak diubah. Kemampuan pencatatan tersedia walaupun data resmi PLN belum lengkap. Aset aktif dapat dipilih saat membuat WO HARSUS.</div>
+            @unless ($assetReady)
+                <div class="mx-4 mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900" data-internal-asset-schema-missing>Skema aset internal belum dipasang (migration 2026_12_19_000001). Pencatatan ditolak sampai migrasi disetujui dan diterapkan.</div>
+            @else
+                <div class="pln-action-row flex flex-wrap gap-2">
+                    <a class="pln-btn pln-btn-primary" href="{{ route('admin.internal-data.create', 'aset') }}">Tambah aset</a>
+                    @foreach (\App\Models\NetworkAsset::TYPES as $code => $label)
+                        <a class="pln-btn {{ request('type') === $code ? 'pln-btn-primary' : '' }}" href="{{ route('admin.internal-data.index', ['tab' => 'aset', 'type' => $code]) }}">{{ $label }}</a>
+                    @endforeach
+                </div>
+                <table class="min-w-full divide-y divide-slate-200 text-sm">
+                    <thead class="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500"><tr><th class="px-4 py-2">Jenis</th><th class="px-4 py-2">Kode</th><th class="px-4 py-2">Nama</th><th class="px-4 py-2">Penyulang</th><th class="px-4 py-2">Koordinat</th><th class="px-4 py-2">Asal</th><th class="px-4 py-2">Status</th><th></th></tr></thead>
+                    <tbody class="divide-y divide-slate-100">
+                        @forelse ($rows as $a)
+                            <tr data-network-asset="{{ $a->asset_code }}"><td class="px-4 py-2 text-xs">{{ $a->typeLabel() }}</td><td class="px-4 py-2 font-mono text-xs"><a class="text-blue-700 hover:underline" href="{{ route('admin.internal-data.asset', ['no_tiang' => $a->asset_code]) }}">{{ $a->asset_code }}</a></td><td class="px-4 py-2">{{ $a->name ?? '—' }}</td><td class="px-4 py-2">{{ $a->penyulang?->nama_penyulang }}</td><td class="px-4 py-2 text-xs">{{ $a->hasCoordinates() ? $a->latitude.', '.$a->longitude : 'Belum ada' }}</td><td class="px-4 py-2 text-xs">{{ $a->origin === 'SPS_REF' ? 'Ada di SPS ('.$a->source_table.' #'.$a->source_ref.')' : 'Internal' }}</td><td class="px-4 py-2">{{ $a->is_active ? 'Aktif' : 'Nonaktif' }}</td><td class="px-4 py-2"><a class="text-blue-700 hover:underline" href="{{ route('admin.internal-data.edit', ['aset', $a->id]) }}">Ubah</a></td></tr>
+                        @empty
+                            <tr><td colspan="8" class="px-4 py-6 text-center text-slate-500">Belum ada aset internal. Data resmi PLN belum dimuat; TL dapat mencatat aset yang diperlukan untuk penugasan.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+                <div class="p-3">{{ $rows->links() }}</div>
+            @endunless
+        </div>
+    @elseif ($tab === 'apkuk')
+        <div class="pln-workspace-panel" data-internal-tab="apkuk">
+            <div class="pln-panel-title">KEBUTUHAN APKUK INTERNAL (TANPA SPS)</div>
+            <div class="pln-panel-body text-xs text-slate-600">TL Teknik mencatat kebutuhan APKUK langsung: tiang, jumlah, alasan, dan referensi. Tidak ada baris SPS yang dibuat. Kebutuhan masuk kolam kandidat POSKO bersama temuan INSPEKSI tervalidasi, dan dapat diterbitkan manual menjadi WO. Satu tiang hanya boleh punya satu kebutuhan terbuka; tiang dengan temuan INSPEKSI tervalidasi atau WO aktif ditolak agar tidak terhitung ganda.</div>
+            @unless ($assetReady)
+                <div class="mx-4 mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900" data-internal-asset-schema-missing>Skema kebutuhan APKUK internal belum dipasang (migration 2026_12_19_000001). Pencatatan ditolak sampai migrasi disetujui dan diterapkan.</div>
+            @else
+                <form method="POST" action="{{ route('admin.internal-data.needs.store') }}" class="grid gap-3 border-y border-slate-100 p-4 md:grid-cols-3">
+                    @csrf
+                    <label class="block text-xs font-semibold text-slate-700">Penyulang *<select name="penyulang_id" required class="mt-1 block w-full pln-field"><option value="">Pilih</option>@foreach ($penyulangOptions as $id => $name)<option value="{{ $id }}" @selected(old('penyulang_id') === $id)>{{ $name }}</option>@endforeach</select></label>
+                    <label class="block text-xs font-semibold text-slate-700">No. tiang *<input type="text" name="no_tiang" value="{{ old('no_tiang') }}" maxlength="100" class="mt-1 block w-full pln-field" placeholder="mis. F.REOG.000123"></label>
+                    <label class="block text-xs font-semibold text-slate-700">Jumlah kebutuhan (bh) *<input type="number" name="quantity" min="1" max="50" value="{{ old('quantity', 1) }}" required class="mt-1 block w-full pln-field"></label>
+                    <label class="block text-xs font-semibold text-slate-700 md:col-span-2">Alasan / dasar kebutuhan *<input type="text" name="reason" value="{{ old('reason') }}" required minlength="5" maxlength="2000" class="mt-1 block w-full pln-field"></label>
+                    <label class="block text-xs font-semibold text-slate-700">Referensi (BA/nota/foto)<input type="text" name="reference" value="{{ old('reference') }}" maxlength="255" class="mt-1 block w-full pln-field"></label>
+                    <label class="block text-xs font-semibold text-slate-700">Section (opsional)<input type="text" name="section_name" value="{{ old('section_name') }}" maxlength="255" class="mt-1 block w-full pln-field"></label>
+                    <label class="block text-xs font-semibold text-slate-700">Lintang<input type="text" name="latitude" value="{{ old('latitude') }}" class="mt-1 block w-full pln-field"></label>
+                    <label class="block text-xs font-semibold text-slate-700">Bujur<input type="text" name="longitude" value="{{ old('longitude') }}" class="mt-1 block w-full pln-field"></label>
+                    <label class="inline-flex items-center gap-2 text-xs text-slate-700 md:col-span-3"><input type="checkbox" name="supersede_legacy" value="1"> Saya konfirmasi kebutuhan ini menggantikan laporan APKUK SPS lama yang belum dieksekusi pada tiang yang sama (laporan lama tidak diubah dan tidak dijadikan WO terpisah).</label>
+                    <div class="md:col-span-3"><button class="pln-btn pln-btn-primary" type="submit">Catat kebutuhan</button></div>
+                </form>
+                @if ($pool)
+                    <div class="pln-panel-body text-xs text-slate-600" data-need-pool>Kolam kandidat (pratinjau, tanpa menerbitkan WO): <strong>{{ $pool['eligible'] }}</strong> siap dipetakan ke POSKO, <strong>{{ count($pool['held']) }}</strong> ditahan
+                        @if ($pool['held'] !== [])(@foreach (collect($pool['held'])->countBy('reason') as $reason => $n){{ $reason }}: {{ $n }}@if (! $loop->last), @endif @endforeach)@endif.</div>
+                @endif
+                <table class="min-w-full divide-y divide-slate-200 text-sm">
+                    <thead class="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500"><tr><th class="px-4 py-2">Penyulang</th><th class="px-4 py-2">Tiang</th><th class="px-4 py-2">Jumlah</th><th class="px-4 py-2">Alasan / referensi</th><th class="px-4 py-2">Status</th><th class="px-4 py-2">Dicatat</th><th class="px-4 py-2">Aksi</th></tr></thead>
+                    <tbody class="divide-y divide-slate-100">
+                        @forelse ($rows as $n)
+                            <tr data-apkuk-need="{{ $n->no_tiang }}">
+                                <td class="px-4 py-2">{{ $n->penyulang?->nama_penyulang }}</td>
+                                <td class="px-4 py-2 font-mono text-xs">{{ $n->no_tiang }}</td>
+                                <td class="px-4 py-2">{{ $n->quantity }}</td>
+                                <td class="px-4 py-2 text-xs">{{ $n->reason }}@if ($n->reference)<div class="text-slate-500">Ref: {{ $n->reference }}</div>@endif @if ($n->superseded_legacy)<div class="text-amber-700">Menggantikan SPS: {{ collect($n->superseded_legacy)->pluck('source_id')->implode(', ') }}</div>@endif</td>
+                                <td class="px-4 py-2 text-xs">{{ \App\Models\ApkukInternalNeed::STATUS_LABELS[$n->status] ?? $n->status }}@if ($n->followUpWorkOrder)<div><a class="text-blue-700 hover:underline" href="{{ route('admin.work-orders.show', $n->followUpWorkOrder) }}">{{ $n->followUpWorkOrder->code }}</a></div>@endif @if ($n->cancel_reason)<div class="text-slate-500">{{ $n->cancel_reason }}</div>@endif</td>
+                                <td class="px-4 py-2 text-xs">{{ \App\Models\IncidentReport::wib($n->created_at) }}</td>
+                                <td class="px-4 py-2 text-xs">
+                                    @if ($n->status === 'TERBUKA')
+                                        <a class="text-blue-700 hover:underline" href="{{ route('admin.internal-data.needs.work-order', $n->id) }}">Terbitkan WO</a>
+                                        <form method="POST" action="{{ route('admin.internal-data.needs.cancel', $n->id) }}" class="mt-1 flex gap-1">@csrf<input type="text" name="cancel_reason" required minlength="5" placeholder="Alasan batal" class="pln-field text-xs"><button class="pln-btn text-xs" type="submit">Batalkan</button></form>
+                                    @endif
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="7" class="px-4 py-6 text-center text-slate-500">Belum ada kebutuhan APKUK internal.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
+                <div class="p-3">{{ $rows->links() }}</div>
+            @endunless
+        </div>
     @elseif ($tab === 'pohon')
         <div class="pln-workspace-panel" data-internal-tab="pohon">
             <div class="pln-panel-title">IDENTITAS POHON INTERNAL</div>
@@ -143,13 +219,14 @@
         </div>
     @elseif ($tab === 'ekspor')
         <form method="GET" class="pln-workspace-panel" data-internal-tab="ekspor" onsubmit="this.action=this.dataset.base.replace('__DATASET__', this.dataset_select.value)" data-base="{{ route('admin.internal-data.export', '__DATASET__') }}">
-            <div class="pln-panel-title">EKSPOR CSV</div>
+            <div class="pln-panel-title">EKSPOR</div>
             <div class="pln-panel-body flex flex-wrap items-end gap-3">
                 <label class="block text-xs font-semibold text-slate-700">Data<select name="dataset_select" class="mt-1 block pln-field">@foreach ($exports as $key => $label)<option value="{{ $key }}">{{ $label }}</option>@endforeach</select></label>
                 <label class="block text-xs font-semibold text-slate-700">Dari (WIB)<input type="date" name="from" class="mt-1 block pln-field"></label>
                 <label class="block text-xs font-semibold text-slate-700">Sampai (WIB)<input type="date" name="to" class="mt-1 block pln-field"></label>
+                <label class="block text-xs font-semibold text-slate-700">Format<select name="format" class="mt-1 block pln-field"><option value="csv">CSV</option><option value="xlsx">Excel (.xlsx)</option><option value="print">Cetak / simpan PDF</option></select></label>
             </div>
-            <div class="pln-panel-body text-xs text-slate-500">CSV UTF-8 (terbuka di Excel). Format Excel/PDF asli belum tersedia (tanpa dependensi baru). Kredensial dan token tidak pernah ikut diekspor.</div>
+            <div class="pln-panel-body text-xs text-slate-500">CSV UTF-8, Excel (.xlsx), atau halaman cetak yang dapat disimpan sebagai PDF dari browser (PDF berkas langsung belum tersedia tanpa dependensi baru). Filter tanggal berlaku untuk semua format. Kredensial dan token tidak pernah ikut diekspor.</div>
             <div class="pln-action-row"><button class="pln-btn pln-btn-primary" type="submit">Unduh</button></div>
         </form>
     @endif

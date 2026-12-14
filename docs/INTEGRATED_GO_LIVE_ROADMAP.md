@@ -321,3 +321,13 @@ Pengelolaan data mandiri: SPS/AppSheet menjadi sumber historis/transisi. Tidak a
 - Migration `2026_12_18_000001` **diterapkan di DB dev lokal** (batch 17, 14 Desember 2026, izin Rafi; pretend 12 statement aditif; SQLite up/down/up lulus). API mobile tidak berubah.
 
 Handover: `docs/WP07_INDEPENDENT_DATA_MANAGEMENT.md`.
+
+## Penutupan gap WP-06/WP-07 (14 Desember 2026)
+
+- Registri **aset jaringan internal** (tiang/gardu/keypoint) dengan provenance SPS_REF/INTERNAL; dapat dipakai WO HARSUS.
+- **Kebutuhan APKUK internal** tanpa SPS, terintegrasi dengan pool kandidat, generator (pratinjau) dan WO manual, tanpa hitung ganda dengan temuan INSPEKSI maupun APKUK lama.
+- Dedup validasi gangguan internal; analitik gabungan per bulan, penyulang dan penyebab; layer gangguan internal di Peta Jaringan.
+- Ekspor Excel (.xlsx, tanpa dependensi baru) dan Cetak/PDF browser.
+- Migration `2026_12_19_000001` **belum diterapkan** (menunggu izin Rafi). Tanpa migration ini, fitur aset internal dan kebutuhan APKUK tampil "skema belum dipasang" dan alur lama tetap berjalan.
+
+Rincian: `docs/WP07_INDEPENDENT_DATA_MANAGEMENT.md` §9, `docs/WP06_INCIDENT_REPORTING.md` §12.

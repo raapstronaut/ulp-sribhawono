@@ -6,6 +6,7 @@
     $title = $isHarsus ? 'Buat WO HARSUS' : 'Buat WO ROW';
     $targetWord = $isHarsus ? 'aset jaringan' : 'titik vegetasi';
     $backRoute = $isHarsus ? 'admin.harsus.index' : 'admin.row.index';
+    $isInternal = ($source ?? 'sync') === 'internal';
 @endphp
 
 @section('title', $title)
@@ -59,9 +60,16 @@
         </div>
     @endif
 
+    @if ($isHarsus && ($internalAvailable ?? false))
+        <nav class="flex flex-wrap gap-2 text-xs" aria-label="Sumber aset" data-asset-source="{{ $source }}">
+            <a href="{{ route('admin.team-work-orders.create', [$routeTeam, 'penyulang_id' => $filters['penyulang_id'] ?: null]) }}" @class(['rounded-md border px-3 py-1.5 font-semibold', 'border-blue-300 bg-blue-100 text-blue-800' => ! $isInternal, 'border-slate-200 bg-white text-slate-600' => $isInternal])>Keypoint (sinkronisasi)</a>
+            <a href="{{ route('admin.team-work-orders.create', [$routeTeam, 'source' => 'internal', 'penyulang_id' => $filters['penyulang_id'] ?: null]) }}" @class(['rounded-md border px-3 py-1.5 font-semibold', 'border-blue-300 bg-blue-100 text-blue-800' => $isInternal, 'border-slate-200 bg-white text-slate-600' => ! $isInternal])>Registri aset internal TL</a>
+        </nav>
+    @endif
     <div id="daftar-target" class="scroll-mt-24"></div>
     <x-admin.panel flush title="1. Pilih penyulang dan {{ $targetWord }}" description="Lokasi tidak ditebak: hanya {{ $targetWord }} pada penyulang yang dipilih yang dapat menjadi target.">
         <x-admin.filter-bar :action="route('admin.team-work-orders.create', $routeTeam)" :reset-url="route('admin.team-work-orders.create', $routeTeam)" :active="$filters['penyulang_id'] !== '' || $filters['q'] !== ''">
+            @if ($isInternal)<input type="hidden" name="source" value="internal">@endif
             <x-admin.filter-select name="penyulang_id" label="Penyulang" :options="$penyulangOptions" :value="$filters['penyulang_id']" placeholder="Pilih penyulang" />
             <x-admin.filter-input name="q" label="Cari" :value="$filters['q']" :placeholder="$isHarsus ? 'Nama atau jenis aset' : 'ID pohon, nama pohon, atau tiang'" />
         </x-admin.filter-bar>
@@ -94,12 +102,12 @@
                     @php
                         $key = TeamWorkOrderController::targetKeyOf($teamType, $row);
                         $coords = TeamWorkOrderController::coordinatesOf($row);
-                        $isSelected = $selected && $selected->id === $row->id;
+                        $isSelected = $selected && (string) $selected->id === (string) $row->id;
                     @endphp
                     <tr @class(['bg-blue-50' => $isSelected])>
                         @if ($isHarsus)
                             <td class="px-4 py-3 text-xs font-semibold">{{ $row->jenis }}</td>
-                            <td class="px-4 py-3 text-xs">{{ $row->nama }}</td>
+                            <td class="px-4 py-3 text-xs">{{ $row->nama }}@if ($isInternal){{ $row->label ? ' · '.$row->label : '' }} <span class="text-[10px] text-slate-500">({{ $row->asset_origin === 'SPS_REF' ? 'ada di SPS' : 'internal' }})</span>@endif</td>
                         @else
                             <td class="px-4 py-3 text-xs font-semibold text-slate-900">{{ $row->id_pohon_raw ?? '-' }}</td>
                             <td class="px-4 py-3 text-xs">{{ $row->nama_pohon_raw ?? '-' }} · {{ $row->nama_tiang_raw ?? '-' }}</td>
@@ -117,7 +125,7 @@
                             @endif
                         </td>
                         <td class="px-4 py-3 text-right">
-                            <a href="{{ request()->fullUrlWithQuery(['target_id' => $row->id]) }}#form" class="inline-flex rounded-md border px-3 py-1.5 text-xs font-semibold {{ $isSelected ? 'border-blue-300 bg-blue-100 text-blue-800' : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100' }}">{{ $isSelected ? 'Terpilih' : 'Pilih target' }}</a>
+                            <a href="{{ request()->fullUrlWithQuery($isInternal ? ['asset_id' => $row->id] : ['target_id' => $row->id]) }}#form" class="inline-flex rounded-md border px-3 py-1.5 text-xs font-semibold {{ $isSelected ? 'border-blue-300 bg-blue-100 text-blue-800' : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100' }}">{{ $isSelected ? 'Terpilih' : 'Pilih target' }}</a>
                         </td>
                     </tr>
                 @endforeach
@@ -146,7 +154,7 @@
                 <div class="mt-3 grid grid-cols-1 gap-2 border-t border-blue-100 pt-3 text-xs text-slate-700 sm:grid-cols-2">
                     <div><span class="font-semibold">Koordinat:</span> {{ $coords ? $coords[0].', '.$coords[1] : 'Tidak tersedia' }}</div>
                     @if ($isHarsus)
-                        <div><span class="font-semibold">Sumber:</span> Data KEYPOINT</div>
+                        <div><span class="font-semibold">Sumber:</span> {{ $isInternal ? 'Registri aset internal TL ('.($selected->asset_origin === 'SPS_REF' ? 'kode ada di data sinkronisasi' : 'dicatat internal').')' : 'Data KEYPOINT' }}</div>
                     @else
                         <div><span class="font-semibold">Tiang:</span> {{ $selected->nama_tiang_raw ?? '-' }}</div>
                         <div><span class="font-semibold">Kondisi / jarak:</span> {{ $selected->kondisi_raw ?? '-' }} / {{ $selected->jarak_pohon_saat_ini_raw ?? '-' }}</div>
@@ -157,7 +165,11 @@
             <form method="POST" action="{{ route('admin.team-work-orders.store', $routeTeam) }}" class="space-y-5">
                 @csrf
                 <input type="hidden" name="penyulang_id" value="{{ $penyulang->id }}">
-                <input type="hidden" name="target_id" value="{{ $selected->id }}">
+                @if ($isInternal)
+                    <input type="hidden" name="network_asset_id" value="{{ $selected->id }}">
+                @else
+                    <input type="hidden" name="target_id" value="{{ $selected->id }}">
+                @endif
                 @unless ($isHarsus)
                     <input type="hidden" name="target_ref" value="{{ $selected->id_pohon_raw }}">
                 @endunless

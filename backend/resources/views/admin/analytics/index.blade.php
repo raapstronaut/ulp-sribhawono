@@ -163,6 +163,34 @@
     </section>
 
     <section id="analytics-panel-gangguan" data-analytics-panel="gangguan" role="tabpanel" aria-labelledby="analytics-tab-gangguan" class="space-y-3" hidden>
+        <x-admin.panel flush title="Gangguan gabungan (riwayat SPS + laporan internal)" description="Laporan internal hanya dihitung setelah divalidasi TL dan bila tidak tumpang tindih dengan riwayat SPS (ditautkan atau nomor APKT sama). Laporan belum tervalidasi ditampilkan terpisah dan tidak masuk angka gabungan maupun label ML.">
+            @if ($load->failed('incident_summary') || $incidentSummary === null)
+                <x-admin.error-state />
+            @else
+                <div class="grid grid-cols-2 gap-2 p-4 text-sm md:grid-cols-5" data-incident-summary>
+                    <div class="rounded border border-slate-200 p-2"><div class="text-xs text-slate-500">Riwayat SPS</div><div class="font-bold" data-incident-legacy>{{ $incidentSummary['legacy'] ?? '—' }}</div></div>
+                    <div class="rounded border border-slate-200 p-2"><div class="text-xs text-slate-500">Internal tervalidasi</div><div class="font-bold" data-incident-validated>{{ $incidentSummary['internal_validated'] }}</div></div>
+                    <div class="rounded border border-slate-200 p-2"><div class="text-xs text-slate-500">…di antaranya sudah ada di SPS</div><div class="font-bold">{{ $incidentSummary['validated_overlap_legacy'] }}</div></div>
+                    <div class="rounded border border-amber-200 bg-amber-50 p-2"><div class="text-xs text-amber-800">Internal belum tervalidasi</div><div class="font-bold" data-incident-unvalidated>{{ $incidentSummary['internal_unvalidated'] }}</div></div>
+                    <div class="rounded border border-blue-200 bg-blue-50 p-2"><div class="text-xs text-blue-800">Gabungan tervalidasi</div><div class="font-bold" data-incident-combined>{{ $incidentSummary['combined_validated'] ?? '—' }}</div></div>
+                </div>
+                <div class="grid grid-cols-1 gap-3 p-4 pt-0 lg:grid-cols-2">
+                    @foreach (['Per bulan' => $incidentPerMonth, 'Per penyulang (10 teratas)' => $incidentPerPenyulang] as $caption => $table)
+                        <x-admin.table min-width="min-w-[420px]">
+                            <x-slot:head>
+                                <th class="px-3 py-2">{{ $caption }}</th><th class="px-3 py-2 text-right">SPS</th><th class="px-3 py-2 text-right">Internal baru</th><th class="px-3 py-2 text-right">Belum valid</th><th class="px-3 py-2 text-right">Gabungan</th>
+                            </x-slot:head>
+                            @forelse ($table as $row)
+                                <tr data-incident-row="{{ $row['key'] }}"><td class="px-3 py-2 text-xs font-semibold">{{ $row['key'] }}</td><td class="px-3 py-2 text-right">{{ $row['legacy'] }}</td><td class="px-3 py-2 text-right">{{ $row['internal_validated_new'] }}</td><td class="px-3 py-2 text-right text-amber-700">{{ $row['internal_unvalidated'] }}</td><td class="px-3 py-2 text-right font-bold">{{ $row['combined'] }}</td></tr>
+                            @empty
+                                <tr><td colspan="5" class="px-3 py-3 text-sm text-slate-500">Tidak ada gangguan pada periode ini.</td></tr>
+                            @endforelse
+                        </x-admin.table>
+                    @endforeach
+                </div>
+            @endif
+        </x-admin.panel>
+        <p class="text-xs text-slate-500">Tabel di bawah ini hanya riwayat SPS (sumber historis), tidak termasuk laporan internal.</p>
         <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
             <x-admin.panel flush title="Gangguan per bulan" description="Bulan tanpa kejadian tidak ditampilkan.">
                 @if ($load->failed('gangguan_month'))

@@ -3,6 +3,7 @@
 namespace App\Services\MasterData;
 
 use App\Models\AuditLog;
+use App\Models\NetworkAsset;
 use App\Models\Penyulang;
 use App\Models\Posko;
 use App\Models\User;
@@ -139,6 +140,7 @@ class InternalMasterDataService
             $model instanceof Posko => ['posko', $model->kode_posko, $this->poskoInUse($model)],
             $model instanceof Penyulang => ['penyulang', $model->kode_penyulang, $this->penyulangInUse($model)],
             $model instanceof VegetationTree => ['vegetation_tree', $model->id_pohon, $this->treeInUse($model->id_pohon)],
+            $model instanceof NetworkAsset => ['network_asset', $model->asset_type.' '.$model->asset_code, app(NetworkAssetService::class)->inUse($model)],
             default => throw new \InvalidArgumentException('Jenis data tidak dikenal.'),
         };
         if ($inUse) {
@@ -216,7 +218,7 @@ class InternalMasterDataService
      * @param  callable(T): string  $label
      * @return T
      */
-    private function persist(User $admin, Model $model, array $attributes, string $entity, callable $label, ?string $reason): Model
+    public function persist(User $admin, Model $model, array $attributes, string $entity, callable $label, ?string $reason): Model
     {
         $creating = ! $model->exists;
         $original = $creating ? [] : $model->getOriginal();

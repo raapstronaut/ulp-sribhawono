@@ -11,6 +11,8 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderStatusLog;
 use App\Services\WorkOrderLifecycleService;
+use App\Support\FeatureSchemaUnavailable;
+use App\Support\InternalAssetSchema;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -39,15 +41,20 @@ class TeamWorkOrderCreator
     ) {}
 
     /**
-     * @param  array{team_type: string, work_type: string, penyulang_id: string, posko_id?: ?string, field_team_id?: ?string, section_name?: ?string, work_date: string, due_date: string, notes?: ?string, keypoint_id?: int|string|null, vegetation_id?: int|string|null, vegetation_id_pohon?: ?string}  $input
+     * @param  array{team_type: string, work_type: string, penyulang_id: string, posko_id?: ?string, field_team_id?: ?string, section_name?: ?string, work_date: string, due_date: string, notes?: ?string, keypoint_id?: int|string|null, network_asset_id?: ?string, vegetation_id?: int|string|null, vegetation_id_pohon?: ?string}  $input
      */
     public function createManual(User $admin, array $input, ?CarbonImmutable $now = null): WorkOrder
     {
         $penyulang = $this->penyulang($input['penyulang_id']);
         $target = match ($input['team_type']) {
-            WorkOrder::TEAM_HARSUS => filled($input['keypoint_id'] ?? null)
-                ? $this->targets->keypoint((int) $input['keypoint_id'], $penyulang)
-                : throw ValidationException::withMessages(['keypoint_id' => 'WO HARSUS manual wajib menunjuk aset jaringan.']),
+            WorkOrder::TEAM_HARSUS => match (true) {
+                filled($input['keypoint_id'] ?? null) => $this->targets->keypoint((int) $input['keypoint_id'], $penyulang),
+                // Registri aset internal TL (tanpa SPS); skema dicek sebelum dipakai.
+                filled($input['network_asset_id'] ?? null) => InternalAssetSchema::ready()
+                    ? $this->targets->networkAsset((string) $input['network_asset_id'], $penyulang)
+                    : throw new FeatureSchemaUnavailable('Skema aset internal belum dipasang di server ini.', 'INTERNAL_ASSET_SCHEMA_UNAVAILABLE'),
+                default => throw ValidationException::withMessages(['keypoint_id' => 'WO HARSUS manual wajib menunjuk aset jaringan.']),
+            },
             WorkOrder::TEAM_ROW => filled($input['vegetation_id'] ?? null)
                 ? $this->targets->vegetation((int) $input['vegetation_id'], $penyulang, $input['vegetation_id_pohon'] ?? null)
                 : throw ValidationException::withMessages(['vegetation_id' => 'WO ROW manual wajib menunjuk titik vegetasi.']),

@@ -3,25 +3,34 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\ApkukInternalNeed;
+use App\Models\FieldTeam;
 use App\Models\IncidentReport;
 use App\Models\InspectionFinding;
+use App\Models\NetworkAsset;
 use App\Models\Penyulang;
 use App\Models\Posko;
 use App\Models\SectionAliasDecision;
 use App\Models\VegetationObservation;
 use App\Models\VegetationTree;
 use App\Models\WorkOrder;
+use App\Services\Apkuk\ApkukNeedPool;
+use App\Services\Apkuk\ApkukNeedService;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\ApkukCandidateService;
 use App\Services\DataQuality\ApkukDataQuality;
 use App\Services\DataQuality\SectionMappingSimulation;
 use App\Services\MasterData\InternalMasterDataService;
+use App\Services\MasterData\NetworkAssetService;
 use App\Services\MasterData\SectionAliasDecisionService;
 use App\Services\ShiftService;
 use App\Services\Vegetation\ReadOnlySnapshot;
 use App\Support\DataIndependenceSchema;
+use App\Support\Export\XlsxWriter;
 use App\Support\IncidentReportSchema;
 use App\Support\InspectionRowSchema;
+use App\Support\InternalAssetSchema;
+use App\Support\PenyulangName;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
@@ -29,6 +38,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 /**
@@ -38,13 +48,17 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
  */
 final class InternalDataController extends Controller
 {
-    public const TABS = ['posko' => 'POSKO', 'penyulang' => 'Penyulang & POSKO', 'pohon' => 'Identitas Pohon', 'alias' => 'Alias Section', 'kualitas' => 'Kualitas Data Internal', 'ekspor' => 'Ekspor'];
+    public const TABS = ['posko' => 'POSKO', 'penyulang' => 'Penyulang & POSKO', 'aset' => 'Aset Jaringan', 'apkuk' => 'Kebutuhan APKUK', 'pohon' => 'Identitas Pohon', 'alias' => 'Alias Section', 'kualitas' => 'Kualitas Data Internal', 'ekspor' => 'Ekspor'];
+
+    /** Batas baris tampilan cetak; data lebih besar memakai CSV/XLSX. */
+    private const PRINT_LIMIT = 2000;
 
     public const EXPORTS = [
         'work-orders' => 'WO dan realisasi',
         'inspection-findings' => 'Temuan INSPEKSI',
         'incidents' => 'Laporan gangguan internal',
-        'assets' => 'Aset internal (POSKO, penyulang, pohon)',
+        'assets' => 'Aset internal (POSKO, penyulang, pohon, aset jaringan)',
+        'apkuk-needs' => 'Kebutuhan APKUK internal',
         'vegetation' => 'Observasi vegetasi',
         'team-history' => 'Riwayat kerja per tim',
     ];
@@ -61,6 +75,10 @@ final class InternalDataController extends Controller
             'posko' => ['rows' => Posko::query()->withCount(['penyulangs'])->orderBy('kode_posko')->get()],
             'penyulang' => ['rows' => Penyulang::query()->with('poskos:id,kode_posko,nama_posko')->orderBy('kode_penyulang')->get()],
             'pohon' => ['rows' => $ready ? VegetationTree::query()->with('penyulang:id,nama_penyulang')->orderBy('id_pohon')->paginate(50)->withQueryString() : null],
+            'aset' => ['assetReady' => InternalAssetSchema::ready(), 'rows' => InternalAssetSchema::ready() ? NetworkAsset::query()->with('penyulang:id,nama_penyulang')
+                ->when(in_array($request->query('type'), array_keys(NetworkAsset::TYPES), true), fn ($q) => $q->where('asset_type', $request->query('type')))
+                ->orderBy('asset_type')->orderBy('asset_code')->paginate(50)->withQueryString() : null],
+            'apkuk' => $this->needData(),
             'alias' => $this->aliasData(),
             'kualitas' => ['quality' => $this->quality()],
             default => [],
@@ -76,8 +94,10 @@ final class InternalDataController extends Controller
         return view('admin.internal-data.form', [
             'type' => $type,
             'model' => $model,
-            'ready' => DataIndependenceSchema::ready(),
+            'ready' => $type === 'aset' ? InternalAssetSchema::ready() : DataIndependenceSchema::ready(),
+            'assetTypes' => NetworkAsset::TYPES,
             'inUse' => $model === null ? false : match (true) {
+                $model instanceof NetworkAsset => app(NetworkAssetService::class)->inUse($model),
                 $model instanceof Posko => $this->masters->poskoInUse($model),
                 $model instanceof Penyulang => $this->masters->penyulangInUse($model),
                 $model instanceof VegetationTree => $this->masters->treeInUse($model->id_pohon),
@@ -117,6 +137,17 @@ final class InternalDataController extends Controller
                 'is_active' => ['nullable', 'boolean'],
                 'note' => ['nullable', 'string', 'max:2000'],
             ]) + ['is_active' => $request->boolean('is_active')], $reason),
+            'aset' => app(NetworkAssetService::class)->save($user, $model, $request->validate([
+                'asset_type' => ['required', 'string', 'in:'.implode(',', array_keys(NetworkAsset::TYPES))],
+                'asset_code' => ['required', 'string', 'max:100'],
+                'penyulang_id' => ['required', 'uuid'],
+                'name' => ['nullable', 'string', 'max:255'],
+                'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+                'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+                'reference' => ['nullable', 'string', 'max:255'],
+                'note' => ['nullable', 'string', 'max:2000'],
+                'is_active' => ['nullable', 'boolean'],
+            ]) + ['is_active' => $request->boolean('is_active')], $reason),
             default => abort(404),
         };
 
@@ -149,6 +180,60 @@ final class InternalDataController extends Controller
         return redirect()->route('admin.internal-data.index', ['tab' => 'alias'])->with('status', 'Keputusan alias tercatat. Hanya berlaku untuk pemetaan kandidat baru; WO aktif tidak dipindah.');
     }
 
+    public function storeNeed(Request $request, ApkukNeedService $needs): RedirectResponse
+    {
+        $data = $request->validate([
+            'penyulang_id' => ['required', 'uuid'],
+            'no_tiang' => ['nullable', 'required_without:network_asset_id', 'string', 'max:100'],
+            'network_asset_id' => ['nullable', 'uuid'],
+            'quantity' => ['required', 'integer', 'min:1', 'max:50'],
+            'reason' => ['required', 'string', 'min:5', 'max:2000'],
+            'reference' => ['nullable', 'string', 'max:255'],
+            'section_name' => ['nullable', 'string', 'max:255'],
+            'latitude' => ['nullable', 'numeric'],
+            'longitude' => ['nullable', 'numeric'],
+        ]);
+        $need = $needs->create($request->user(), $data + ['supersede_legacy' => $request->boolean('supersede_legacy')]);
+
+        return redirect()->route('admin.internal-data.index', ['tab' => 'apkuk'])->with('status', "Kebutuhan APKUK tiang {$need->no_tiang} tercatat. Masuk kolam kandidat POSKO; belum ada WO yang diterbitkan.");
+    }
+
+    public function cancelNeed(Request $request, string $need, ApkukNeedService $needs): RedirectResponse
+    {
+        $request->validate(['cancel_reason' => ['required', 'string', 'min:5', 'max:1000']]);
+        $needs->cancel($request->user(), $this->need($need), (string) $request->input('cancel_reason'));
+
+        return redirect()->route('admin.internal-data.index', ['tab' => 'apkuk'])->with('status', 'Kebutuhan dibatalkan dan tercatat di Audit Log.');
+    }
+
+    public function needWorkOrderForm(string $need, ShiftService $shifts): View
+    {
+        $model = $this->need($need)->load('penyulang');
+
+        return view('admin.internal-data.need-work-order', [
+            'need' => $model,
+            'poskoOptions' => Posko::query()->where('is_active', true)->orderBy('nama_posko')->pluck('nama_posko', 'id')->all(),
+            'teamOptions' => FieldTeam::query()->where('role', WorkOrder::TEAM_POSKO)->where('is_active', true)->orderBy('name')->get(['id', 'name', 'posko_id']),
+            'shiftCodes' => $shifts->codes(),
+            'today' => $shifts->today(),
+            'mapping' => SectionPoskoMap::load()->resolve(PenyulangName::canonical($model->penyulang?->kode_penyulang), $model->section_name),
+        ]);
+    }
+
+    public function storeNeedWorkOrder(Request $request, string $need, ApkukNeedService $needs): RedirectResponse
+    {
+        $data = $request->validate([
+            'posko_id' => ['required', 'uuid'],
+            'field_team_id' => ['nullable', 'uuid'],
+            'work_date' => ['required', 'date_format:Y-m-d'],
+            'shift_code' => ['required', 'string', 'size:1'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+        ]);
+        $wo = $needs->createManualWorkOrder($this->need($need), $request->user(), $data);
+
+        return redirect()->route('admin.work-orders.show', $wo)->with('flash', "WO {$wo->code} diterbitkan dari kebutuhan APKUK internal (tanpa baris SPS).");
+    }
+
     /** C6 — relasi aset: hanya kecocokan persis; tanpa tautan spekulatif. */
     public function asset(Request $request): View
     {
@@ -174,6 +259,12 @@ final class InternalDataController extends Controller
                     ->map(fn ($p) => ['label' => $p->code, 'detail' => $p->origin, 'url' => null])->all();
             }
         }
+        if ($noTiang !== '' && InternalAssetSchema::ready()) {
+            $relations['Aset internal TL (kode sama)'] = NetworkAsset::query()->where('asset_code', $noTiang)->get()
+                ->map(fn ($a) => ['label' => $a->asset_type.' '.$a->asset_code, 'detail' => $a->origin.($a->is_active ? '' : ' · nonaktif'), 'url' => route('admin.internal-data.edit', ['aset', $a->id])])->all();
+            $relations['Kebutuhan APKUK internal'] = ApkukInternalNeed::query()->where('no_tiang', $noTiang)->with('followUpWorkOrder:id,code')->get()
+                ->map(fn ($n) => ['label' => $n->no_tiang.' · '.$n->quantity.' bh', 'detail' => $n->status.($n->followUpWorkOrder ? ' · '.$n->followUpWorkOrder->code : ''), 'url' => null])->all();
+        }
         if ($keypointId !== null) {
             $relations['Temuan INSPEKSI (keypoint)'] = InspectionFinding::query()->where('keypoint_id', $keypointId)->with('inspection:id,code')->limit(50)->get()
                 ->map(fn ($f) => ['label' => $f->inspection?->code.' · '.$f->finding_code, 'detail' => $f->validation_status, 'url' => route('admin.inspeksi.show', $f->inspection_id)])->all();
@@ -197,76 +288,123 @@ final class InternalDataController extends Controller
         return view('admin.internal-data.asset', compact('noTiang', 'keypointId', 'idPohon', 'relations'));
     }
 
-    /** C8 — ekspor CSV sesuai filter tanggal (WIB) dan hak akses Admin. */
-    public function export(Request $request, string $dataset): StreamedResponse|RedirectResponse
+    /**
+     * C8 — ekspor sesuai filter tanggal (WIB) dan hak akses Admin. Format: csv (default), xlsx
+     * (tanpa dependensi, ekstensi zip PHP), print (HTML siap cetak/Simpan sebagai PDF di browser).
+     */
+    public function export(Request $request, string $dataset): StreamedResponse|RedirectResponse|BinaryFileResponse|View
     {
         abort_unless(array_key_exists($dataset, self::EXPORTS), 404);
         $today = CarbonImmutable::now(ShiftService::TIMEZONE);
         $from = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $request->query('from')) ? (string) $request->query('from') : $today->subDays(30)->toDateString();
         $to = preg_match('/^\d{4}-\d{2}-\d{2}$/', (string) $request->query('to')) ? (string) $request->query('to') : $today->toDateString();
         $team = preg_match('/^[0-9a-f-]{36}$/i', (string) $request->query('field_team_id')) ? (string) $request->query('field_team_id') : null;
-        if ($dataset === 'incidents') {
+        $format = in_array($request->query('format'), ['xlsx', 'print'], true) ? (string) $request->query('format') : 'csv';
+        if ($dataset === 'incidents' && $format === 'csv') {
             return redirect()->route('admin.incidents.export', ['from' => $from, 'to' => $to]);
         }
+        $rows = fn () => $this->exportRows($dataset, $from, $to, $team);
+        $name = "{$dataset}-{$from}-{$to}";
 
-        return response()->streamDownload(function () use ($dataset, $from, $to, $team): void {
+        if ($format === 'xlsx') {
+            if (! XlsxWriter::available()) {
+                return back()->withErrors(['format' => 'Ekspor Excel membutuhkan ekstensi PHP zip di server. Gunakan CSV.']);
+            }
+
+            return response()->download(XlsxWriter::write($rows(), self::EXPORTS[$dataset]), $name.'.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])->deleteFileAfterSend();
+        }
+        if ($format === 'print') {
+            $all = iterator_to_array($rows(), false);
+
+            return view('admin.internal-data.print', [
+                'title' => self::EXPORTS[$dataset],
+                'from' => $from,
+                'to' => $to,
+                'header' => array_shift($all) ?? [],
+                'rows' => array_slice($all, 0, self::PRINT_LIMIT),
+                'truncated' => max(0, count($all) - self::PRINT_LIMIT),
+                'printedAt' => $today->format('d/m/Y H:i').' WIB',
+            ]);
+        }
+
+        return response()->streamDownload(function () use ($rows): void {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            $put = fn (array $row) => fputcsv($out, array_map(fn ($v) => is_string($v) && preg_match('/^[=+\-@]/', $v) ? "'".$v : $v, $row));
-            [$fromUtc, $toUtc] = [CarbonImmutable::parse($from, ShiftService::TIMEZONE)->startOfDay()->utc(), CarbonImmutable::parse($to, ShiftService::TIMEZONE)->endOfDay()->utc()];
-            match ($dataset) {
-                'work-orders', 'team-history' => (function () use ($put, $from, $to, $team, $dataset): void {
-                    $put(['kode', 'tim', 'jenis_tim', 'jenis_kerja', 'sumber', 'status', 'tanggal_kerja', 'selesai_wib', 'posko', 'penyulang', 'jumlah_laporan', 'laporan_terakhir_wib']);
-                    WorkOrder::query()->whereBetween('work_date', [$from, $to])
-                        ->when($team, fn ($q) => $q->where('field_team_id', $team))
-                        ->when($dataset === 'team-history', fn ($q) => $q->whereNotNull('field_team_id'))
-                        ->with(['fieldTeam:id,code', 'posko:id,nama_posko', 'penyulang:id,nama_penyulang'])->withCount('reports')->withMax('reports', 'created_at')
-                        ->orderBy($dataset === 'team-history' ? 'field_team_id' : 'work_date')->orderBy('code')
-                        ->chunk(500, function ($rows) use ($put): void {
-                            foreach ($rows as $w) {
-                                $put([$w->code, $w->fieldTeam?->code, $w->team_type, $w->work_type, $w->source, $w->status?->value ?? $w->status, $w->work_date?->toDateString(),
-                                    IncidentReport::wib($w->completed_at), $w->posko?->nama_posko, $w->penyulang?->nama_penyulang, $w->reports_count,
-                                    $w->reports_max_created_at ? IncidentReport::wib(CarbonImmutable::parse($w->reports_max_created_at)) : null]);
-                            }
-                        });
-                })(),
-                'inspection-findings' => (function () use ($put, $fromUtc, $toUtc): void {
-                    $put(['kunjungan', 'kode_temuan', 'uraian', 'tim_tujuan', 'tiang_apkuk', 'kebutuhan', 'status_validasi', 'waktu_temuan_wib', 'wo_tindak_lanjut']);
-                    InspectionFinding::query()->whereBetween('occurred_at', [$fromUtc, $toUtc])->with(['inspection:id,code', 'followUpWorkOrder:id,code'])->orderBy('occurred_at')
-                        ->chunk(500, function ($rows) use ($put): void {
-                            foreach ($rows as $f) {
-                                $put([$f->inspection?->code, $f->finding_code, $f->description, $f->suggested_team_type, $f->apkuk_no_tiang, $f->apkuk_target_quantity, $f->validation_status, IncidentReport::wib($f->occurred_at), $f->followUpWorkOrder?->code]);
-                            }
-                        });
-                })(),
-                'assets' => (function () use ($put): void {
-                    $put(['jenis', 'kode/id', 'nama/label', 'status', 'dikelola_internal', 'relasi']);
-                    foreach (Posko::query()->orderBy('kode_posko')->get() as $p) {
-                        $put(['POSKO', $p->kode_posko, $p->nama_posko, $p->is_active ? 'AKTIF' : 'NONAKTIF', $this->flag($p), null]);
-                    }
-                    foreach (Penyulang::query()->with('poskos:id,kode_posko')->orderBy('kode_penyulang')->get() as $p) {
-                        $put(['PENYULANG', $p->kode_penyulang, $p->nama_penyulang, $p->is_active ? 'AKTIF' : 'NONAKTIF', $this->flag($p), $p->poskos->pluck('kode_posko')->implode(' ')]);
-                    }
-                    if (DataIndependenceSchema::ready()) {
-                        foreach (VegetationTree::query()->with('penyulang:id,kode_penyulang')->orderBy('id_pohon')->get() as $t) {
-                            $put(['POHON', $t->id_pohon, $t->label, $t->is_active ? 'AKTIF' : 'NONAKTIF', $t->origin, $t->penyulang?->kode_penyulang]);
-                        }
-                    }
-                })(),
-                'vegetation' => (function () use ($put, $fromUtc, $toUtc): void {
-                    $put(['id_pohon', 'sumber', 'waktu_wib', 'tindakan', 'kondisi', 'jarak_mentah', 'satuan', 'status_keabsahan']);
-                    if (InspectionRowSchema::ready()) {
-                        VegetationObservation::query()->whereBetween('observed_at', [$fromUtc, $toUtc])->with(['finding', 'report'])->orderBy('observed_at')
-                            ->chunk(500, function ($rows) use ($put): void {
-                                foreach ($rows as $o) {
-                                    $put([$o->id_pohon, $o->source, IncidentReport::wib($o->observed_at), $o->action_type, $o->condition_note, $o->distance_raw, $o->distance_unit, $o->validationState()]);
-                                }
-                            });
-                    }
-                })(),
-            };
+            foreach ($rows() as $row) {
+                fputcsv($out, array_map(fn ($v) => is_string($v) && preg_match('/^[=+\-@]/', $v) ? "'".$v : $v, $row));
+            }
             fclose($out);
-        }, "{$dataset}-{$from}-{$to}.csv", ['Content-Type' => 'text/csv; charset=UTF-8']);
+        }, $name.'.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
+    /** @return \Generator<int, array<int, mixed>> baris pertama = header */
+    private function exportRows(string $dataset, string $from, string $to, ?string $team): \Generator
+    {
+        [$fromUtc, $toUtc] = [CarbonImmutable::parse($from, ShiftService::TIMEZONE)->startOfDay()->utc(), CarbonImmutable::parse($to, ShiftService::TIMEZONE)->endOfDay()->utc()];
+        switch ($dataset) {
+            case 'work-orders':
+            case 'team-history':
+                yield ['kode', 'tim', 'jenis_tim', 'jenis_kerja', 'sumber', 'status', 'tanggal_kerja', 'selesai_wib', 'posko', 'penyulang', 'jumlah_laporan', 'laporan_terakhir_wib'];
+                foreach (WorkOrder::query()->whereBetween('work_date', [$from, $to])
+                    ->when($team, fn ($q) => $q->where('field_team_id', $team))
+                    ->when($dataset === 'team-history', fn ($q) => $q->whereNotNull('field_team_id'))
+                    ->with(['fieldTeam:id,code', 'posko:id,nama_posko', 'penyulang:id,nama_penyulang'])->withCount('reports')->withMax('reports', 'created_at')
+                    ->orderBy($dataset === 'team-history' ? 'field_team_id' : 'work_date')->orderBy('code')->lazy(500) as $w) {
+                    yield [$w->code, $w->fieldTeam?->code, $w->team_type, $w->work_type, $w->source, $w->status?->value ?? $w->status, $w->work_date?->toDateString(),
+                        IncidentReport::wib($w->completed_at), $w->posko?->nama_posko, $w->penyulang?->nama_penyulang, $w->reports_count,
+                        $w->reports_max_created_at ? IncidentReport::wib(CarbonImmutable::parse($w->reports_max_created_at)) : null];
+                }
+                break;
+            case 'inspection-findings':
+                yield ['kunjungan', 'kode_temuan', 'uraian', 'tim_tujuan', 'tiang_apkuk', 'kebutuhan', 'status_validasi', 'waktu_temuan_wib', 'wo_tindak_lanjut'];
+                foreach (InspectionFinding::query()->whereBetween('occurred_at', [$fromUtc, $toUtc])->with(['inspection:id,code', 'followUpWorkOrder:id,code'])->orderBy('occurred_at')->orderBy('id')->lazy(500) as $f) {
+                    yield [$f->inspection?->code, $f->finding_code, $f->description, $f->suggested_team_type, $f->apkuk_no_tiang, $f->apkuk_target_quantity, $f->validation_status, IncidentReport::wib($f->occurred_at), $f->followUpWorkOrder?->code];
+                }
+                break;
+            case 'incidents':
+                yield ['kode', 'status_validasi', 'status_pemulihan', 'waktu_kejadian_wib', 'waktu_pulih_wib', 'durasi_menit', 'posko', 'penyulang', 'section', 'no_tiang', 'penyebab', 'no_apkt', 'tautan_sps'];
+                if (IncidentReportSchema::ready()) {
+                    foreach (IncidentReport::query()->whereBetween('occurred_at', [$fromUtc, $toUtc])->with(['posko:id,nama_posko', 'penyulang:id,nama_penyulang'])->orderBy('occurred_at')->orderBy('id')->lazy(500) as $r) {
+                        yield [$r->code, $r->validation_status, $r->recovery_status, IncidentReport::wib($r->occurred_at), IncidentReport::wib($r->recovered_at), $r->durationMinutes(), $r->posko?->nama_posko, $r->penyulang?->nama_penyulang, $r->section_name, $r->no_tiang, $r->cause_code, $r->apkt_number, $r->linked_gangguan_id];
+                    }
+                }
+                break;
+            case 'assets':
+                yield ['jenis', 'kode/id', 'nama/label', 'status', 'dikelola_internal/asal', 'relasi'];
+                foreach (Posko::query()->orderBy('kode_posko')->get() as $p) {
+                    yield ['POSKO', $p->kode_posko, $p->nama_posko, $p->is_active ? 'AKTIF' : 'NONAKTIF', $this->flag($p), null];
+                }
+                foreach (Penyulang::query()->with('poskos:id,kode_posko')->orderBy('kode_penyulang')->get() as $p) {
+                    yield ['PENYULANG', $p->kode_penyulang, $p->nama_penyulang, $p->is_active ? 'AKTIF' : 'NONAKTIF', $this->flag($p), $p->poskos->pluck('kode_posko')->implode(' ')];
+                }
+                if (DataIndependenceSchema::ready()) {
+                    foreach (VegetationTree::query()->with('penyulang:id,kode_penyulang')->orderBy('id_pohon')->get() as $t) {
+                        yield ['POHON', $t->id_pohon, $t->label, $t->is_active ? 'AKTIF' : 'NONAKTIF', $t->origin, $t->penyulang?->kode_penyulang];
+                    }
+                }
+                if (InternalAssetSchema::ready()) {
+                    foreach (NetworkAsset::query()->with('penyulang:id,kode_penyulang')->orderBy('asset_type')->orderBy('asset_code')->get() as $a) {
+                        yield [$a->asset_type, $a->asset_code, $a->name, $a->is_active ? 'AKTIF' : 'NONAKTIF', $a->origin.($a->source_table ? ' '.$a->source_table.'#'.$a->source_ref : ''), $a->penyulang?->kode_penyulang];
+                    }
+                }
+                break;
+            case 'apkuk-needs':
+                yield ['penyulang', 'no_tiang', 'jumlah', 'alasan', 'referensi', 'status', 'wo', 'menggantikan_sps', 'dicatat_wib'];
+                if (InternalAssetSchema::ready()) {
+                    foreach (ApkukInternalNeed::query()->whereBetween('created_at', [$fromUtc, $toUtc])->with(['penyulang:id,kode_penyulang', 'followUpWorkOrder:id,code'])->orderBy('created_at')->get() as $n) {
+                        yield [$n->penyulang?->kode_penyulang, $n->no_tiang, $n->quantity, $n->reason, $n->reference, $n->status, $n->followUpWorkOrder?->code, collect($n->superseded_legacy ?? [])->pluck('source_id')->implode(' '), IncidentReport::wib($n->created_at)];
+                    }
+                }
+                break;
+            case 'vegetation':
+                yield ['id_pohon', 'sumber', 'waktu_wib', 'tindakan', 'kondisi', 'jarak_mentah', 'satuan', 'status_keabsahan'];
+                if (InspectionRowSchema::ready()) {
+                    foreach (VegetationObservation::query()->whereBetween('observed_at', [$fromUtc, $toUtc])->with(['finding', 'report'])->orderBy('observed_at')->orderBy('id')->lazy(500) as $o) {
+                        yield [$o->id_pohon, $o->source, IncidentReport::wib($o->observed_at), $o->action_type, $o->condition_note, $o->distance_raw, $o->distance_unit, $o->validationState()];
+                    }
+                }
+                break;
+        }
     }
 
     // ------------------------------------------------------------------
@@ -304,6 +442,8 @@ final class InternalDataController extends Controller
                 'Temuan INSPEKSI' => $count('inspection_findings'),
                 'Observasi vegetasi' => $count('vegetation_observations'),
                 'Identitas pohon internal' => $count('vegetation_trees'),
+                'Aset jaringan internal' => $count('network_assets'),
+                'Kebutuhan APKUK internal terbuka' => $count('apkuk_internal_needs', fn ($q) => $q->where('status', 'TERBUKA')->count()),
             ],
             'unvalidated' => [
                 'Gangguan internal menunggu/perlu koreksi' => $count('incident_reports', fn ($q) => $q->whereIn('validation_status', ['MENUNGGU', 'PERLU_KOREKSI'])->count()),
@@ -315,6 +455,7 @@ final class InternalDataController extends Controller
                 'Gangguan internal tanpa tiang, keypoint, maupun koordinat' => $count('incident_reports', fn ($q) => $q->whereNull('no_tiang')->whereNull('keypoint_id')->whereNull('latitude')->count()),
                 'Temuan INSPEKSI tanpa keypoint maupun koordinat' => $count('inspection_findings', fn ($q) => $q->whereNull('keypoint_id')->whereNull('latitude')->count()),
                 'Identitas pohon tanpa penyulang atau koordinat' => $count('vegetation_trees', fn ($q) => $q->where(fn ($w) => $w->whereNull('penyulang_id')->orWhereNull('latitude'))->count()),
+                'Aset jaringan internal tanpa koordinat' => $count('network_assets', fn ($q) => $q->where('is_active', true)->whereNull('latitude')->count()),
             ],
             'conflict' => [
                 'Nomor APKT dipakai >1 laporan internal' => $count('incident_reports', fn ($q) => $q->whereNotNull('apkt_number')->groupBy('apkt_number')->havingRaw('count(*) > 1')->select('apkt_number')->get()->count()),
@@ -327,6 +468,28 @@ final class InternalDataController extends Controller
             ],
             'mapping_pending' => collect((array) config('section_aliases.aliases', []))->where('status', 'USULAN')->count(),
         ];
+    }
+
+    /** @return array<string, mixed> */
+    private function needData(): array
+    {
+        if (! InternalAssetSchema::ready()) {
+            return ['assetReady' => false, 'rows' => null, 'pool' => null, 'penyulangOptions' => []];
+        }
+
+        return [
+            'assetReady' => true,
+            'rows' => ApkukInternalNeed::query()->with(['penyulang:id,nama_penyulang,kode_penyulang', 'followUpWorkOrder:id,code,status'])->orderByDesc('created_at')->paginate(50)->withQueryString(),
+            'pool' => ReadOnlySnapshot::run(DB::connection(), fn () => app(ApkukNeedPool::class)->evaluate()),
+            'penyulangOptions' => Penyulang::query()->where('is_active', true)->orderBy('kode_penyulang')->pluck('nama_penyulang', 'id')->all(),
+        ];
+    }
+
+    private function need(string $id): ApkukInternalNeed
+    {
+        abort_unless(InternalAssetSchema::ready() && preg_match('/^[0-9a-f-]{36}$/i', $id), 404);
+
+        return ApkukInternalNeed::query()->findOrFail($id);
     }
 
     private function flag(Model $model): string
@@ -342,6 +505,7 @@ final class InternalDataController extends Controller
             'posko' => Posko::query()->findOrFail($id),
             'penyulang' => Penyulang::query()->findOrFail($id),
             'pohon' => DataIndependenceSchema::ready() ? VegetationTree::query()->findOrFail($id) : abort(404),
+            'aset' => InternalAssetSchema::ready() ? NetworkAsset::query()->findOrFail($id) : abort(404),
             default => abort(404),
         };
     }

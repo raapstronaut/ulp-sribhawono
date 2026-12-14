@@ -130,7 +130,8 @@
         @if ($status === $R::VALIDATION_MENUNGGU)
             <form method="POST" action="{{ route('admin.incidents.approve', $report) }}" class="pln-workspace-panel">@csrf
                 <div class="pln-panel-title">VALIDASI TL</div>
-                <div class="pln-panel-body"><label class="block text-xs font-semibold text-slate-700">Catatan (opsional)<input type="text" name="note" maxlength="2000" class="mt-1 block w-full pln-field"></label></div>
+                <div class="pln-panel-body space-y-2"><label class="block text-xs font-semibold text-slate-700">Catatan (opsional)<input type="text" name="note" maxlength="2000" class="mt-1 block w-full pln-field"></label>
+                    <label class="inline-flex items-start gap-2 text-xs text-slate-700" data-confirm-distinct><input type="checkbox" name="confirm_distinct" value="1" class="mt-0.5"> Saya sudah memeriksa daftar kemungkinan duplikat dan kejadian ini <strong>berbeda</strong> (tercatat di catatan validasi). Laporan tidak pernah digabung otomatis.</label></div>
                 <div class="pln-action-row"><button class="pln-btn pln-btn-primary" type="submit">Setujui (validasi)</button></div>
             </form>
             <form method="POST" action="{{ route('admin.incidents.request-correction', $report) }}" class="pln-workspace-panel">@csrf

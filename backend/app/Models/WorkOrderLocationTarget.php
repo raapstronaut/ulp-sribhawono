@@ -27,6 +27,9 @@ class WorkOrderLocationTarget extends Model
     /** Titik yang dilaporkan petugas untuk P0 lapangan, temuan lapangan, atau temuan independen. */
     public const TYPE_TEMUAN_LAPANGAN = 'TEMUAN_LAPANGAN';
 
+    /** Aset jaringan dari registri internal TL (network_assets). */
+    public const TYPE_ASET_INTERNAL = 'ASET_INTERNAL';
+
     public const TYPE_LABELS = [
         self::TYPE_KEYPOINT => 'Aset jaringan (keypoint)',
         self::TYPE_VEGETASI => 'Pohon (ID POHON, VEGETASI_RAW)',
@@ -34,6 +37,7 @@ class WorkOrderLocationTarget extends Model
         self::TYPE_INSPEKSI => 'Lokasi temuan inspeksi',
         self::TYPE_PASILA => 'Lokasi temuan PASILA',
         self::TYPE_TEMUAN_LAPANGAN => 'Titik temuan lapangan POSKO',
+        self::TYPE_ASET_INTERNAL => 'Aset jaringan (registri internal TL)',
     ];
 
     protected $fillable = [

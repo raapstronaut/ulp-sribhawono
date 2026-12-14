@@ -52,6 +52,83 @@ class IncidentReader
         ];
     }
 
+    /**
+     * Rincian gabungan per dimensi (month | penyulang | cause). Kolom selalu terpisah:
+     * legacy (SPS), internal_validated_new (tervalidasi, tidak tumpang tindih SPS → menambah angka
+     * gabungan), internal_validated_overlap (sudah terwakili SPS), internal_unvalidated (tidak
+     * pernah masuk angka gabungan). combined = legacy + internal_validated_new.
+     *
+     * @param  array{from: string, to: string, penyulang_id?: ?string}  $filters
+     * @return array<int, array{key: string, legacy: int, internal_validated_new: int, internal_validated_overlap: int, internal_unvalidated: int, combined: int}>
+     */
+    public function breakdown(array $filters, string $dimension): array
+    {
+        $rows = [];
+        $bump = function (string $key, string $column) use (&$rows): void {
+            $rows[$key] ??= ['key' => $key, 'legacy' => 0, 'internal_validated_new' => 0, 'internal_validated_overlap' => 0, 'internal_unvalidated' => 0, 'combined' => 0];
+            $rows[$key][$column]++;
+        };
+        foreach ($this->legacyQuery($filters)->get(['tanggal_kejadian', 'penyulang', 'penyebab']) as $g) {
+            $bump(match ($dimension) {
+                'month' => substr((string) $g->tanggal_kejadian, 0, 7),
+                'penyulang' => PenyulangName::canonical($g->penyulang) ?: '(kosong)',
+                default => filled($g->penyebab) ? 'SPS: '.$g->penyebab : '(penyebab tidak tercatat)',
+            }, 'legacy');
+        }
+        if (IncidentReportSchema::ready()) {
+            $overlap = $this->overlapping($this->internalQuery($filters)->where('validation_status', IncidentReport::VALIDATION_DISETUJUI))->pluck('id')->flip()->all();
+            foreach ($this->internalQuery($filters)->where('validation_status', '!=', IncidentReport::VALIDATION_DITOLAK)->with('penyulang:id,kode_penyulang')->get() as $r) {
+                $key = match ($dimension) {
+                    'month' => CarbonImmutable::instance($r->occurred_at)->setTimezone(ShiftService::TIMEZONE)->format('Y-m'),
+                    'penyulang' => PenyulangName::canonical($r->penyulang?->kode_penyulang) ?: '(kosong)',
+                    default => filled($r->cause_code) ? 'Internal: '.$r->cause_code : '(penyebab tidak tercatat)',
+                };
+                $column = match (true) {
+                    $r->validation_status !== IncidentReport::VALIDATION_DISETUJUI => 'internal_unvalidated',
+                    isset($overlap[$r->getKey()]) => 'internal_validated_overlap',
+                    default => 'internal_validated_new',
+                };
+                $bump($key, $column);
+            }
+        }
+        foreach ($rows as &$row) {
+            $row['combined'] = $row['legacy'] + $row['internal_validated_new'];
+        }
+        unset($row);
+        $rows = array_values($rows);
+        usort($rows, $dimension === 'month'
+            ? fn ($a, $b) => strcmp($a['key'], $b['key'])
+            : fn ($a, $b) => ($b['combined'] <=> $a['combined']) ?: strcmp($a['key'], $b['key']));
+
+        return $rows;
+    }
+
+    /**
+     * Daftar kejadian tervalidasi tanpa hitung ganda untuk analitik/Intelligence Engine:
+     * riwayat SPS + laporan internal DISETUJUI yang tidak tumpang tindih SPS. Laporan internal
+     * belum tervalidasi/ditolak tidak pernah ikut. Tanggal = tanggal kejadian WIB.
+     *
+     * @return array<int, array{date: string, penyulang: string, cause: ?string, source: string}>
+     */
+    public function validatedEvents(string $from, string $to): array
+    {
+        $events = [];
+        foreach ($this->legacyQuery(['from' => $from, 'to' => $to])->get(['tanggal_kejadian', 'penyulang', 'penyebab']) as $g) {
+            $events[] = ['date' => substr((string) $g->tanggal_kejadian, 0, 10), 'penyulang' => PenyulangName::canonical($g->penyulang), 'cause' => filled($g->penyebab) ? (string) $g->penyebab : null, 'source' => 'LEGACY_SPS'];
+        }
+        if (IncidentReportSchema::ready()) {
+            $validated = fn () => $this->internalQuery(['from' => $from, 'to' => $to])->where('validation_status', IncidentReport::VALIDATION_DISETUJUI);
+            $overlap = $this->overlapping($validated())->pluck('id')->flip()->all();
+            foreach ($validated()->with('penyulang:id,kode_penyulang')->get() as $r) {
+                if (! isset($overlap[$r->getKey()])) {
+                    $events[] = ['date' => CarbonImmutable::instance($r->occurred_at)->setTimezone(ShiftService::TIMEZONE)->toDateString(), 'penyulang' => PenyulangName::canonical($r->penyulang?->kode_penyulang), 'cause' => $r->cause_code, 'source' => 'INTERNAL_VALIDATED'];
+                }
+            }
+        }
+
+        return $events;
+    }
+
     /** Laporan internal tervalidasi yang sudah terwakili di riwayat SPS. */
     public function overlapping(Builder $query): Builder
     {

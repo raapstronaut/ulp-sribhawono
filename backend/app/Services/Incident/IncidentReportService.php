@@ -296,9 +296,58 @@ class IncidentReportService
         return $this->transition($report, $admin, [IncidentReport::VALIDATION_MENUNGGU], IncidentReport::VALIDATION_PERLU_KOREKSI, IncidentReportEvent::TYPE_CORRECTION_REQUESTED, $this->required($note, 'note', 'Tuliskan data yang perlu dikoreksi.'), AuditLog::ACTION_UPDATED);
     }
 
-    public function approve(IncidentReport $report, User $admin, ?string $note): IncidentReport
+    /**
+     * Validasi TL. Cegah hitung ganda tanpa menggabungkan otomatis:
+     * - laporan internal lain yang sudah DISETUJUI dengan nomor APKT sama → ditolak (409); tolak
+     *   salah satunya sebagai duplikat atau perbaiki nomornya;
+     * - laporan internal tervalidasi pada penyulang + rentang waktu yang sama, atau riwayat SPS
+     *   pada penyulang + tanggal yang sama yang belum ditautkan → TL wajib menautkan/menolak, atau
+     *   mengonfirmasi eksplisit bahwa kejadiannya berbeda (tercatat di catatan validasi).
+     */
+    public function approve(IncidentReport $report, User $admin, ?string $note, bool $confirmDistinct = false): IncidentReport
     {
-        return $this->transition($report, $admin, [IncidentReport::VALIDATION_MENUNGGU], IncidentReport::VALIDATION_DISETUJUI, IncidentReportEvent::TYPE_APPROVED, $this->text($note), AuditLog::ACTION_APPROVED);
+        IncidentReportSchema::assertAvailable();
+        $note = $this->text($note);
+        $blockers = $this->duplicateBlockers($report);
+        if ($blockers['hard'] !== []) {
+            throw new WorkflowConflictException('Nomor APKT sama dengan laporan internal yang sudah tervalidasi ('.implode(', ', $blockers['hard']).'). Tolak laporan ini sebagai duplikat atau perbaiki nomor APKT.', 'INCIDENT_DUPLICATE_APKT', ['duplicates' => $blockers['hard']]);
+        }
+        if ($blockers['soft'] !== []) {
+            if (! $confirmDistinct) {
+                throw new WorkflowConflictException('Ada kemungkinan kejadian yang sama ('.implode(', ', $blockers['soft']).'). Tautkan ke riwayat SPS, tolak sebagai duplikat, atau konfirmasi bahwa kejadiannya berbeda.', 'INCIDENT_POSSIBLE_DUPLICATE', ['possible_duplicates' => $blockers['soft']]);
+            }
+            $note = trim(($note ?? '').' [Dikonfirmasi TL berbeda dari: '.implode(', ', $blockers['soft']).']');
+        }
+
+        return $this->transition($report, $admin, [IncidentReport::VALIDATION_MENUNGGU], IncidentReport::VALIDATION_DISETUJUI, IncidentReportEvent::TYPE_APPROVED, $note, AuditLog::ACTION_APPROVED);
+    }
+
+    /** @return array{hard: array<int, string>, soft: array<int, string>} */
+    public function duplicateBlockers(IncidentReport $report): array
+    {
+        $candidates = $this->possibleDuplicates($report);
+        $hard = [];
+        $soft = [];
+        foreach ($candidates['internal'] as $other) {
+            if ($other->validation_status !== IncidentReport::VALIDATION_DISETUJUI) {
+                continue; // laporan yang belum tervalidasi tidak masuk angka; cukup ditandai di halaman detail
+            }
+            if ($report->apkt_number !== null && $other->apkt_number === $report->apkt_number) {
+                $hard[] = $other->code;
+            } else {
+                $soft[] = $other->code;
+            }
+        }
+        if ($report->linked_gangguan_id === null) {
+            foreach ($candidates['legacy'] as $legacy) {
+                // APKT = id_gangguan sudah dianggap tumpang tindih oleh IncidentReader (tidak terhitung ganda).
+                if ($report->apkt_number === null || $legacy->id_gangguan !== $report->apkt_number) {
+                    $soft[] = 'SPS '.$legacy->id_gangguan;
+                }
+            }
+        }
+
+        return ['hard' => array_values(array_unique($hard)), 'soft' => array_values(array_unique($soft))];
     }
 
     public function reject(IncidentReport $report, User $admin, string $reason): IncidentReport

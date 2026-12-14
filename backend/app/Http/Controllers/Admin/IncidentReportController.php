@@ -109,7 +109,7 @@ final class IncidentReportController extends Controller
 
     public function approve(Request $request, string $incident): RedirectResponse
     {
-        $this->incidents->approve($this->find($incident), $request->user(), $request->input('note'));
+        $this->incidents->approve($this->find($incident), $request->user(), $request->input('note'), $request->boolean('confirm_distinct'));
 
         return back()->with('status', 'Laporan divalidasi TL.');
     }

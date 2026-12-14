@@ -14,6 +14,8 @@ use App\Services\ApkukCandidate;
 use App\Services\ApkukCandidateService;
 use App\Services\ApkukWorkOrderService;
 use App\Services\Inspection\InspectionApkukWorkOrderService;
+use App\Services\Apkuk\ApkukNeedPool;
+use App\Services\Apkuk\ApkukNeedService;
 use App\Services\Inspection\InspectionFullCandidatePool;
 use App\Services\Work\WorkflowConflictException;
 use App\Services\ShiftService;
@@ -66,6 +68,8 @@ final class ApkukShiftGenerator
         private readonly ApkukWorkOrderService $workOrders,
         private readonly InspectionFullCandidatePool $inspectionPool,
         private readonly InspectionApkukWorkOrderService $inspectionWorkOrders,
+        private readonly ApkukNeedPool $needPool,
+        private readonly ApkukNeedService $needWorkOrders,
     ) {}
 
     /**
@@ -204,6 +208,16 @@ final class ApkukShiftGenerator
         // Kandidat internal: identitas target (penyulang + tiang) dan Posko pemilik wilayah dari
         // SectionPoskoMap yang sama; temuan ganda/tertahan dicatat dengan sumber INSPEKSI.
         $internal = self::includesInspectionFindings() ? $this->inspectionPool->evaluate() : ['by_posko' => [], 'held' => []];
+        // Kebutuhan APKUK yang dicatat TL tanpa SPS (skema WP-07 lanjutan); kosong bila skema belum ada.
+        $needs = $this->needPool->evaluate();
+        foreach ($needs['by_posko'] as $poskoId => $items) {
+            foreach ($items as $item) {
+                $internal['by_posko'][$poskoId][] = $item;
+            }
+        }
+        foreach ($needs['held'] as $item) {
+            $held[] = ['source' => 'TL'] + $item;
+        }
         $internalKeys = [];
         foreach ($internal['by_posko'] as $items) {
             foreach ($items as $item) {
@@ -313,7 +327,9 @@ final class ApkukShiftGenerator
             }
             $info = self::internalCandidate($item, $index + 1);
             try {
-                $workOrder = $this->inspectionWorkOrders->createSystem($item['finding_id'], $posko, $shift, $run, $item['target_key'], $item['section'], $index + 1, $now);
+                $workOrder = ($item['source'] ?? 'INSPEKSI') === 'TL'
+                    ? $this->needWorkOrders->createSystem($item['need_id'], $posko, $shift, $run, $item['target_key'], $item['section'], $index + 1, $now)
+                    : $this->inspectionWorkOrders->createSystem($item['finding_id'], $posko, $shift, $run, $item['target_key'], $item['section'], $index + 1, $now);
                 $this->quota->record(
                     $workOrder,
                     \App\Models\ApkukQuotaLedgerEntry::GENERATOR,
@@ -321,7 +337,7 @@ final class ApkukShiftGenerator
                     $shift->shift_code,
                     'GENERATOR|'.$run->getKey().'|'.$posko->getKey().'|'.$workOrder->getKey(),
                     null,
-                    ['generation_run_id' => $run->getKey(), 'inspection_finding_id' => $item['finding_id']],
+                    ['generation_run_id' => $run->getKey(), 'inspection_finding_id' => $item['finding_id'], 'apkuk_internal_need_id' => $item['need_id'] ?? null],
                 );
                 $created[] = ['code' => $workOrder->code] + $info;
             } catch (ValidationException|WorkflowConflictException $e) {
@@ -382,6 +398,24 @@ final class ApkukShiftGenerator
      */
     private static function internalCandidate(array $item, int $rank): array
     {
+        if (($item['source'] ?? 'INSPEKSI') === 'TL') {
+            return [
+                'source' => 'TL',
+                'apkuk_id' => null,
+                'apkuk_internal_need_id' => $item['need_id'],
+                'inspection_id' => null,
+                'inspection_finding_id' => null,
+                'no_tiang' => $item['no_tiang'],
+                'penyulang' => $item['penyulang'],
+                'section' => $item['section'],
+                'kurang_bh' => $item['quantity'],
+                'tanggal_laporan' => $item['observed_at']?->setTimezone(ShiftService::TIMEZONE)->toDateString(),
+                'rank' => $rank,
+                'score' => null,
+                'reasons' => ['KEBUTUHAN_DICATAT_TL'],
+            ];
+        }
+
         return [
             'source' => 'INSPEKSI',
             'apkuk_id' => null,

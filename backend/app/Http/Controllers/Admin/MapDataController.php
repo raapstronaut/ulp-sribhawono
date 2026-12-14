@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\ApkukReconciliationItem;
+use App\Models\IncidentReport;
+use App\Support\IncidentReportSchema;
 use App\Support\OperationalArea;
 use App\Support\PenyulangName;
 use Illuminate\Http\JsonResponse;
@@ -121,6 +123,41 @@ class MapDataController extends Controller
                 'penyebab' => $row->penyebab,
             ])
             ->values();
+
+        // WP-08 C5: laporan gangguan internal (bukan riwayat SPS) yang punya koordinat sah. Laporan
+        // DITOLAK tidak dikirim; status validasi ikut dikirim agar peta dapat memfilter. Tanpa
+        // tebakan lokasi: laporan tanpa koordinat atau di luar wilayah tidak menjadi marker.
+        $internalIncidents = [];
+        $internalIncidentUnmapped = 0;
+        if (IncidentReportSchema::ready()) {
+            foreach (IncidentReport::query()->where('validation_status', '!=', IncidentReport::VALIDATION_DITOLAK)
+                ->with(['penyulang:id,kode_penyulang,nama_penyulang', 'posko:id,nama_posko'])
+                ->orderByDesc('occurred_at')->limit(2000)->get() as $report) {
+                if ($report->latitude === null || $report->longitude === null
+                    || OperationalArea::issue((float) $report->latitude, (float) $report->longitude) !== null) {
+                    $internalIncidentUnmapped++;
+
+                    continue;
+                }
+                $internalIncidents[] = [
+                    'id' => $report->getKey(),
+                    'code' => $report->code,
+                    ...$feeder($report->penyulang?->kode_penyulang),
+                    'posko' => $report->posko?->nama_posko,
+                    'occurred_at' => IncidentReport::wib($report->occurred_at),
+                    'recovered_at' => IncidentReport::wib($report->recovered_at),
+                    'validation_status' => $report->validation_status,
+                    'validation_label' => $report->validationLabel(),
+                    'recovery_status' => $report->recovery_status,
+                    'no_tiang' => $report->no_tiang,
+                    'asset_label' => $report->asset_label,
+                    'cause' => $report->cause_code ?? $report->cause_note,
+                    'latitude' => (float) $report->latitude,
+                    'longitude' => (float) $report->longitude,
+                    'detail_url' => route('admin.incidents.show', $report, false),
+                ];
+            }
+        }
 
         $coordinateIssues = $keypointIssues
             ->map(fn ($point): array => [
@@ -288,6 +325,7 @@ class MapDataController extends Controller
             'keypoints' => $keypoints,
             'apkuks' => $apkuks,
             'gangguans' => $gangguans,
+            'incidents_internal' => $internalIncidents,
             'coordinate_issues' => $coordinateIssues,
             'meta' => [
                 'jtm_total' => $jtmTotal,
@@ -307,6 +345,8 @@ class MapDataController extends Controller
                 'apkuk_pending_mapped' => $apkuks->count() - $apkukMapped,
                 'gangguan_total' => $gangguanTotal,
                 'gangguan_mapped' => 0,
+                'incident_internal_mapped' => count($internalIncidents),
+                'incident_internal_unmapped' => $internalIncidentUnmapped,
                 'generated_at' => now('Asia/Jakarta')->format('d/m/Y H:i').' WIB',
             ],
         ]);

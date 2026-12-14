@@ -4,6 +4,7 @@ namespace App\Services\Work;
 
 use App\Models\InspectionFinding;
 use App\Models\Keypoint;
+use App\Models\NetworkAsset;
 use App\Models\Penyulang;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
@@ -59,6 +60,45 @@ class LocationTargetResolver
                 'nama' => $keypoint->nama,
                 'note' => $keypoint->note,
                 'sumber_input' => $keypoint->sumber_input,
+            ],
+        ];
+    }
+
+    /**
+     * Aset dari registri internal TL. Aset yang merujuk keypoint sinkronisasi memakai kunci
+     * `KEYPOINT:{id}` sehingga satu titik tidak dapat punya dua WO aktif lewat dua sumber.
+     *
+     * @return array<string, mixed>
+     */
+    public function networkAsset(string $assetId, Penyulang $penyulang): array
+    {
+        $asset = NetworkAsset::query()->whereKey($assetId)->first();
+        if ($asset === null || ! $asset->is_active) {
+            throw ValidationException::withMessages(['network_asset_id' => 'Aset internal tidak ditemukan atau tidak aktif.']);
+        }
+        if ($asset->penyulang_id !== $penyulang->getKey()) {
+            throw ValidationException::withMessages(['network_asset_id' => 'Aset internal berada di penyulang lain.']);
+        }
+
+        return [
+            'target_type' => WorkOrderLocationTarget::TYPE_ASET_INTERNAL,
+            'source_ref' => (string) $asset->getKey(),
+            'target_key' => $asset->targetKey(),
+            'label' => trim($asset->asset_code.($asset->name ? ' · '.$asset->name : '')),
+            'asset_type' => $asset->asset_type,
+            'penyulang_source' => $penyulang->kode_penyulang,
+            'section_source' => null,
+            'latitude' => $asset->latitude,
+            'longitude' => $asset->longitude,
+            'snapshot' => [
+                'network_asset_id' => $asset->getKey(),
+                'asset_type' => $asset->asset_type,
+                'asset_code' => $asset->asset_code,
+                'name' => $asset->name,
+                'origin' => $asset->origin,
+                'source_table' => $asset->source_table,
+                'source_ref' => $asset->source_ref,
+                'reference' => $asset->reference,
             ],
         ];
     }
