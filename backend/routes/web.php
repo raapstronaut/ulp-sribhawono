@@ -235,6 +235,8 @@ Route::prefix('admin')
 
         Route::get('/analitik', [AnalyticsController::class, 'index'])->name('analytics.index');
         Route::get('/analitik/export', [AnalyticsController::class, 'export'])->name('analytics.export');
+        // WP-08: Intelligence Engine (pratinjau baca saja; tidak menerbitkan WO).
+        Route::get('/intelligence', [\App\Http\Controllers\Admin\IntelligenceController::class, 'index'])->name('intelligence.index');
 
         Route::get('/users', [UserAccessController::class, 'index'])->name('users.index');
         Route::get('/users/create', [UserAccessController::class, 'create'])->name('users.create');

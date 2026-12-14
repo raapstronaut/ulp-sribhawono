@@ -371,3 +371,19 @@ Yang **tidak** ditetapkan sistem dan menunggu PLN:
 - aturan limpahan ROW.
 
 Rincian ada di `docs/WP05_INSPECTION_AND_ROW.md`.
+
+## 22. Addendum implementasi WP-06 s.d. WP-08 (14 Desember 2026)
+
+- **[IMPL]** §13 Laporan Gangguan:
+  - validasi TL kini menahan kemungkinan duplikat (APKT sama ditolak; kejadian berdekatan perlu konfirmasi "berbeda");
+  - analitik gabungan tanpa hitung ganda;
+  - layer gangguan internal di Peta Jaringan (default mati).
+- **[IMPL]** §14 Kemandirian data:
+  - registri aset jaringan internal (provenance SPS_REF/INTERNAL) dan kebutuhan APKUK yang dicatat TL tanpa SPS, keduanya masuk alur penugasan;
+  - ekspor CSV, Excel (.xlsx) dan Cetak/PDF;
+  - migration `2026_12_19_000001` belum diterapkan.
+- **[IMPL]** §15 Mesin intelijen — ketiga tujuan disediakan sebagai **pratinjau baca saja** di Intelligence Engine:
+  - risiko gangguan per penyulang: indeks relatif, bukan probabilitas;
+  - rekomendasi prioritas: memakai pratinjau generator yang berlaku, TL tetap memutuskan;
+  - efektivitas pemeliharaan: deskriptif, saat ini data tidak memadai.
+- Prinsip §15.3–§15.4 tetap berlaku: analitik historis bukan prediksi ML, tidak ada klaim kausal, dan ML tetap riset sampai gerbang lulus. Rincian: `docs/WP08_INTELLIGENCE_ENGINE.md`.

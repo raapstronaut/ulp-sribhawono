@@ -331,3 +331,20 @@ Handover: `docs/WP07_INDEPENDENT_DATA_MANAGEMENT.md`.
 - Migration `2026_12_19_000001` **belum diterapkan** (menunggu izin Rafi). Tanpa migration ini, fitur aset internal dan kebutuhan APKUK tampil "skema belum dipasang" dan alur lama tetap berjalan.
 
 Rincian: `docs/WP07_INDEPENDENT_DATA_MANAGEMENT.md` §9, `docs/WP06_INCIDENT_REPORTING.md` §12.
+
+## WP-08 checkpoint lokal (14 Desember 2026) — Intelligence Engine
+
+Catatan penomoran: isi WP-08 pada checkpoint ini adalah Intelligence Engine (brief Rafi 14 Desember). Penyederhanaan UI tidak dikerjakan; ekspor Excel/PDF ditutup di gap WP-07.
+
+- Web Admin **Intelligence Engine** (`/admin/intelligence`, Monitoring) berisi:
+  - risiko relatif per penyulang (frekuensi, indeks relatif, rata-rata per 30 hari, uji mundur berbasis waktu);
+  - histori gangguan gabungan;
+  - pratinjau prioritas POSKO/INSPEKSI/ROW (HARSUS manual);
+  - evaluasi pemeliharaan deskriptif;
+  - kesiapan dan kualitas data;
+  - penjelasan metode.
+- Status PRATINJAU dan belum operasional. Tidak ada probabilitas, WO, training ML, atau perubahan ranking generator. `MlValidationGate` tidak diubah.
+- Kondisi data nyata: evaluasi pemeliharaan **DATA_TIDAK_MEMADAI** (0 WO selesai fisik), 90 gangguan tanpa penyebab, 0 snapshot PIT.
+- Tanpa migration baru.
+
+Handover: `docs/WP08_INTELLIGENCE_ENGINE.md`.

@@ -115,7 +115,7 @@ class AdminModuleAccessTest extends FoundationTestCase
         // Sprint 08: Kualitas Data (baca saja) ditambahkan di grup Data.
         // WP-06: Laporan Gangguan (internal + riwayat SPS) di grup Pekerjaan.
         // WP-07: Data Internal (master dikelola TL, alias, relasi aset, kualitas, ekspor).
-        $this->assertCount(24, AdminNavigation::routeNames());
+        $this->assertCount(25, AdminNavigation::routeNames());
         $this->assertContains('admin.internal-data.index', AdminNavigation::routeNames());
         $this->assertContains('admin.incidents.index', AdminNavigation::routeNames());
         $this->assertContains('admin.submission-reconciliation.index', AdminNavigation::routeNames());

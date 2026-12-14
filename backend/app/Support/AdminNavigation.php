@@ -70,6 +70,7 @@ final class AdminNavigation
                 'label' => 'Analitik',
                 'items' => [
                     ['label' => 'Analitik', 'route' => 'admin.analytics.index', 'active' => 'admin.analytics.*', 'icon' => 'AN'],
+                    ['label' => 'Intelligence Engine', 'route' => 'admin.intelligence.index', 'active' => 'admin.intelligence.*', 'icon' => 'IE'],
                 ],
             ],
             [
