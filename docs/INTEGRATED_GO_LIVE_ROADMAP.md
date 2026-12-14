@@ -328,7 +328,7 @@ Handover: `docs/WP07_INDEPENDENT_DATA_MANAGEMENT.md`.
 - **Kebutuhan APKUK internal** tanpa SPS, terintegrasi dengan pool kandidat, generator (pratinjau) dan WO manual, tanpa hitung ganda dengan temuan INSPEKSI maupun APKUK lama.
 - Dedup validasi gangguan internal; analitik gabungan per bulan, penyulang dan penyebab; layer gangguan internal di Peta Jaringan.
 - Ekspor Excel (.xlsx, tanpa dependensi baru) dan Cetak/PDF browser.
-- Migration `2026_12_19_000001` **belum diterapkan** (menunggu izin Rafi). Tanpa migration ini, fitur aset internal dan kebutuhan APKUK tampil "skema belum dipasang" dan alur lama tetap berjalan.
+- Migration `2026_12_19_000001` **diterapkan** di DB dev lokal pada 15 Desember 2026 (batch 18, izin Rafi). Tabel baru kosong, data lama tidak berubah secara semantik, tidak ada migration pending.
 
 Rincian: `docs/WP07_INDEPENDENT_DATA_MANAGEMENT.md` §9, `docs/WP06_INCIDENT_REPORTING.md` §12.
 
