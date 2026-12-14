@@ -50,3 +50,47 @@ Jika generator gagal, belum berjalan, atau cutoff tanpa run sukses untuk Posko, 
 Targeted closeout suite WP-02: **169 tests passed, 2.133 assertions**. Smoke/render contract suite terisolasi: **103 tests passed, 1.381 assertions**. Full backend regression: **982 tests passed, 9.438 assertions**. Cakupan meliputi generator, idempotensi, lock, cutoff, kuota manual, reschedule efektif, gate PASILA, opener, snapshot penutupan, halaman Admin, dan kontrak API mobile. Tidak ada klaim concurrency PostgreSQL penuh atau kompatibilitas Android sebelum joint test.
 
 Post-migration PostgreSQL: migration tercatat pada batch 12, tidak ada migration pending, ledger memiliki 0 entry, dan checksum/jumlah tabel bisnis tidak berubah. Status WO tetap `DIBATALKAN=1`, `DITUGASKAN=3`; status PASILA tetap `DIBUKA=6`.
+
+### Smoke render langsung PostgreSQL (14 Desember 2026)
+
+Dijalankan in-process terhadap `ulp_sribhawono_dev` (PostgreSQL 18.7, schema `public`).
+
+Cara menjalankan:
+
+- Tidak memakai server atau port baru.
+- Setiap request dijalankan di dalam transaksi `READ ONLY`.
+- Sesi dan cache memakai driver `array`.
+- Admin diwakili `ADMIN_LOCAL`.
+- Akun lapangan memakai `Sanctum::actingAs` in-process, sehingga tidak ada token yang dibuat.
+
+**Web Admin: HTTP 200 dan tidak ada SQL error untuk semua halaman berikut:**
+
+- Dashboard
+- POSKO (`admin/work-orders`)
+- Kuota Shift
+- Detail WO APKUK aktif dan WO APKUK dibatalkan
+- Detail WO ROW
+- Detail WO HARSUS
+- PASILA Monitor
+- Review & Validasi
+
+**Hasil pemeriksaan Web Admin:**
+
+- Sidebar detail WO ROW mengarah ke `admin/row`, dan detail WO HARSUS ke `admin/harsus`.
+- Kuota Shift A 14/12/2026 menampilkan 0 WO nyata, generator 08:15 WIB, cutoff catch-up 14:00 WIB, dan status generator nonaktif. Tidak ada angka kuota fiktif.
+- PASILA Monitor menampilkan "PASILA belum tersedia, menunggu penerbitan WO" untuk keenam POSKO. Tanpa run generator, gate tidak membuka sesi.
+
+**API mobile:**
+
+| Endpoint | Hasil |
+|---|---|
+| `GET dashboard` | POSKO: 200, memuat `current_shift`, `apkuk.quota`, `pasila`, `p0`. HARSUS, ROW, INSPEKSI: 403 sesuai kontrak dashboard khusus POSKO. |
+| `GET work-feed` | 200 untuk keempat peran. HARSUS dan ROW hanya melihat WO uji timnya masing-masing. Akun POSKO sampel (JABUNG) kosong karena WO APKUK aktif milik PUGUNG. |
+| `GET pasila` | POSKO: 200. Sesi historis 7 Nov tetap terbaca dengan status `DIBUKA`, dengan `readiness` = `WAITING_GENERATOR` dan status generator `NOT_RUN`. |
+
+**Postcheck:** snapshot jumlah baris dan md5 seluruh 63 tabel sebelum dan sesudah smoke test identik.
+
+**Batasan:**
+
+- Concurrency PostgreSQL aktual belum diuji.
+- Kompatibilitas aplikasi Android menunggu joint test.
