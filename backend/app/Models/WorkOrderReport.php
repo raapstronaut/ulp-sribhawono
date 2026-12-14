@@ -62,6 +62,14 @@ class WorkOrderReport extends Model
         'verified_at',
         'verification_note',
         'client_request_id',
+        'work_cycle',
+        'target_revision',
+        'report_revision',
+        'supersedes_report_id',
+        'superseded_by_report_id',
+        'superseded_at',
+        'correction_reason',
+        'corrected_by_user_id',
     ];
 
     protected function casts(): array
@@ -75,6 +83,10 @@ class WorkOrderReport extends Model
             'occurred_at' => 'datetime',
             'received_at' => 'datetime',
             'verified_at' => 'datetime',
+            'work_cycle' => 'integer',
+            'target_revision' => 'integer',
+            'report_revision' => 'integer',
+            'superseded_at' => 'datetime',
         ];
     }
 
@@ -116,5 +128,34 @@ class WorkOrderReport extends Model
     public function verificationLabel(): string
     {
         return self::VERIFICATION_LABELS[$this->verification_status] ?? $this->verification_status;
+    }
+
+    /** Versi laporan yang digantikan oleh versi ini (koreksi WP-04). */
+    public function supersedes(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'supersedes_report_id');
+    }
+
+    /** Versi koreksi yang menggantikan laporan ini (WP-04). */
+    public function supersededBy(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'superseded_by_report_id');
+    }
+
+    public function correctedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'corrected_by_user_id');
+    }
+
+    /** Versi berlaku: belum digantikan koreksi. */
+    public function isCurrentVersion(): bool
+    {
+        return $this->getAttribute('superseded_at') === null;
+    }
+
+    /** Versi hasil koreksi TL Teknik (bukan kiriman asli lapangan). */
+    public function isCorrection(): bool
+    {
+        return $this->getAttribute('supersedes_report_id') !== null;
     }
 }

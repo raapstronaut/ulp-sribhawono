@@ -54,7 +54,7 @@
             </div>
         </section>
     @endif
-    <div class="pln-workspace-panel" data-pln-detail-root data-pln-detail-default="{{ $errors->any() && $wo->status->isActive() ? 'aksi' : 'penugasan' }}">
+    <div class="pln-workspace-panel" data-pln-detail-root data-pln-detail-default="{{ in_array(old('_panel'), ['kelola', 'laporan'], true) ? old('_panel') : ($errors->any() && $wo->status->isActive() ? 'aksi' : 'penugasan') }}">
         <div class="pln-panel-title">DETAIL WORK ORDER / {{ $wo->teamLabel() }}</div>
         <div class="pln-subtabs" role="tablist" aria-label="Navigasi detail pekerjaan - Tab detail work order">
             <button type="button" class="pln-subtab" id="pln-tab-penugasan" role="tab" data-pln-detail-tab="penugasan" aria-controls="pln-panel-penugasan" aria-selected="true">Penugasan</button>
@@ -63,6 +63,9 @@
             <button type="button" class="pln-subtab" id="pln-tab-riwayat" role="tab" data-pln-detail-tab="riwayat" aria-controls="pln-panel-riwayat" aria-selected="false">Riwayat</button>
             @if ($wo->status->isActive())
                 <button type="button" class="pln-subtab" id="pln-tab-aksi" role="tab" data-pln-detail-tab="aksi" aria-controls="aksi" aria-selected="false">Tindakan Admin</button>
+            @endif
+            @if ($management['ready'])
+                <button type="button" class="pln-subtab" id="pln-tab-kelola" role="tab" data-pln-detail-tab="kelola" aria-controls="pln-panel-kelola" aria-selected="false">Kelola WO</button>
             @endif
         </div>
     </div>
@@ -178,9 +181,26 @@
             @foreach ($wo->reports as $report)
                 <div class="rounded-lg border border-slate-200 p-4 text-sm">
                     <div class="flex flex-wrap items-center justify-between gap-2">
-                        <strong class="text-slate-900">{{ $report->typeLabel() }}</strong>
-                        <x-admin.status-badge :tone="$reportTone[$report->verification_status] ?? 'slate'">{{ $report->verificationLabel() }}</x-admin.status-badge>
+                        <strong class="text-slate-900">{{ $report->typeLabel() }}
+                            @if ($management['ready'])
+                                <span class="ml-1 text-xs font-normal text-slate-500">versi {{ $report->report_revision ?? 1 }} · siklus {{ $report->work_cycle ?? 1 }}</span>
+                            @endif
+                        </strong>
+                        <span class="flex flex-wrap items-center gap-1">
+                            @if ($management['ready'] && $report->isCorrection())
+                                <x-admin.status-badge tone="blue">Koreksi TL Teknik</x-admin.status-badge>
+                            @elseif ($management['ready'])
+                                <x-admin.status-badge tone="slate">Kiriman asli</x-admin.status-badge>
+                            @endif
+                            @if ($management['ready'] && ! $report->isCurrentVersion())
+                                <x-admin.status-badge tone="amber">Digantikan koreksi</x-admin.status-badge>
+                            @endif
+                            <x-admin.status-badge :tone="$reportTone[$report->verification_status] ?? 'slate'">{{ $report->verificationLabel() }}</x-admin.status-badge>
+                        </span>
                     </div>
+                    @if ($management['ready'] && $report->isCorrection())
+                        <p class="mt-1 text-xs text-blue-800">Dikoreksi {{ $fmt($report->created_at) }} oleh {{ $report->correctedBy?->displayName() ?? '-' }}. Alasan: {{ $report->correction_reason }}. Foto bukti ada pada versi sebelumnya.</p>
+                    @endif
                     <div class="mt-1 text-xs text-slate-500">
                         {{ $fmt($report->occurred_at) }} · dikirim {{ $report->submittedByTeam?->name ?? 'Admin (atas nama tim)' }}
                         @if ($report->installed_quantity !== null) · terpasang {{ $report->installed_quantity }} bh · sisa {{ $report->remaining_quantity ?? '-' }} bh @endif
@@ -200,6 +220,27 @@
                     @endif
                     @if ($report->verified_at)
                         <p class="mt-2 text-xs text-slate-500">Diputuskan {{ $fmt($report->verified_at) }} oleh {{ $report->verifiedBy?->displayName() }}@if ($report->verification_note): “{{ $report->verification_note }}”@endif</p>
+                    @endif
+                    @if ($management['ready'] && \App\Services\Work\WorkOrderManagementService::correctionBlocker($wo, $report) === null)
+                        <details class="mt-3 rounded-lg border border-slate-200 p-3">
+                            <summary class="cursor-pointer text-xs font-bold text-blue-700">Koreksi laporan (TL Teknik)</summary>
+                            <form method="POST" action="{{ route('admin.work-orders.reports.correct', [$wo, $report]) }}" class="mt-3 grid gap-3 md:grid-cols-2" data-confirm="Simpan koreksi sebagai versi baru? Versi lama dan fotonya tetap tersimpan.">
+                                @csrf
+                                <input type="hidden" name="_panel" value="laporan">
+                                @if ($report->report_type === \App\Models\WorkOrderReport::TYPE_PEMASANGAN_SELESAI)
+                                    <label class="flex flex-col gap-1 text-xs font-semibold text-slate-700">Jumlah terpasang (bh)
+                                        <input type="number" name="installed_quantity" min="1" max="1000" value="{{ $report->installed_quantity }}" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal">
+                                    </label>
+                                @endif
+                                <label class="flex flex-col gap-1 text-xs font-semibold text-slate-700 md:col-span-2">Catatan laporan
+                                    <textarea name="notes" rows="2" maxlength="2000" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal">{{ $report->notes }}</textarea>
+                                </label>
+                                <label class="flex flex-col gap-1 text-xs font-semibold text-slate-700 md:col-span-2">Alasan koreksi <span class="text-red-600">*</span>
+                                    <input type="text" name="reason" required minlength="5" maxlength="1000" class="rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal" placeholder="Wajib, minimal 5 karakter">
+                                </label>
+                                <div class="md:col-span-2"><x-admin.button variant="secondary">Simpan koreksi</x-admin.button></div>
+                            </form>
+                        </details>
                     @endif
                 </div>
             @endforeach
@@ -343,6 +384,76 @@
         </x-admin.panel>
     @endif
 
+    @if ($management['ready'])
+        <div id="pln-panel-kelola" role="tabpanel" aria-labelledby="pln-tab-kelola" data-pln-detail-panel="kelola" class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <x-admin.panel title="Ganti target" description="TL Teknik dapat mengganti target sebelum WO dikerjakan. Identitas WO tetap, target lama tersimpan di riwayat, WO pindah ke urutan prioritas terakhir, dan kuota rutin tidak bertambah.">
+                @if ($management['replace_blocker'] !== null)
+                    <x-admin.notice tone="info">{{ $management['replace_blocker'] }}</x-admin.notice>
+                @else
+                    <form method="POST" action="{{ route('admin.work-orders.replace-target', $wo) }}" class="space-y-3" data-confirm="Ganti target WO {{ $wo->code }}? Target lama tetap tercatat di riwayat.">
+                        @csrf
+                        <input type="hidden" name="_panel" value="kelola">
+                        @if ($management['replace_kind'] === \App\Services\Work\WorkOrderManagementService::TARGET_APKUK)
+                            <x-admin.input name="apkuk_id" label="ID data APKUK pengganti" type="number" min="1" required hint="Tiang pada penyulang yang sama, memenuhi syarat, dan belum punya WO aktif." />
+                            <a class="text-xs font-semibold text-blue-700 underline" href="{{ route('admin.work-orders.create', ['penyulang_id' => $wo->penyulang_id]) }}" target="_blank" rel="noopener">Lihat kandidat tiang pada penyulang ini →</a>
+                        @elseif ($management['replace_kind'] === \App\Services\Work\WorkOrderManagementService::TARGET_KEYPOINT)
+                            <x-admin.input name="keypoint_id" label="ID aset jaringan (keypoint) pengganti" type="number" min="1" required hint="Aset pada penyulang yang sama dengan WO." />
+                        @else
+                            <x-admin.input name="vegetation_id" label="ID titik vegetasi pengganti" type="number" min="1" required hint="Titik pada penyulang yang sama dengan WO." />
+                            <x-admin.input name="vegetation_id_pohon" label="ID POHON (opsional, untuk memastikan data tidak berubah)" />
+                        @endif
+                        <x-admin.input name="reason" label="Alasan penggantian" required />
+                        <x-admin.button variant="secondary">Ganti target</x-admin.button>
+                    </form>
+                @endif
+            </x-admin.panel>
+
+            <x-admin.panel title="Buka kembali WO" description="Hanya WO Selesai. Jadwal dipilih Admin; bila hari ini dan shift masih berjalan, pekerjaan langsung tersedia di aplikasi. Di luar kuota generator; realisasi siklus sebelumnya tidak dihitung ulang.">
+                @if ($management['reopen_blocker'] !== null)
+                    <x-admin.notice tone="info">{{ $management['reopen_blocker'] }}</x-admin.notice>
+                @else
+                    <form method="POST" action="{{ route('admin.work-orders.reopen', $wo) }}" class="space-y-3" data-confirm="Buka kembali WO {{ $wo->code }}? Riwayat penyelesaian sebelumnya tetap tersimpan.">
+                        @csrf
+                        <input type="hidden" name="_panel" value="kelola">
+                        <x-admin.input name="work_date" label="Tanggal kerja" type="date" :value="$management['today']" required />
+                        @if ($wo->shift_code !== null)
+                            <x-admin.select name="shift_code" label="Shift" :options="$management['shift_options']" :value="$management['current_shift']" required />
+                        @else
+                            <x-admin.input name="due_date" label="Target selesai (opsional, bawaan = tanggal kerja)" type="date" />
+                        @endif
+                        <x-admin.input name="reason" label="Alasan buka kembali" required />
+                        <x-admin.button variant="secondary">Buka kembali</x-admin.button>
+                    </form>
+                @endif
+            </x-admin.panel>
+
+            <x-admin.panel title="Riwayat target" :description="$wo->targetRevisions->isEmpty() ? 'Target belum pernah diganti (revisi 1).' : 'Revisi target berlaku: '.$wo->currentTargetRevision().'.'">
+                <ol class="space-y-3 text-sm">
+                    @foreach ($wo->targetRevisions as $revision)
+                        <li class="rounded-lg border border-slate-200 p-3">
+                            <div class="font-semibold text-slate-800">Revisi {{ $revision->revision }}: {{ \App\Models\WorkOrderTargetRevision::labelOf($revision->previous_target) }} → {{ \App\Models\WorkOrderTargetRevision::labelOf($revision->new_target) }}</div>
+                            <div class="text-xs text-slate-500">{{ $fmt($revision->created_at) }} · {{ $revision->changedBy?->displayName() ?? '-' }}</div>
+                            <div class="mt-1 text-xs text-slate-600">Alasan: {{ $revision->reason }}</div>
+                        </li>
+                    @endforeach
+                </ol>
+            </x-admin.panel>
+
+            <x-admin.panel title="Riwayat buka kembali" :description="$wo->reopens->isEmpty() ? 'WO belum pernah dibuka kembali (siklus 1).' : 'Siklus kerja berlaku: '.$wo->currentWorkCycle().'.'">
+                <ol class="space-y-3 text-sm">
+                    @foreach ($wo->reopens as $reopen)
+                        <li class="rounded-lg border border-slate-200 p-3">
+                            <div class="font-semibold text-slate-800">Siklus {{ $reopen->work_cycle }} · jadwal {{ $reopen->work_date?->format('d/m/Y') }}@if ($reopen->shift_code) shift {{ $reopen->shift_code }}@endif</div>
+                            <div class="text-xs text-slate-500">{{ $fmt($reopen->created_at) }} · {{ $reopen->reopenedBy?->displayName() ?? '-' }}</div>
+                            <div class="mt-1 text-xs text-slate-600">Siklus sebelumnya: {{ $reopen->previous_status }}, mulai {{ $fmt($reopen->previous_started_at) }}, selesai {{ $fmt($reopen->previous_completed_at) }}@if ($reopen->previous_installed_quantity !== null), terpasang {{ $reopen->previous_installed_quantity }} bh @endif</div>
+                            <div class="mt-1 text-xs text-slate-600">Alasan: {{ $reopen->reason }}</div>
+                        </li>
+                    @endforeach
+                </ol>
+            </x-admin.panel>
+        </div>
+    @endif
+
     <x-admin.panel id="riwayat" data-pln-detail-panel="riwayat" title="Riwayat audit" description="Append-only: setiap perubahan status, data, dan keputusan tercatat dengan pelaku dan waktu.">
         <ol class="space-y-3">
             @foreach ($wo->statusLogs as $log)
@@ -357,6 +468,17 @@
                         </div>
                         <div class="text-xs text-slate-500">{{ $fmt($log->created_at) }} · {{ $log->actor?->displayName() ?? 'Sistem' }}@if (($log->payload['channel'] ?? null) === 'ADMIN_WEB') · input Admin atas nama tim @elseif (($log->payload['channel'] ?? null) === 'MOBILE') · aplikasi lapangan @endif</div>
                         @if ($log->reason)<div class="mt-1 text-xs text-slate-600">Alasan: {{ $log->reason }}</div>@endif
+                        @if ($log->action === WorkOrderStatusLog::ACTION_TARGET_REPLACED)
+                            <div class="mt-1 text-xs text-slate-600">Target {{ $log->payload['previous_target'] ?? '-' }} → {{ $log->payload['new_target'] ?? '-' }} (revisi {{ $log->payload['target_revision'] ?? '-' }}) · urutan prioritas terakhir · kuota rutin tetap</div>
+                        @elseif ($log->action === WorkOrderStatusLog::ACTION_REOPENED)
+                            <div class="mt-1 text-xs text-slate-600">Siklus {{ $log->payload['work_cycle'] ?? '-' }} · jadwal {{ $log->payload['work_date'] ?? '-' }}@if ($log->payload['shift_code'] ?? null) shift {{ $log->payload['shift_code'] }}@endif · di luar kuota generator</div>
+                        @elseif ($log->action === WorkOrderStatusLog::ACTION_REPORT_CORRECTED && isset($log->payload['after']))
+                            <div class="mt-1 text-xs text-slate-600">
+                                @foreach ($log->payload['after'] as $key => $value)
+                                    <div><code>{{ $key }}</code>: {{ is_scalar($log->payload['before'][$key] ?? null) ? $log->payload['before'][$key] : '—' }} → {{ is_scalar($value) ? $value : '—' }}</div>
+                                @endforeach
+                            </div>
+                        @endif
                         @if ($log->action === WorkOrderStatusLog::ACTION_UPDATED && isset($log->payload['after']))
                             <div class="mt-1 text-xs text-slate-600">
                                 @foreach ($log->payload['after'] as $key => $value)

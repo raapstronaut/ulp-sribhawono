@@ -46,6 +46,15 @@ class WorkOrderStatusLog extends Model
     /** P0 tidak tuntas dikonversi menjadi temuan lapangan (WP-03); WO P0 → SELESAI_DITERUSKAN. */
     public const ACTION_P0_CONVERTED_TO_FINDING = 'P0_CONVERTED_TO_FINDING';
 
+    /** Target WO diganti TL Teknik sebelum dikerjakan (WP-04). */
+    public const ACTION_TARGET_REPLACED = 'TARGET_REPLACED';
+
+    /** WO selesai dibuka kembali oleh TL Teknik dengan jadwal baru (WP-04). */
+    public const ACTION_REOPENED = 'REOPENED';
+
+    /** Laporan dikoreksi TL Teknik sebagai versi baru; versi lama tetap tersimpan (WP-04). */
+    public const ACTION_REPORT_CORRECTED = 'REPORT_CORRECTED';
+
     public const ACTION_LABELS = [
         self::ACTION_CREATED => 'Dibuat',
         self::ACTION_STATUS_CHANGED => 'Status berubah',
@@ -64,6 +73,9 @@ class WorkOrderStatusLog extends Model
         self::ACTION_ISSUE_REPORTED => 'Kendala dilaporkan',
         self::ACTION_ISSUE_RESOLVED => 'Kendala ditindaklanjuti',
         self::ACTION_P0_CONVERTED_TO_FINDING => 'P0 tidak tuntas menjadi temuan',
+        self::ACTION_TARGET_REPLACED => 'Target diganti',
+        self::ACTION_REOPENED => 'Dibuka kembali',
+        self::ACTION_REPORT_CORRECTED => 'Laporan dikoreksi',
     ];
 
     public const UPDATED_AT = null;

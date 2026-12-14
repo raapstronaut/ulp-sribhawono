@@ -17,6 +17,7 @@ use App\Services\Work\PoskoWorkOrderCrewReview;
 use App\Services\Work\WorkOrderExecutionService;
 use App\Support\ClientRequestId;
 use App\Support\FieldWorkflowSchema;
+use App\Support\WorkOrderManagementSchema;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -32,6 +33,20 @@ use Symfony\Component\HttpFoundation\Response;
 class WorkOrderController extends Controller
 {
     public function __construct(private readonly WorkOrderExecutionService $execution) {}
+
+    /**
+     * WP-04 (aditif, opsional): revisi target dan siklus kerja yang dilihat klien saat data WO diunduh.
+     * Bila dikirim dan tidak lagi berlaku, server membalas 409 WO_TARGET_CHANGED / WO_CYCLE_CHANGED.
+     *
+     * @return array<string, array<int, string>>
+     */
+    private static function revisionRules(): array
+    {
+        return [
+            'target_revision' => ['nullable', 'integer', 'min:1'],
+            'work_cycle' => ['nullable', 'integer', 'min:1'],
+        ];
+    }
 
     public function index(Request $request): JsonResponse
     {
@@ -70,7 +85,12 @@ class WorkOrderController extends Controller
         $scope = $filters['scope'] ?? 'active';
         $query = FieldWorkScope::query($request->user())->with(['apkukTarget', 'locationTarget', 'penyulang', 'posko']);
         if ($scope === 'active') {
-            $query->active()->orderBy('due_at')->orderBy('code');
+            $query->active()->orderBy('due_at');
+            if (WorkOrderManagementSchema::ready()) {
+                // WP-04: WO yang targetnya diganti berada di urutan terakhir pada jadwal yang sama.
+                $query->orderByRaw('CASE WHEN priority_requeued_at IS NULL THEN 0 ELSE 1 END')->orderBy('priority_requeued_at');
+            }
+            $query->orderBy('code');
         } else {
             if ($scope === 'history') {
                 $query->whereNotIn('status', array_map(fn ($s) => $s->value, WorkOrderStatus::active()));
@@ -166,7 +186,8 @@ class WorkOrderController extends Controller
 
     public function start(Request $request, string $workOrder): JsonResponse
     {
-        $wo = $this->execution->start($this->scoped($request, $workOrder), FieldActor::mobile($request->user()));
+        $revision = $request->validate(self::revisionRules());
+        $wo = $this->execution->start($this->scoped($request, $workOrder), FieldActor::mobile($request->user()), $revision);
 
         return $this->respond($this->summary($wo->fresh(['apkukTarget', 'locationTarget', 'penyulang', 'posko'])));
     }
@@ -194,7 +215,7 @@ class WorkOrderController extends Controller
             'photos_after.*' => $image,
             'photos_evidence' => ['nullable', 'array', 'max:10'],
             'photos_evidence.*' => $image,
-        ]);
+        ] + self::revisionRules());
 
         $report = $this->execution->submitReport($wo, FieldActor::mobile($request->user()), $data, [
             'before' => $request->file('photos_before', []),
@@ -245,6 +266,7 @@ class WorkOrderController extends Controller
                 'after' => (int) $report->after_count,
                 'total' => (int) $report->total_count,
             ],
+            // Kontrak rekonsiliasi dibekukan (struktur persis). Revisi/siklus WP-04 dibaca dari GET /work-orders/{id}.
             'work_order' => [
                 'id' => $wo->getKey(),
                 'code' => $wo->code,
@@ -263,7 +285,7 @@ class WorkOrderController extends Controller
             'note' => ['required', 'string', 'min:5', 'max:2000'],
             'proposed_work_date' => ['required', 'date_format:Y-m-d'],
             'proposed_shift_code' => ['nullable', 'string', 'size:1'],
-        ]);
+        ] + self::revisionRules());
 
         $reschedule = $this->execution->requestReschedule($wo, FieldActor::mobile($request->user()), $data);
 
@@ -284,7 +306,7 @@ class WorkOrderController extends Controller
             'latitude' => ['nullable', 'numeric', 'between:-90,90'],
             'longitude' => ['nullable', 'numeric', 'between:-180,180'],
             'asset_label' => ['nullable', 'string', 'max:160'],
-        ]);
+        ] + self::revisionRules());
 
         $escalation = $this->execution->requestEscalation($wo, FieldActor::mobile($request->user()), $data);
 
@@ -330,7 +352,7 @@ class WorkOrderController extends Controller
             'client_request_id' => ['required', 'string', 'max:64'],
             'issue_type' => ['required', 'string', Rule::in(array_keys(WorkOrderIssue::TYPE_LABELS))],
             'description' => ['required', 'string', 'min:10', 'max:2000'],
-        ]);
+        ] + self::revisionRules());
 
         $issue = $this->execution->reportIssue($wo, FieldActor::mobile($request->user()), $data);
 
@@ -391,6 +413,10 @@ class WorkOrderController extends Controller
                 'apkuk_target_quantity' => $wo->apkukTarget?->target_quantity,
             ],
             'report_types' => WorkOrderExecutionService::reportTypesFor($wo),
+            // WP-04 (aditif): kirim kembali kedua nilai ini pada start/laporan/reschedule/limpahan/kendala.
+            'target_revision' => $wo->currentTargetRevision(),
+            'work_cycle' => $wo->currentWorkCycle(),
+            'priority_requeued' => $wo->getAttribute('priority_requeued_at') !== null,
             'notes' => $wo->notes,
             // P0: keterkaitan dengan sesi PASILA dan sumber masalah (null untuk WO lain).
             'p0' => $wo->isP0() && ($p0 = $wo->loadMissing('p0Item.session:id,code')->p0Item)
@@ -418,13 +444,26 @@ class WorkOrderController extends Controller
     private function detail(WorkOrder $wo): array
     {
         return $this->summary($wo) + [
-            'reports' => $wo->reports->map(fn ($r) => [
+            // Terbaru dahulu; pada waktu yang sama versi koreksi yang lebih tinggi di atas (WP-04).
+            'reports' => $wo->reports->sortBy([
+                fn ($a, $b) => $b->created_at <=> $a->created_at,
+                fn ($a, $b) => ($b->getAttribute('report_revision') ?? 1) <=> ($a->getAttribute('report_revision') ?? 1),
+            ])->values()->map(fn ($r) => [
                 'id' => $r->getKey(),
                 'report_type' => $r->report_type,
                 'verification_status' => $r->verification_status,
                 'verification_note' => $r->verification_note,
                 'installed_quantity' => $r->installed_quantity,
                 'occurred_at' => $r->occurred_at?->toIso8601String(),
+                // WP-04 (aditif): versi laporan. Koreksi TL Teknik = versi baru; versi lama tetap tampil.
+                'work_cycle' => (int) ($r->getAttribute('work_cycle') ?? 1),
+                'target_revision' => (int) ($r->getAttribute('target_revision') ?? 1),
+                'report_revision' => (int) ($r->getAttribute('report_revision') ?? 1),
+                'is_current' => $r->isCurrentVersion(),
+                'is_correction' => $r->isCorrection(),
+                'supersedes_report_id' => $r->getAttribute('supersedes_report_id'),
+                'superseded_by_report_id' => $r->getAttribute('superseded_by_report_id'),
+                'correction_reason' => $r->getAttribute('correction_reason'),
                 'personnel' => $r->personnel->pluck('personnel_name')->all(),
                 'photos' => $r->media
                     ->filter(fn (WorkOrderMedia $photo) => $photo->work_order_id === $wo->getKey())

@@ -19,6 +19,7 @@ use App\Services\Apkuk\Generation\ApkukShiftQuota;
 use App\Services\ShiftService;
 use App\Services\WorkOrderLifecycleService;
 use App\Support\FieldWorkflowSchema;
+use App\Support\WorkOrderManagementSchema;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -60,10 +61,14 @@ class WorkOrderExecutionService
             : [WorkOrderReport::TYPE_PEKERJAAN_SELESAI];
     }
 
-    public function start(WorkOrder $workOrder, FieldActor $actor): WorkOrder
+    /**
+     * @param  array{target_revision?: int|string|null, work_cycle?: int|string|null}  $revision  revisi yang dilihat klien (WP-04, opsional)
+     */
+    public function start(WorkOrder $workOrder, FieldActor $actor, array $revision = []): WorkOrder
     {
+        $this->assertCurrentRevision($workOrder->refresh(), $revision);
         // Retry setelah timeout: WO sudah dimulai → keadaan sekarang, tanpa log ganda.
-        if ($workOrder->refresh()->status === WorkOrderStatus::Dikerjakan) {
+        if ($workOrder->status === WorkOrderStatus::Dikerjakan) {
             return $workOrder;
         }
         $this->assertWorkable($workOrder, [WorkOrderStatus::Ditugaskan, WorkOrderStatus::DijadwalkanUlang]);
@@ -111,6 +116,12 @@ class WorkOrderExecutionService
         if (filled($data['occurred_at'] ?? null)) {
             $fingerprint['occurred_at'] = self::occurredAt($data['occurred_at']);
         }
+        // Revisi WP-04 hanya dibandingkan bila dikirim, agar retry klien lama tetap replay.
+        foreach (['target_revision', 'work_cycle'] as $key) {
+            if (filled($data[$key] ?? null) && WorkOrderManagementSchema::ready()) {
+                $fingerprint[$key] = (int) $data[$key];
+            }
+        }
 
         return IdempotentSubmission::run(
             WorkOrderReport::class,
@@ -132,6 +143,7 @@ class WorkOrderExecutionService
             throw ValidationException::withMessages(['report_type' => 'Jenis laporan tidak sesuai dengan jenis WO.']);
         }
         $this->assertWorkable($workOrder, self::WORKABLE);
+        $this->assertCurrentRevision($workOrder, $data, true);
 
         $isCompletion = $type !== WorkOrderReport::TYPE_TEMUAN_SUDAH_LENGKAP;
         $before = $photos['before'] ?? [];
@@ -171,6 +183,23 @@ class WorkOrderExecutionService
             }
 
             return DB::transaction(function () use ($workOrder, $actor, $data, $type, $installed, $remaining, $personnel, $occurredAt, $stored, $captureSource, $isCompletion): WorkOrderReport {
+                // Target/siklus dapat berubah (ganti target, buka kembali) selama foto diunggah: periksa
+                // ulang di bawah kunci baris WO agar laporan target lama tidak tercatat untuk target baru.
+                $workOrder = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->getKey());
+                $this->assertWorkable($workOrder, self::WORKABLE);
+                $this->assertCurrentRevision($workOrder, $data, true);
+                $versioned = WorkOrderManagementSchema::ready();
+                $cycle = $workOrder->currentWorkCycle();
+                if ($versioned && $cycle > 1 && $type === WorkOrderReport::TYPE_PEMASANGAN_SELESAI) {
+                    // Siklus buka kembali: sisa dihitung dari realisasi kumulatif, bukan target penuh.
+                    $prior = (int) WorkOrderReport::query()->where('work_order_id', $workOrder->getKey())
+                        ->where('report_type', WorkOrderReport::TYPE_PEMASANGAN_SELESAI)
+                        ->where('verification_status', '!=', WorkOrderReport::VERIFICATION_DITOLAK)
+                        ->whereNull('superseded_at')
+                        ->sum('installed_quantity');
+                    $remaining = max(0, (int) $workOrder->apkukTarget?->target_quantity - $prior - $installed);
+                }
+
                 $verification = (
                     $type === WorkOrderReport::TYPE_PEMASANGAN_SELESAI
                     || (
@@ -200,7 +229,10 @@ class WorkOrderExecutionService
                     'submitted_by_field_team_id' => $actor->team?->getKey(),
                     'submitted_by_user_id' => $actor->user->getKey(),
                     'client_request_id' => $data['client_request_id'] ?? null,
-                ]);
+                ] + ($versioned ? [
+                    'work_cycle' => $cycle,
+                    'target_revision' => $workOrder->currentTargetRevision(),
+                ] : []));
 
                 foreach ($personnel as $person) {
                     WorkOrderReportPersonnel::create(['work_order_report_id' => $report->getKey()] + $person);
@@ -219,8 +251,13 @@ class WorkOrderExecutionService
                 }
 
                 if ($type === WorkOrderReport::TYPE_PEMASANGAN_SELESAI) {
-                    WorkOrderApkukTarget::query()->where('work_order_id', $workOrder->getKey())
-                        ->update(['installed_quantity' => $installed, 'remaining_quantity' => $remaining]);
+                    if ($versioned && $cycle > 1) {
+                        // Realisasi kumulatif lintas siklus; siklus sebelumnya tidak dihitung ulang.
+                        WorkOrderManagementService::recomputeApkukRealization($workOrder);
+                    } else {
+                        WorkOrderApkukTarget::query()->where('work_order_id', $workOrder->getKey())
+                            ->update(['installed_quantity' => $installed, 'remaining_quantity' => $remaining]);
+                    }
                 }
 
                 $to = $verification === WorkOrderReport::VERIFICATION_TIDAK_PERLU ? WorkOrderStatus::Selesai : WorkOrderStatus::MenungguVerifikasi;
@@ -277,6 +314,7 @@ class WorkOrderExecutionService
     private function createReschedule(WorkOrder $workOrder, FieldActor $actor, array $data): WorkOrderReschedule
     {
         $this->assertWorkable($workOrder, self::WORKABLE);
+        $this->assertCurrentRevision($workOrder, $data);
 
         $role = $workOrder->team_type;
         if (! ReferenceCode::isValid(ReferenceCode::CATEGORY_RESCHEDULE_REASON, (string) $data['reason_code'], $role)) {
@@ -390,6 +428,7 @@ class WorkOrderExecutionService
         $kind = $this->escalationKind($data);
         $independent = $kind === WorkEscalation::KIND_INDEPENDEN;
         $independent ? $this->assertIndependentSource($workOrder) : $this->assertWorkable($workOrder, self::WORKABLE);
+        $this->assertCurrentRevision($workOrder, $data);
 
         $targetTeam = $data['target_team_type'];
         if (! in_array($targetTeam, [WorkOrder::TEAM_HARSUS, WorkOrder::TEAM_ROW], true) || $targetTeam === $workOrder->team_type) {
@@ -507,6 +546,7 @@ class WorkOrderExecutionService
         if (! $workOrder->refresh()->status->isActive()) {
             throw ValidationException::withMessages(['issue_type' => 'Kendala hanya dapat dilaporkan untuk WO yang masih aktif.']);
         }
+        $this->assertCurrentRevision($workOrder, $data);
         if (! array_key_exists($data['issue_type'], WorkOrderIssue::TYPE_LABELS)) {
             throw ValidationException::withMessages(['issue_type' => 'Jenis kendala tidak dikenal.']);
         }
@@ -577,6 +617,46 @@ class WorkOrderExecutionService
     private static function occurredAt(string $value): CarbonImmutable
     {
         return CarbonImmutable::parse($value, ShiftService::TIMEZONE)->utc();
+    }
+
+    /**
+     * Perlindungan kiriman offline (WP-04): klien mengirim `target_revision`/`work_cycle` dari data WO
+     * yang terakhir diunduh. Bila target sudah diganti atau WO sudah dibuka kembali, kiriman ditolak 409
+     * dengan kode mesin dan keadaan terbaru; kiriman lama tidak pernah dicatat untuk target/siklus baru.
+     * Klien lama tanpa revisi: laporan dengan `occurred_at` sebelum penggantian/buka kembali juga ditolak.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function assertCurrentRevision(WorkOrder $workOrder, array $data, bool $checkOccurredAt = false): void
+    {
+        if (! WorkOrderManagementSchema::ready()) {
+            return;
+        }
+
+        $current = [
+            'work_order_id' => $workOrder->getKey(),
+            'code' => $workOrder->code,
+            'status' => $workOrder->status->value,
+            'target_revision' => $workOrder->currentTargetRevision(),
+            'work_cycle' => $workOrder->currentWorkCycle(),
+        ];
+        $sentRevision = filled($data['target_revision'] ?? null) ? (int) $data['target_revision'] : null;
+        $sentCycle = filled($data['work_cycle'] ?? null) ? (int) $data['work_cycle'] : null;
+        $occurredAt = $checkOccurredAt && filled($data['occurred_at'] ?? null) ? self::occurredAt($data['occurred_at']) : null;
+
+        $targetChanged = $sentRevision !== null
+            ? $sentRevision !== $current['target_revision']
+            : ($occurredAt !== null && $current['target_revision'] > 1 && $workOrder->priority_requeued_at !== null && $occurredAt->lt($workOrder->priority_requeued_at));
+        if ($targetChanged) {
+            throw new WorkflowConflictException('Target WO sudah diganti TL Teknik sejak data WO diunduh. Muat ulang WO dan kerjakan target yang baru; kiriman untuk target lama tidak diterima.', 'WO_TARGET_CHANGED', $current);
+        }
+
+        $cycleChanged = $sentCycle !== null
+            ? $sentCycle !== $current['work_cycle']
+            : ($occurredAt !== null && $current['work_cycle'] > 1 && $workOrder->reopened_at !== null && $occurredAt->lt($workOrder->reopened_at));
+        if ($cycleChanged) {
+            throw new WorkflowConflictException('WO sudah dibuka kembali untuk siklus kerja baru sejak data WO diunduh. Muat ulang WO; kiriman siklus lama tidak diterima.', 'WO_CYCLE_CHANGED', $current);
+        }
     }
 
     /**

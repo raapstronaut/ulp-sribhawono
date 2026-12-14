@@ -110,6 +110,9 @@ final class ApkukShiftQuota
 
             if (self::isCarryOver($workOrder)) {
                 $result[$workOrder->posko_id]['carry_over']->push($workOrder);
+            } elseif ($workOrder->getAttribute('reopened_at') !== null) {
+                // WO dibuka kembali (WP-04) di luar kuota generator, apa pun sumber aslinya.
+                $result[$workOrder->posko_id]['outside_quota']->push($workOrder);
             } elseif ($workOrder->generation_run_id !== null || $workOrder->source === WorkOrder::SOURCE_SYSTEM) {
                 $result[$workOrder->posko_id]['existing']->push($workOrder);
             } elseif ($workOrder->source === WorkOrder::SOURCE_ADMIN_MANUAL) {
@@ -135,6 +138,10 @@ final class ApkukShiftQuota
                 if ($entry->workOrder && ! $result[$entry->posko_id]['existing']->contains('id', $entry->workOrder->id)
                     && ! $result[$entry->posko_id]['carry_over']->contains('id', $entry->workOrder->id)) {
                     $result[$entry->posko_id]['existing']->push($entry->workOrder);
+                    // Slot generator asli pada shift ini tetap terhitung sekali; WO yang dibuka kembali
+                    // ke shift yang sama tidak ditampilkan dua kali sebagai di luar kuota.
+                    $result[$entry->posko_id]['outside_quota'] = $result[$entry->posko_id]['outside_quota']
+                        ->reject(fn (WorkOrder $workOrder) => $workOrder->id === $entry->workOrder->id)->values();
                 }
             }
         }
@@ -217,8 +224,11 @@ final class ApkukShiftQuota
     private static function isCarryOver(WorkOrder $workOrder): bool
     {
         $date = $workOrder->work_date?->toDateString();
+        // WP-04: reschedule dari siklus sebelum buka kembali tidak berlaku untuk siklus baru.
+        $reopenedAt = $workOrder->getAttribute('reopened_at');
 
-        return $workOrder->reschedules->contains(fn (WorkOrderReschedule $reschedule) => in_array($reschedule->status, WorkOrderReschedule::effectiveStatuses(), true)
+        return $workOrder->reschedules->contains(fn (WorkOrderReschedule $reschedule) => ($reopenedAt === null || $reschedule->created_at?->gt($reopenedAt))
+            && in_array($reschedule->status, WorkOrderReschedule::effectiveStatuses(), true)
             && $reschedule->proposed_work_date?->toDateString() === $date
             && ($reschedule->proposed_shift_code ?? $workOrder->shift_code) === $workOrder->shift_code);
     }

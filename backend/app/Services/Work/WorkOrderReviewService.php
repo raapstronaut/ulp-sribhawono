@@ -54,9 +54,14 @@ class WorkOrderReviewService
             ])->save();
 
             if ($report->report_type === WorkOrderReport::TYPE_TEMUAN_SUDAH_LENGKAP) {
-                // APKUK di tiang ternyata sudah lengkap: tidak ada pemasangan dan tidak ada sisa.
-                WorkOrderApkukTarget::query()->where('work_order_id', $workOrder->getKey())
-                    ->update(['installed_quantity' => 0, 'remaining_quantity' => 0]);
+                if ($workOrder->currentWorkCycle() > 1) {
+                    // Siklus buka kembali (WP-04): realisasi siklus sebelumnya tetap; sisa menjadi 0.
+                    WorkOrderManagementService::recomputeApkukRealization($workOrder, true);
+                } else {
+                    // APKUK di tiang ternyata sudah lengkap: tidak ada pemasangan dan tidak ada sisa.
+                    WorkOrderApkukTarget::query()->where('work_order_id', $workOrder->getKey())
+                        ->update(['installed_quantity' => 0, 'remaining_quantity' => 0]);
+                }
             }
 
             $this->lifecycle->transition($workOrder, WorkOrderStatus::Selesai, $admin, WorkOrderStatusLog::ACTION_REPORT_APPROVED, $note, [

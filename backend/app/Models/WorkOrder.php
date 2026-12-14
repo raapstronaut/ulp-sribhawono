@@ -101,6 +101,10 @@ class WorkOrder extends Model
         'cancelled_by_user_id',
         'cancel_reason',
         'generation_run_id',
+        'target_revision',
+        'work_cycle',
+        'priority_requeued_at',
+        'reopened_at',
     ];
 
     protected function casts(): array
@@ -113,6 +117,10 @@ class WorkOrder extends Model
             'started_at' => 'datetime',
             'completed_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'target_revision' => 'integer',
+            'work_cycle' => 'integer',
+            'priority_requeued_at' => 'datetime',
+            'reopened_at' => 'datetime',
         ];
     }
 
@@ -195,6 +203,30 @@ class WorkOrder extends Model
     public function reports(): HasMany
     {
         return $this->hasMany(WorkOrderReport::class)->latest();
+    }
+
+    /** Riwayat penggantian target (WP-04), terbaru dahulu. */
+    public function targetRevisions(): HasMany
+    {
+        return $this->hasMany(WorkOrderTargetRevision::class)->orderByDesc('revision');
+    }
+
+    /** Riwayat buka kembali (WP-04), terbaru dahulu. */
+    public function reopens(): HasMany
+    {
+        return $this->hasMany(WorkOrderReopen::class)->orderByDesc('work_cycle');
+    }
+
+    /** Revisi target yang berlaku; 1 bila belum pernah diganti atau skema WP-04 belum ada. */
+    public function currentTargetRevision(): int
+    {
+        return max(1, (int) ($this->getAttribute('target_revision') ?? 1));
+    }
+
+    /** Siklus kerja yang berlaku; 1 bila belum pernah dibuka kembali atau skema WP-04 belum ada. */
+    public function currentWorkCycle(): int
+    {
+        return max(1, (int) ($this->getAttribute('work_cycle') ?? 1));
     }
 
     public function media(): HasMany

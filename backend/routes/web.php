@@ -29,6 +29,7 @@ use App\Http\Controllers\Admin\TeamWorkOrderController;
 use App\Http\Controllers\Admin\UserAccessController;
 use App\Http\Controllers\Admin\WorkOrderActionController;
 use App\Http\Controllers\Admin\WorkOrderController;
+use App\Http\Controllers\Admin\WorkOrderManagementController;
 use App\Http\Controllers\Auth\AuthenticatedSessionController;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -139,6 +140,11 @@ Route::prefix('admin')
         Route::post('/work-orders/{workOrder}/reports', [WorkOrderActionController::class, 'report'])->name('work-orders.reports');
         Route::post('/work-orders/{workOrder}/escalations', [WorkOrderActionController::class, 'escalate'])->name('work-orders.escalations');
         Route::post('/work-orders/{workOrder}/issues', [WorkOrderActionController::class, 'issue'])->name('work-orders.issues');
+        // WP-04: manajemen WO oleh TL Teknik (ganti target, buka kembali, koreksi laporan).
+        Route::post('/work-orders/{workOrder}/ganti-target', [WorkOrderManagementController::class, 'replaceTarget'])->name('work-orders.replace-target');
+        Route::post('/work-orders/{workOrder}/buka-kembali', [WorkOrderManagementController::class, 'reopen'])->name('work-orders.reopen');
+        Route::post('/work-orders/{workOrder}/laporan/{report}/koreksi', [WorkOrderManagementController::class, 'correctReport'])
+            ->whereUuid('report')->name('work-orders.reports.correct');
 
         // Foto bukti dari disk privat.
         Route::get('/media/work-orders/{media}', [MediaController::class, 'workOrder'])->name('media.work-orders');

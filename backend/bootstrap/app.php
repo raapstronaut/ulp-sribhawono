@@ -42,10 +42,17 @@ return Application::configure(basePath: dirname(__DIR__))
         $exceptions->dontReport(WorkflowConflictException::class);
         $exceptions->render(function (WorkflowConflictException $e, Request $request) {
             if ($request->is('api/*') || $request->expectsJson()) {
-                return response()->json([
+                $errors = ['workflow' => [$e->getMessage()]];
+                if ($e->errorCode !== null) {
+                    $errors['code'] = [$e->errorCode];
+                }
+
+                return response()->json(array_filter([
                     'message' => $e->getMessage(),
-                    'errors' => ['workflow' => [$e->getMessage()]],
-                ], 409);
+                    'errors' => $errors,
+                    // WP-04: keadaan WO terbaru agar klien offline dapat memuat ulang dengan benar.
+                    'current' => $e->context === [] ? null : $e->context,
+                ], fn ($value) => $value !== null), 409);
             }
 
             return back()->withInput()->withErrors(['workflow' => $e->getMessage()]);

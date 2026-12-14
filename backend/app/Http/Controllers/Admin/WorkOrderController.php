@@ -19,9 +19,11 @@ use App\Services\ApkukWorkOrderService;
 use App\Services\ShiftService;
 use App\Services\Work\PoskoWorkOrderCrewReview;
 use App\Services\Work\WorkOrderExecutionService;
+use App\Services\Work\WorkOrderManagementService;
 use App\Services\WorkOrderLifecycleService;
 use App\Support\DataLoader;
 use App\Support\QueryInput;
+use App\Support\WorkOrderManagementSchema;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -239,6 +241,10 @@ class WorkOrderController extends Controller
             'issues.resolvedBy',
             'media',
         ]);
+        $managementReady = WorkOrderManagementSchema::ready();
+        if ($managementReady) {
+            $workOrder->load(['targetRevisions.changedBy', 'reopens.reopenedBy', 'reports.correctedBy']);
+        }
 
         $shift = $workOrder->shift_code ? $shiftService->describe($workOrder->shift_code) : null;
         $teams = FieldTeam::query()->where('role', $workOrder->team_type)->where('is_active', true)
@@ -260,6 +266,16 @@ class WorkOrderController extends Controller
                 ->all(),
             'issueTypes' => WorkOrderIssue::TYPE_LABELS,
             'nowWib' => now(ShiftService::TIMEZONE)->format('Y-m-d\TH:i'),
+            // WP-04: aksi TL Teknik (ganti target, buka kembali, koreksi laporan).
+            'management' => [
+                'ready' => $managementReady,
+                'replace_kind' => $managementReady ? WorkOrderManagementService::replaceableTargetKind($workOrder) : null,
+                'replace_blocker' => WorkOrderManagementService::replacementBlocker($workOrder),
+                'reopen_blocker' => WorkOrderManagementService::reopenBlocker($workOrder),
+                'today' => $shiftService->today(),
+                'shift_options' => collect($shiftService->codes())->mapWithKeys(fn ($c) => [$c => 'Shift '.$c.' — '.$shiftService->describe($c)['name'].' ('.$shiftService->describe($c)['time'].')'])->all(),
+                'current_shift' => $shiftService->current()['code'],
+            ],
         ]);
     }
 

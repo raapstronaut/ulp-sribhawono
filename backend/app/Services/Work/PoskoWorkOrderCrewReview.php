@@ -6,6 +6,7 @@ use App\Models\FieldTeam;
 use App\Models\WorkOrder;
 use App\Services\Pasila\PasilaCrewReportReview;
 use App\Services\Pasila\PoskoCrewPreview;
+use App\Support\WorkOrderManagementSchema;
 
 /**
  * Petunjuk audit READ ONLY untuk WO POSKO (APKUK / P0).
@@ -44,7 +45,10 @@ final class PoskoWorkOrderCrewReview
             $schedule = $this->preview->fromTeams($teams, $workDate, $shiftCode);
         }
 
-        $entries = $workOrder->reports()->with('personnel')->orderBy('created_at')->get()
+        $entries = $workOrder->reports()->with('personnel')
+            // Versi koreksi TL Teknik (WP-04) menyalin personel kiriman asli; tidak dihitung dua kali.
+            ->when(WorkOrderManagementSchema::ready(), fn ($query) => $query->whereNull('supersedes_report_id'))
+            ->orderBy('created_at')->get()
             ->map(function ($report): array {
                 $persons = $report->personnel;
 

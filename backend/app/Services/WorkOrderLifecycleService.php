@@ -65,6 +65,32 @@ class WorkOrderLifecycleService
         });
     }
 
+    /**
+     * Buka kembali WO SELESAI (WP-04): satu-satunya jalur keluar dari status terminal. Hanya
+     * SELESAI → DITUGASKAN; status terminal lain tidak pernah dibuka. Pemanggil memegang kunci
+     * baris WO dan sudah mengaktifkan kembali kunci target dalam transaksi yang sama.
+     *
+     * @param  array<string, mixed>  $attributes
+     * @param  array<string, mixed>  $payload
+     */
+    public function reopen(WorkOrder $locked, User $admin, string $reason, array $attributes, array $payload): WorkOrder
+    {
+        $from = $locked->status;
+        if ($from !== WorkOrderStatus::Selesai) {
+            throw ValidationException::withMessages([
+                'status' => "WO berstatus {$from->label()} tidak dapat dibuka kembali.",
+            ]);
+        }
+
+        $locked->fill($attributes);
+        $locked->status = WorkOrderStatus::Ditugaskan;
+        $locked->save();
+
+        $this->log($locked, WorkOrderStatusLog::ACTION_REOPENED, $from, WorkOrderStatus::Ditugaskan, $admin, $reason, $payload);
+
+        return $locked;
+    }
+
     public function cancel(WorkOrder $workOrder, User $admin, string $reason): WorkOrder
     {
         if (! $workOrder->supportsAdminCancellation()) {
