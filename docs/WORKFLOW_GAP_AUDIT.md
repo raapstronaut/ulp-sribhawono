@@ -357,7 +357,7 @@ Bukti teknis dan kontrak mobile ada di `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` da
 
 ## WP-03 update (14 Desember 2026)
 
-Implementasi lokal WP-03 menutup gap berikut pada kode, di balik flag dan migrasi yang belum diterapkan:
+Implementasi lokal WP-03 menutup gap berikut pada kode, di balik flag mati (migrasi aditif sudah diterapkan di DB dev lokal, batch 13):
 
 - H1: P0 lapangan tanpa ACC awal.
 - H3: tanpa batas per shift.
@@ -373,7 +373,7 @@ Implementasi lokal WP-03 menutup gap berikut pada kode, di balik flag dan migras
 
 Gap ini **belum** tertutup untuk GO LIVE:
 
-- migrasi WP-03 belum diterapkan pada DB utama atau DB bersama;
+- migrasi WP-03 belum diterapkan pada DB bersama atau produksi (DB dev lokal sudah);
 - flag belum aktif;
 - joint test Android belum dilakukan;
 - client lama perlu null-check pada `pasila_session`.

@@ -335,7 +335,7 @@ Implementasi lokal dan handover rinci dicatat dalam `docs/WP02_POSKO_OPERATIONAL
 
 ## 20. Addendum implementasi WP-03 (14 Desember 2026)
 
-WP-03 diimplementasikan secara lokal di balik flag `P0_FIELD_WORKFLOW_ENABLED`, yang secara bawaan mati. Migrasi aditifnya belum diterapkan ke database utama sampai disetujui Rafi.
+WP-03 diimplementasikan secara lokal di balik flag `P0_FIELD_WORKFLOW_ENABLED`, yang secara bawaan mati. Migrasi aditifnya diterapkan ke DB dev lokal pada 14 Desember 2026 (batch 13) atas persetujuan Rafi; belum ke DB bersama atau produksi.
 
 Keputusan teknis:
 

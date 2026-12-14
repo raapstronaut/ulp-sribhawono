@@ -1,6 +1,6 @@
 # WP-03 — P0 Lapangan, Temuan, dan Limpahan UTAMA/INDEPENDEN
 
-Status: **implementasi lokal di balik flag, migrasi belum diterapkan ke database utama.** Migrasi WP-03 menunggu review dan persetujuan Rafi. Dokumen ini mencatat keputusan teknis pengembang. Dokumen ini **bukan** pengesahan PLN.
+Status: **implementasi lokal di balik flag; migrasi diterapkan ke DB dev lokal `ulp_sribhawono_dev` pada 14 Desember 2026 (batch 13), belum ke DB bersama atau produksi.** Flag tetap mati. Dokumen ini mencatat keputusan teknis pengembang. Dokumen ini **bukan** pengesahan PLN.
 
 Baseline: HEAD `7e9b648` (WP-02 selesai, 982/982 PASS, ledger batch 12).
 
@@ -212,8 +212,10 @@ Tanpa migrasi (`FieldWorkflowSchema::ready() === false`):
 
 ## 10. Aktivasi (belum dilakukan)
 
-1. Rafi meninjau dan menyetujui migrasi `2026_12_14_000001`.
-2. Backup, lalu `php artisan migrate` pada DB target. Belum dilakukan di DB utama.
+1. Rafi meninjau dan menyetujui migrasi `2026_12_14_000001`. **Selesai untuk DB dev lokal.**
+2. Backup, lalu `php artisan migrate` pada DB target. Sudah diterapkan di DB dev lokal (batch 13); belum di DB bersama atau produksi.
+
+Bukti migrasi lokal (14 Desember 2026): migrasi `2026_12_14_000001` diterapkan ke `ulp_sribhawono_dev` (PostgreSQL 18.7, schema `public`, APP_ENV `local`) dengan `--path` spesifik, batch 13, atas persetujuan Rafi khusus DB dev lokal. Sebelumnya `--pretend` ditinjau: seluruhnya aditif, tanpa DROP atau backfill. Integritas sebelum apply: `p0_items`=0, `work_escalations`=0, `work_order_media`=0. Sesudah apply: `p0_items.pasila_session_id` nullable dengan FK tetap ada; `field_findings` 0 baris dengan 15 constraint (PK, FK, unique); tidak ada pending migration; flag tetap `false`. Snapshot 63 tabel: satu-satunya selisih adalah baris tabel baru `field_findings` (0) dan satu baris `migrations`. Empat WO (tiga WO uji `DITUGASKAN`, satu `DIBATALKAN`) dan enam sesi PASILA historis tidak berubah. Smoke read-only pasca-migrasi (mode skema siap, flag mati): 13 halaman Admin (P0, Review, tab temuan lapangan, tab limpahan, PASILA, Kuota Shift, Rekonsiliasi Kiriman, HARSUS, ROW, empat detail WO) HTTP 200 tanpa galat SQL; mobile POSKO `dashboard`/`work-feed`/`pasila`/`p0` 200, lookup `client_request_id` tak dikenal 404, `POST p0` 403 `FIELD_P0_DISABLED`; HARSUS/INSPEKSI/ROW `work-feed` 200 dan `dashboard` 403. Snapshot sesudah smoke identik dengan sesudah migrasi. Migrasi belum diterapkan pada DB bersama (Neon/Railway) atau produksi.
 3. Joint test dengan Radit pada lingkungan uji.
 4. Set `P0_FIELD_WORKFLOW_ENABLED=true`, lalu `config:clear`.
 5. Rollback cepat: set flag `false`. Mutasi baru tertolak `403`; data tetap terbaca.

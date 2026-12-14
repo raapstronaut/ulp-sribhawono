@@ -242,6 +242,6 @@ WP-03 diimplementasikan pada `main` (lokal, belum di-push). Cakupannya:
 
 Flag `P0_FIELD_WORKFLOW_ENABLED` mati secara bawaan. Kriteria penerimaan (a)–(f) di atas diuji pada SQLite terisolasi. Konkurensi PostgreSQL penuh belum diuji.
 
-Migration `2026_12_14_000001` **belum** diterapkan ke `ulp_sribhawono_dev` dan menunggu review Rafi. Smoke render read-only pada DB utama tanpa migrasi menghasilkan HTTP 200 tanpa SQL error (mode legacy), dan snapshot data identik.
+Migration `2026_12_14_000001` diterapkan ke `ulp_sribhawono_dev` pada 14 Desember 2026 (batch 13) atas persetujuan Rafi khusus DB dev lokal. Smoke render read-only sebelum migrasi (mode legacy) dan sesudah migrasi (skema siap, flag mati) menghasilkan HTTP 200 tanpa SQL error. Snapshot data bisnis identik; satu-satunya tambahan adalah tabel `field_findings` kosong. Belum diterapkan pada DB bersama.
 
-Prasyarat aktivasi: persetujuan migrasi, backup, joint test Android, dan aktivasi flag. Handover: `docs/WP03_FIELD_P0_AND_ESCALATION.md` dan `docs/MOBILE_HANDOVER_WP03.md`. WP-04 belum dimulai.
+Prasyarat aktivasi: persetujuan migrasi, backup, joint test Android, dan aktivasi flag. Handover: `docs/WP03_FIELD_P0_AND_ESCALATION.md` dan `docs/MOBILE_HANDOVER_WP03.md`.
