@@ -244,4 +244,27 @@ class InspectionController extends Controller
 
         return redirect()->route('admin.inspeksi.show', $finding->inspection_id)->with('flash', 'Temuan ditolak dan tidak menjadi dasar tindakan.');
     }
+
+    /** WP-05: TL Teknik meminta data/klasifikasi temuan dilengkapi; temuan keluar dari kolam kandidat. */
+    public function requestFindingCorrection(Request $request, InspectionFinding $finding, InspectionService $service): RedirectResponse
+    {
+        $data = $request->validate(['review_note' => ['required', 'string', 'min:5', 'max:1000']]);
+        $service->requestCorrection($finding, $request->user(), $data['review_note']);
+
+        return redirect()->route('admin.inspeksi.show', $finding->inspection_id)->with('flash', 'Temuan ditandai perlu koreksi dan tidak masuk kolam kandidat.');
+    }
+
+    /** WP-05: koreksi klasifikasi temuan PERLU_KOREKSI; kembali menunggu validasi. */
+    public function correctFinding(Request $request, InspectionFinding $finding, InspectionService $service): RedirectResponse
+    {
+        $data = $request->validate([
+            'suggested_team_type' => ['nullable', 'string', 'in:POSKO,ROW,HARSUS'],
+            'apkuk_no_tiang' => ['nullable', 'string', 'max:191'],
+            'apkuk_target_quantity' => ['nullable', 'integer', 'min:1', 'max:1000'],
+            'correction_note' => ['required', 'string', 'min:5', 'max:1000'],
+        ]);
+        $service->correctFinding($finding, $request->user(), $data, $data['correction_note']);
+
+        return redirect()->route('admin.inspeksi.show', $finding->inspection_id)->with('flash', 'Koreksi tersimpan; temuan kembali menunggu validasi TL Teknik.');
+    }
 }

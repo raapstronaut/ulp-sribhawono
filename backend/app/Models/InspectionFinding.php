@@ -21,8 +21,12 @@ class InspectionFinding extends Model
 
     public const VALIDATION_DITOLAK = 'DITOLAK';
 
+    /** WP-05: TL Teknik meminta data/klasifikasi temuan dilengkapi sebelum divalidasi ulang. */
+    public const VALIDATION_PERLU_KOREKSI = 'PERLU_KOREKSI';
+
     public const VALIDATION_LABELS = [
         self::VALIDATION_MENUNGGU => 'Menunggu validasi',
+        self::VALIDATION_PERLU_KOREKSI => 'Perlu koreksi',
         self::VALIDATION_DISETUJUI => 'Disetujui',
         self::VALIDATION_DITOLAK => 'Ditolak',
     ];

@@ -215,6 +215,11 @@ class WorkOrderController extends Controller
             'photos_after.*' => $image,
             'photos_evidence' => ['nullable', 'array', 'max:10'],
             'photos_evidence.*' => $image,
+            // WP-05 (opsional): kondisi pohon setelah pekerjaan ROW; jarak mentah + satuan eksplisit.
+            'vegetation_id_pohon' => ['nullable', 'string', 'max:64'],
+            'vegetation_condition_note' => ['nullable', 'string', 'max:2000'],
+            'vegetation_distance_value' => ['nullable', 'string', 'max:32'],
+            'vegetation_distance_unit' => ['nullable', 'string', Rule::in(['M', 'CM', 'm', 'cm'])],
         ] + self::revisionRules());
 
         $report = $this->execution->submitReport($wo, FieldActor::mobile($request->user()), $data, [

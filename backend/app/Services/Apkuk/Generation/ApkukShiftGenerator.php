@@ -13,11 +13,15 @@ use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\ApkukCandidate;
 use App\Services\ApkukCandidateService;
 use App\Services\ApkukWorkOrderService;
+use App\Services\Inspection\InspectionApkukWorkOrderService;
+use App\Services\Inspection\InspectionFullCandidatePool;
+use App\Services\Work\WorkflowConflictException;
 use App\Services\ShiftService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 use Throwable;
 
@@ -60,7 +64,19 @@ final class ApkukShiftGenerator
         private readonly CandidateRanking $ranking,
         private readonly ApkukGeneratorGuard $guard,
         private readonly ApkukWorkOrderService $workOrders,
+        private readonly InspectionFullCandidatePool $inspectionPool,
+        private readonly InspectionApkukWorkOrderService $inspectionWorkOrders,
     ) {}
+
+    /**
+     * WP-05: temuan INSPEKSI POSKO yang sudah di-ACC TL Teknik ikut seleksi kandidat (tanpa SPS).
+     * Mati bila skema target INSPEKSI belum ada atau config apkuk.generator.inspection_candidates false.
+     */
+    public static function includesInspectionFindings(): bool
+    {
+        return (bool) config('apkuk.generator.inspection_candidates', true)
+            && Schema::hasColumn('work_order_apkuk_targets', 'inspection_finding_id');
+    }
 
     public function ranking(): CandidateRanking
     {
@@ -185,6 +201,18 @@ final class ApkukShiftGenerator
 
         $candidates = $this->candidates->evaluate();
         [$byPosko, $held] = $this->assign($candidates, SectionPoskoMap::load());
+        // Kandidat internal: identitas target (penyulang + tiang) dan Posko pemilik wilayah dari
+        // SectionPoskoMap yang sama; temuan ganda/tertahan dicatat dengan sumber INSPEKSI.
+        $internal = self::includesInspectionFindings() ? $this->inspectionPool->evaluate() : ['by_posko' => [], 'held' => []];
+        $internalKeys = [];
+        foreach ($internal['by_posko'] as $items) {
+            foreach ($items as $item) {
+                $internalKeys[$item['target_key']] = true;
+            }
+        }
+        foreach ($internal['held'] as $item) {
+            $held[] = ['source' => 'INSPEKSI'] + $item;
+        }
         $scheduled = $this->quota->scheduled($date, $shift->shift_code);
         // Dibaca juga saat pratinjau agar rencana sama dengan yang akan diterima generate.
         $allocated = $shift->exists
@@ -196,14 +224,20 @@ final class ApkukShiftGenerator
         foreach (Posko::query()->where('is_active', true)->orderBy('nama_posko')->get() as $posko) {
             $carry = $scheduled[$posko->id]['carry_over'] ?? collect();
             $existing = $scheduled[$posko->id]['existing'] ?? collect();
-            $ranked = $this->ranking->rank(collect($byPosko[$posko->id] ?? [])->pluck('candidate'), $shift);
+            $internalItems = array_values($internal['by_posko'][$posko->id] ?? []);
+            // Satu tiang tidak boleh menjadi dua WO: temuan INSPEKSI tervalidasi menggantikan laporan SPS tiang yang sama.
+            $sps = collect($byPosko[$posko->id] ?? [])->pluck('candidate')
+                ->reject(fn (ApkukCandidate $candidate) => isset($internalKeys[$candidate->targetKey]));
+            $ranked = $this->ranking->rank($sps, $shift);
             $mappedByPosko[$posko->nama_posko] = count($ranked);
+            $internalPlanned = array_map(fn (array $item, int $i) => self::internalCandidate($item, $i + 1), $internalItems, array_keys($internalItems));
             $base = [
                 'posko_id' => $posko->id,
                 'posko' => $posko->nama_posko,
                 'carry_over_codes' => $carry->pluck('code')->all(),
                 'existing_codes' => $existing->pluck('code')->all(),
-                'eligible_candidates' => count($ranked),
+                'eligible_candidates' => count($ranked) + count($internalPlanned),
+                'eligible_inspection' => count($internalPlanned),
             ];
 
             if ($allocation = $allocated->get($posko->id)) {
@@ -224,11 +258,15 @@ final class ApkukShiftGenerator
 
             $slots = ApkukShiftQuota::newCount($carry->count(), $existing->count(), PHP_INT_MAX);
             if (! $write) {
-                $planned = array_slice($ranked, 0, $slots);
+                // Urutan: temuan INSPEKSI tervalidasi TL dulu, lalu kandidat SPS menurut ranking baseline.
+                $planned = array_slice(array_merge(
+                    $internalPlanned,
+                    array_map(fn (RankedCandidate $item) => $item->toArray(), $ranked),
+                ), 0, $slots);
                 $summary[] = $base + ApkukShiftQuota::compute($carry->count(), $existing->count(), count($planned)) + [
                     'status' => self::POSKO_PREVIEW,
                     'new_this_run' => count($planned),
-                    'planned' => array_map(fn (RankedCandidate $item) => $item->toArray(), $planned),
+                    'planned' => $planned,
                     'created' => [],
                     'skipped' => [],
                 ];
@@ -236,7 +274,7 @@ final class ApkukShiftGenerator
                 continue;
             }
 
-            $summary[] = $base + $this->generateFor($shift, $run, $posko, $carry->count(), $existing->count(), $slots, $ranked, $byPosko[$posko->id] ?? [], $now);
+            $summary[] = $base + $this->generateFor($shift, $run, $posko, $carry->count(), $existing->count(), $slots, $ranked, $byPosko[$posko->id] ?? [], $now, $internalItems);
         }
 
         $archived = Apkuk::query()->whereNotNull('source_missing_at')->count();
@@ -249,7 +287,7 @@ final class ApkukShiftGenerator
      * @param  array<int, array{candidate: ApkukCandidate, section: ?string}>  $mapped
      * @return array<string, mixed>
      */
-    private function generateFor(ShiftInstance $shift, ApkukGenerationRun $run, Posko $posko, int $carry, int $existing, int $slots, array $ranked, array $mapped, CarbonImmutable $now): array
+    private function generateFor(ShiftInstance $shift, ApkukGenerationRun $run, Posko $posko, int $carry, int $existing, int $slots, array $ranked, array $mapped, CarbonImmutable $now, array $internalItems = []): array
     {
         // Klaim alokasi lebih dulu: generator lain (atau eksekusi ulang) pada shift + Posko yang sama gagal di sini.
         $allocation = ApkukShiftAllocation::create([
@@ -269,6 +307,27 @@ final class ApkukShiftGenerator
         $sections = collect($mapped)->mapWithKeys(fn (array $item) => [$item['candidate']->apkuk->id => $item['section']]);
         $created = [];
         $skipped = [];
+        foreach ($internalItems as $index => $item) {
+            if (count($created) >= $slots) {
+                break;
+            }
+            $info = self::internalCandidate($item, $index + 1);
+            try {
+                $workOrder = $this->inspectionWorkOrders->createSystem($item['finding_id'], $posko, $shift, $run, $item['target_key'], $item['section'], $index + 1, $now);
+                $this->quota->record(
+                    $workOrder,
+                    \App\Models\ApkukQuotaLedgerEntry::GENERATOR,
+                    $shift->operational_date->toDateString(),
+                    $shift->shift_code,
+                    'GENERATOR|'.$run->getKey().'|'.$posko->getKey().'|'.$workOrder->getKey(),
+                    null,
+                    ['generation_run_id' => $run->getKey(), 'inspection_finding_id' => $item['finding_id']],
+                );
+                $created[] = ['code' => $workOrder->code] + $info;
+            } catch (ValidationException|WorkflowConflictException $e) {
+                $skipped[] = ['reason' => $e instanceof ValidationException ? collect($e->errors())->flatten()->first() : $e->getMessage()] + $info;
+            }
+        }
         foreach ($ranked as $item) {
             if (count($created) >= $slots) {
                 break;
@@ -312,6 +371,30 @@ final class ApkukShiftGenerator
             'planned' => [],
             'created' => $created,
             'skipped' => $skipped,
+        ];
+    }
+
+    /**
+     * Bentuk ringkas kandidat INSPEKSI untuk ringkasan run (tanpa model Eloquent).
+     *
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>
+     */
+    private static function internalCandidate(array $item, int $rank): array
+    {
+        return [
+            'source' => 'INSPEKSI',
+            'apkuk_id' => null,
+            'inspection_id' => $item['inspection_id'],
+            'inspection_finding_id' => $item['finding_id'],
+            'no_tiang' => $item['no_tiang'],
+            'penyulang' => $item['penyulang'],
+            'section' => $item['section'],
+            'kurang_bh' => $item['quantity'],
+            'tanggal_laporan' => $item['finding']->occurred_at?->setTimezone(ShiftService::TIMEZONE)->toDateString(),
+            'rank' => $rank,
+            'score' => null,
+            'reasons' => ['TEMUAN_INSPEKSI_TERVALIDASI_TL'],
         ];
     }
 

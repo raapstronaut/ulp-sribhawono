@@ -173,6 +173,10 @@ Route::prefix('admin')
         Route::get('/inspeksi/create', [InspectionController::class, 'create'])->name('inspeksi.create');
         Route::post('/inspeksi', [InspectionController::class, 'store'])->name('inspeksi.store');
         Route::get('/inspeksi/antrean', [ApprovedFindingQueueController::class, 'index'])->name('inspeksi.queue');
+        // WP-05: kolam kandidat internal (baca saja) dan alur minta koreksi temuan.
+        Route::get('/inspeksi/kolam-kandidat', [\App\Http\Controllers\Admin\InspectionCandidatePoolController::class, 'index'])->name('inspeksi.candidates');
+        Route::post('/inspeksi/temuan/{finding}/minta-koreksi', [InspectionController::class, 'requestFindingCorrection'])->whereUuid('finding')->name('inspeksi.findings.request-correction');
+        Route::post('/inspeksi/temuan/{finding}/koreksi', [InspectionController::class, 'correctFinding'])->whereUuid('finding')->name('inspeksi.findings.correct');
         Route::get('/inspeksi/{inspection}', [InspectionController::class, 'show'])->name('inspeksi.show');
         Route::post('/inspeksi/temuan/{finding}/approve', [InspectionController::class, 'approveFinding'])->name('inspeksi.findings.approve');
         Route::post('/inspeksi/temuan/{finding}/reject', [InspectionController::class, 'rejectFinding'])->name('inspeksi.findings.reject');
@@ -184,6 +188,9 @@ Route::prefix('admin')
         Route::get('/row/perencanaan', [RowPlanController::class, 'index'])->name('row.plan');
         Route::get('/row/perencanaan/pratinjau', [RowPlanController::class, 'preview'])->name('row.plan.preview');
         Route::post('/row/perencanaan/{finding}', [RowPlanController::class, 'store'])->whereUuid('finding')->name('row.plan.store');
+        // WP-05: pratinjau generator ROW harian (tanpa tulis) dan riwayat observasi vegetasi internal.
+        Route::get('/row/generator', [RowPlanController::class, 'generator'])->name('row.generator');
+        Route::get('/vegetasi/observasi', [\App\Http\Controllers\Admin\VegetationObservationController::class, 'index'])->name('vegetation-observations.index');
         Route::get('/harsus', [HarsusController::class, 'index'])->name('harsus.index');
         Route::get('/{team}/create', [TeamWorkOrderController::class, 'create'])->whereIn('team', ['row', 'harsus'])->name('team-work-orders.create');
         Route::post('/{team}', [TeamWorkOrderController::class, 'store'])->whereIn('team', ['row', 'harsus'])->name('team-work-orders.store');

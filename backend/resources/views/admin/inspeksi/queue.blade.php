@@ -12,7 +12,10 @@
                 <h1 class="text-xl font-bold text-slate-900">Antrean Temuan INSPEKSI yang Sudah ACC</h1>
                 <p class="mt-1 text-sm text-slate-600">Temuan disetujui Admin yang belum memiliki tautan WO tindak lanjut.</p>
             </div>
-            <a href="{{ route('admin.inspeksi.index') }}" class="text-sm font-semibold text-blue-700 underline">Kembali ke INSPEKSI</a>
+            <div class="flex gap-3">
+                <a href="{{ route('admin.inspeksi.candidates') }}" class="text-sm font-semibold text-blue-700 underline" data-wp05-pool-link>Kolam kandidat</a>
+                <a href="{{ route('admin.inspeksi.index') }}" class="text-sm font-semibold text-blue-700 underline">Kembali ke INSPEKSI</a>
+            </div>
         </div>
         <div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950">
             <strong>Hanya baca, belum antrean siap-generate.</strong> Saran tim belum tentu keputusan akhir. WO lama mungkin belum tertaut pada temuan; validasi target, ownership Section, konflik, kuota, dan jadwal belum dilakukan di halaman ini. Tidak ada WO yang diterbitkan.

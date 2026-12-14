@@ -36,6 +36,8 @@
                     <p class="mt-1 text-xs">Periksa rencana Admin, target ganda, WO aktif, dan slot 10 WO SYSTEM per tim untuk tanggal yang dipilih. Tidak menyimpan data atau membuat WO.</p>
                 </div>
                 <a href="{{ route('admin.row.plan.preview', ['work_date' => $date]) }}" class="rounded bg-blue-700 px-4 py-2 text-xs font-bold text-white">Lihat pratinjau v12</a>
+                <a href="{{ route('admin.row.generator', ['work_date' => $date]) }}" class="rounded border border-blue-700 px-4 py-2 text-xs font-bold text-blue-700" data-wp05-generator-link>Generator harian</a>
+                <a href="{{ route('admin.vegetation-observations.index') }}" class="rounded border border-slate-300 px-4 py-2 text-xs font-bold text-slate-700">Observasi vegetasi</a>
             </div>
         </div>
         <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white p-4">

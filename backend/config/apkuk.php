@@ -45,5 +45,8 @@ return [
     */
     'generator' => [
         'enabled' => (bool) env('APKUK_GENERATOR_ENABLED', false),
+        // WP-05: temuan INSPEKSI POSKO yang di-ACC TL Teknik ikut seleksi kandidat (tanpa SPS),
+        // didahulukan atas laporan SPS; satu tiang tidak pernah menjadi dua WO. Tidak mengaktifkan generator.
+        'inspection_candidates' => (bool) env('APKUK_GENERATOR_INSPECTION_CANDIDATES', true),
     ],
 ];

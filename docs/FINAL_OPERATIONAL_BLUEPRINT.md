@@ -345,3 +345,29 @@ Keputusan teknis:
 Aturan lama §17 tentang "P0 SYSTEM menunggu ACC, pengganti wajib, P0 terikat sesi" dan "ACC limpahan menutup WO asal" tergantikan pada jalur baru. Data lama tetap dibaca apa adanya.
 
 Rincian ada di `docs/WP03_FIELD_P0_AND_ESCALATION.md` dan `docs/MOBILE_HANDOVER_WP03.md`. Catatan ini bukan pengesahan PLN. Kebijakan K3 tentang jenis pekerjaan yang layak bagi POSKO tidak ditetapkan sistem.
+
+## 21. Addendum implementasi WP-04 dan WP-05 (14 Desember 2026)
+
+**WP-04.** Migrasi diterapkan ke DB dev lokal (batch 14). TL Teknik dapat mengganti target sebelum WO dimulai, membuka kembali WO `SELESAI` non-P0, dan mengoreksi laporan secara append-only. Kiriman Android lama untuk WO yang targetnya pernah diganti ditolak (`409 WO_TARGET_REVISION_REQUIRED`). Rincian ada di `docs/WP04_WORK_ORDER_MANAGEMENT.md`.
+
+**WP-05.** Diimplementasikan di `main`. Migrasi aditif `2026_12_16_000001` **belum diterapkan**.
+
+- Temuan INSPEKSI divalidasi TL Teknik dengan pilihan ACC, tolak, atau minta koreksi.
+- Kolam kandidat internal menurunkan status setiap temuan: menunggu validasi, perlu koreksi, ditolak, disetujui (terbit manual), kandidat tersedia, sudah ditugaskan, sudah ditangani, atau tertahan beserta alasannya.
+- Generator POSKO menyertakan temuan POSKO yang sudah di-ACC tanpa memerlukan SPS. Satu tiang tidak pernah menjadi dua WO.
+- Generator ROW harian berjalan pukul 08:15 WIB dengan batas 10 WO SYSTEM per tim. WO manual berada di luar kuota. Generator memakai alokasi unik per tim per hari dan mencatat audit setiap run. Flag `ROW_GENERATOR_ENABLED` mati secara bawaan, dan scheduler tidak terdaftar.
+- Observasi vegetasi bersifat append-only per ID POHON, dengan jarak mentah dan satuan eksplisit. Observasi hanya mencatat kondisi aktual, bukan risiko menurut standar PLN.
+
+Aturan lama yang tergantikan: "P0 wajib terkait PASILA" (lihat WP-03). ACC temuan tanpa WO tindak lanjut kini menjadi jalur rutin: temuan masuk kolam kandidat generator. Penerbitan WO manual saat ACC atau sesudahnya tetap tersedia untuk temuan mendesak.
+
+Yang **tidak** ditetapkan sistem dan menunggu PLN:
+
+- ambang jarak aman;
+- satuan data SPS lama;
+- arti DT8;
+- laju pertumbuhan;
+- tanggal bahaya;
+- tingkat risiko vegetasi;
+- aturan limpahan ROW.
+
+Rincian ada di `docs/WP05_INSPECTION_AND_ROW.md`.

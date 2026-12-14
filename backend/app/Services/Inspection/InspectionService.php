@@ -13,9 +13,11 @@ use App\Models\Keypoint;
 use App\Models\Penyulang;
 use App\Models\ReferenceCode;
 use App\Models\User;
+use App\Models\VegetationObservation;
 use App\Models\WorkOrder;
 use App\Services\Audit\AuditLogger;
 use App\Services\ShiftService;
+use App\Services\Vegetation\VegetationObservationService;
 use App\Services\Work\IdempotentSubmission;
 use App\Services\Work\LocationTargetResolver;
 use App\Services\Work\MediaStore;
@@ -178,6 +180,17 @@ class InspectionService
                             'uploaded_at' => now(),
                         ]);
                     }
+                    if ($finding['vegetation'] !== null) {
+                        app(VegetationObservationService::class)->record($finding['vegetation'], [
+                            'source' => VegetationObservation::SOURCE_INSPEKSI,
+                            'inspection_id' => $inspection->getKey(),
+                            'inspection_finding_id' => $row->getKey(),
+                            'field_team_id' => $team->getKey(),
+                            'recorded_by_user_id' => $actor->getKey(),
+                            'latitude' => $finding['latitude'],
+                            'longitude' => $finding['longitude'],
+                        ], $visitedAt->utc());
+                    }
                 }
 
                 $this->audit->record('inspection', $inspection->getKey(), $inspection->code, AuditLog::ACTION_CREATED, null, [
@@ -275,6 +288,89 @@ class InspectionService
         });
     }
 
+    /**
+     * WP-05: TL Teknik meminta koreksi data/klasifikasi. Temuan keluar dari kolam kandidat sampai
+     * dikoreksi dan divalidasi ulang. Foto, personel, koordinat, dan riwayat tidak diubah.
+     */
+    public function requestCorrection(InspectionFinding $finding, User $admin, string $note): InspectionFinding
+    {
+        $note = trim($note);
+        if (mb_strlen($note) < 5) {
+            throw ValidationException::withMessages(['review_note' => 'Jelaskan data yang perlu dikoreksi (minimal 5 karakter).']);
+        }
+
+        return DB::transaction(function () use ($finding, $admin, $note): InspectionFinding {
+            $finding = $this->pending($finding);
+            $finding->forceFill([
+                'validation_status' => InspectionFinding::VALIDATION_PERLU_KOREKSI,
+                'validated_by_user_id' => $admin->getKey(),
+                'validated_at' => now(),
+                'validation_note' => $note,
+            ])->save();
+
+            $this->audit->record('inspection_finding', $finding->getKey(), $finding->inspection->code.' · '.$finding->finding_code, AuditLog::ACTION_UPDATED,
+                ['validation_status' => InspectionFinding::VALIDATION_MENUNGGU],
+                ['validation_status' => InspectionFinding::VALIDATION_PERLU_KOREKSI],
+                $admin, $note);
+
+            return $finding;
+        });
+    }
+
+    /**
+     * WP-05: koreksi klasifikasi temuan berstatus PERLU_KOREKSI oleh TL Teknik (tim tujuan,
+     * nomor tiang, kebutuhan APKUK), lalu kembali MENUNGGU_VALIDASI. Nilai lama tercatat di audit.
+     *
+     * @param  array{suggested_team_type?: ?string, apkuk_no_tiang?: ?string, apkuk_target_quantity?: int|string|null}  $fields
+     */
+    public function correctFinding(InspectionFinding $finding, User $admin, array $fields, string $note): InspectionFinding
+    {
+        $note = trim($note);
+        if (mb_strlen($note) < 5) {
+            throw ValidationException::withMessages(['correction_note' => 'Alasan koreksi wajib diisi (minimal 5 karakter).']);
+        }
+        $team = filled($fields['suggested_team_type'] ?? null) ? (string) $fields['suggested_team_type'] : null;
+        if ($team !== null && ! in_array($team, [WorkOrder::TEAM_POSKO, WorkOrder::TEAM_HARSUS, WorkOrder::TEAM_ROW], true)) {
+            throw ValidationException::withMessages(['suggested_team_type' => 'Tim tujuan tidak dikenal.']);
+        }
+        $pole = mb_strtoupper(trim((string) ($fields['apkuk_no_tiang'] ?? '')));
+        $quantity = $fields['apkuk_target_quantity'] ?? null;
+        if ($team === WorkOrder::TEAM_POSKO) {
+            if (in_array($pole, ['', '-', 'DUMMY'], true) || mb_strlen($pole) > 191) {
+                throw ValidationException::withMessages(['apkuk_no_tiang' => 'Temuan POSKO wajib memiliki nomor tiang yang sah.']);
+            }
+            if (filter_var($quantity, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 1000]]) === false) {
+                throw ValidationException::withMessages(['apkuk_target_quantity' => 'Jumlah kebutuhan APKUK harus 1–1000.']);
+            }
+        } elseif ($pole !== '' || filled($quantity)) {
+            throw ValidationException::withMessages(['apkuk_no_tiang' => 'Nomor tiang/kebutuhan APKUK hanya untuk temuan POSKO.']);
+        }
+
+        return DB::transaction(function () use ($finding, $admin, $team, $pole, $quantity, $note): InspectionFinding {
+            $finding = InspectionFinding::query()->lockForUpdate()->findOrFail($finding->getKey());
+            if ($finding->validation_status !== InspectionFinding::VALIDATION_PERLU_KOREKSI) {
+                throw new WorkflowConflictException('Hanya temuan berstatus Perlu koreksi yang dapat dikoreksi.');
+            }
+            $before = $finding->only(['suggested_team_type', 'apkuk_no_tiang', 'apkuk_target_quantity', 'validation_status']);
+            $finding->forceFill([
+                'suggested_team_type' => $team,
+                'apkuk_no_tiang' => $team === WorkOrder::TEAM_POSKO ? $pole : null,
+                'apkuk_target_quantity' => $team === WorkOrder::TEAM_POSKO ? (int) $quantity : null,
+                'validation_status' => InspectionFinding::VALIDATION_MENUNGGU,
+                'validated_by_user_id' => null,
+                'validated_at' => null,
+                'validation_note' => null,
+            ])->save();
+
+            $this->audit->record('inspection_finding', $finding->getKey(), $finding->inspection->code.' · '.$finding->finding_code, AuditLog::ACTION_UPDATED,
+                $before,
+                $finding->only(['suggested_team_type', 'apkuk_no_tiang', 'apkuk_target_quantity', 'validation_status']),
+                $admin, $note);
+
+            return $finding;
+        });
+    }
+
     private function pending(InspectionFinding $finding): InspectionFinding
     {
         $finding = InspectionFinding::query()->lockForUpdate()->findOrFail($finding->getKey());
@@ -345,6 +441,17 @@ class InspectionService
             $apkukQuantity = (int) $apkukQuantity;
         }
 
+        // WP-05 (opsional): kondisi pohon yang diamati. Dicatat sebagai observasi, bukan penilaian risiko.
+        $vegetation = VegetationObservationService::normalize([
+            'id_pohon' => $finding['vegetation_id_pohon'] ?? null,
+            'condition_note' => $finding['vegetation_condition_note'] ?? null,
+            'distance_value' => $finding['vegetation_distance_value'] ?? null,
+            'distance_unit' => $finding['vegetation_distance_unit'] ?? null,
+        ], "{$key}.vegetation");
+        if ($vegetation !== null && $vegetation['id_pohon'] === null) {
+            throw ValidationException::withMessages(["{$key}.vegetation_id_pohon" => 'Kondisi vegetasi wajib menyebut ID POHON.']);
+        }
+
         $photos = array_values(array_filter($finding['photos'] ?? [], fn ($file) => $file instanceof UploadedFile));
         if ($requirePhotos && $photos === []) {
             throw ValidationException::withMessages(["{$key}.photos" => 'Setiap temuan wajib menyertakan minimal satu foto.']);
@@ -361,6 +468,7 @@ class InspectionService
             'apkuk_no_tiang' => $hasApkukTarget ? $apkukPole : null,
             'apkuk_target_quantity' => $hasApkukTarget ? $apkukQuantity : null,
             'photos' => $photos,
+            'vegetation' => $vegetation,
         ];
     }
 

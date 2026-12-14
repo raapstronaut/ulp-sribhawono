@@ -3,10 +3,12 @@
 namespace App\Services\Inspection;
 
 use App\Enums\WorkOrderStatus;
+use App\Models\ApkukGenerationRun;
 use App\Models\FieldTeam;
 use App\Models\Inspection;
 use App\Models\InspectionFinding;
 use App\Models\Posko;
+use App\Models\ShiftInstance;
 use App\Models\User;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderApkukTarget;
@@ -38,6 +40,88 @@ final class InspectionApkukWorkOrderService
         private readonly WorkOrderCodeGenerator $codes,
         private readonly WorkOrderLifecycleService $lifecycle,
     ) {}
+
+    /**
+     * WP-05: WO SYSTEM dari temuan INSPEKSI POSKO tervalidasi, dipanggil ApkukShiftGenerator di dalam
+     * transaksi + kunci generator/kuota shift. Semua syarat dinilai ulang di bawah kunci baris temuan;
+     * perubahan sejak evaluasi kolam menolak kandidat ini (dilewati), bukan seluruh run.
+     */
+    public function createSystem(string $findingId, Posko $posko, ShiftInstance $shift, ApkukGenerationRun $run, string $expectedKey, ?string $section, int $rank, CarbonImmutable $now): WorkOrder
+    {
+        $date = $shift->operational_date->toDateString();
+        $window = $this->shifts->window($date, $shift->shift_code);
+
+        return DB::transaction(function () use ($findingId, $posko, $shift, $run, $expectedKey, $section, $rank, $now, $date, $window): WorkOrder {
+            $finding = InspectionFinding::query()->lockForUpdate()->findOrFail($findingId);
+            if ($finding->follow_up_work_order_id !== null || ! $finding->isApprovedPoskoApkukTarget()) {
+                throw new WorkflowConflictException('Temuan berubah sejak dievaluasi (status/tautan WO).');
+            }
+            $inspection = $finding->inspection()->with('penyulang')->firstOrFail();
+            $penyulang = $inspection->penyulang;
+            if ($penyulang === null || ! $penyulang->is_active || ! filled($penyulang->kode_penyulang)) {
+                throw new WorkflowConflictException('Penyulang temuan tidak aktif.');
+            }
+            $pole = ApkukCandidateService::normalizePole($finding->apkuk_no_tiang);
+            $key = ApkukCandidateService::targetKey($penyulang->kode_penyulang, $pole);
+            if ($key !== $expectedKey) {
+                throw new WorkflowConflictException('Identitas target temuan berubah sejak dievaluasi.');
+            }
+            if (WorkOrderApkukTarget::query()->where('active_target_key', $key)->exists()) {
+                throw new WorkflowConflictException('Tiang sudah memiliki WO APKUK aktif.');
+            }
+            $qty = (int) $finding->apkuk_target_quantity;
+            $wo = WorkOrder::create([
+                'code' => $this->codes->next(WorkOrderCodeGenerator::KIND_APKUK, $now),
+                'team_type' => WorkOrder::TEAM_POSKO,
+                'work_type' => WorkOrder::TYPE_PEMASANGAN_APKUK,
+                'source' => WorkOrder::SOURCE_SYSTEM,
+                'status' => WorkOrderStatus::Ditugaskan,
+                'posko_id' => $posko->getKey(),
+                'penyulang_id' => $penyulang->getKey(),
+                'section_name' => $section ?? $inspection->section_name,
+                'work_date' => $date,
+                'shift_code' => $shift->shift_code,
+                'scheduled_start_at' => $window['start']->setTimezone(config('app.timezone')),
+                'due_at' => $window['end']->setTimezone(config('app.timezone')),
+                'notes' => $finding->description,
+                'generation_run_id' => $run->getKey(),
+            ]);
+            WorkOrderApkukTarget::create([
+                'work_order_id' => $wo->getKey(),
+                'apkuk_id' => null, // NOT A FABRICATED SPS RECORD
+                'inspection_finding_id' => $finding->getKey(),
+                'target_key' => $key,
+                'active_target_key' => $key,
+                'no_tiang' => $pole,
+                'penyulang_source' => $penyulang->kode_penyulang,
+                'section_source' => $inspection->section_name,
+                'source_report_date' => $inspection->visited_at?->setTimezone(ShiftService::TIMEZONE)->toDateString(),
+                'source_status' => 'INSPEKSI_DISETUJUI',
+                'source_kurang_bh' => $qty,
+                'latitude' => $finding->latitude,
+                'longitude' => $finding->longitude,
+                'target_quantity' => $qty,
+            ]);
+            $finding->forceFill(['follow_up_work_order_id' => $wo->getKey()])->save();
+            $this->lifecycle->log($wo, WorkOrderStatusLog::ACTION_CREATED, null, WorkOrderStatus::Ditugaskan, null, null, [
+                'source' => WorkOrder::SOURCE_SYSTEM,
+                'origin' => 'INSPEKSI',
+                'inspection_id' => $inspection->getKey(),
+                'inspection_finding_id' => $finding->getKey(),
+                'apkuk_id' => null,
+                'target_key' => $key,
+                'target_quantity' => $qty,
+                'posko_id' => $posko->getKey(),
+                'work_date' => $date,
+                'shift_code' => $shift->shift_code,
+                'rank' => $rank,
+                'generation_run_id' => $run->getKey(),
+                'posko_mapping' => ['dasar' => 'SECTION_PIC_RAW', 'section' => $section],
+            ]);
+
+            return $wo;
+        });
+    }
 
     /** @param array{posko_id: string, field_team_id?: ?string, work_date: string, shift_code: string, notes?: ?string} $input */
     public function createManual(InspectionFinding $finding, User $admin, array $input): WorkOrder

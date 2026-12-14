@@ -6,7 +6,7 @@
 @php
     $tz = \App\Services\ShiftService::TIMEZONE;
     $fmt = fn ($dt) => $dt ? $dt->copy()->timezone($tz)->format('d/m/Y H:i').' WIB' : '-';
-    $tone = ['MENUNGGU_VALIDASI' => 'amber', 'DISETUJUI' => 'emerald', 'DITOLAK' => 'red'];
+    $tone = ['MENUNGGU_VALIDASI' => 'amber', 'DISETUJUI' => 'emerald', 'DITOLAK' => 'red', 'PERLU_KOREKSI' => 'amber'];
 @endphp
 <div class="mx-auto max-w-6xl space-y-6 pb-12">
     <x-admin.page-header section="Pekerjaan" parent="Inspeksi" :parent-url="route('admin.inspeksi.index')" :title="$inspection->code"
@@ -141,7 +141,29 @@
                             <input type="text" name="review_note" required minlength="5" maxlength="1000" placeholder="Alasan penolakan (wajib)" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs">
                             <x-admin.button variant="danger" size="sm" class="w-full">Tolak temuan</x-admin.button>
                         </form>
+                        <form method="POST" action="{{ route('admin.inspeksi.findings.request-correction', $finding) }}" class="space-y-2 rounded-lg border border-amber-100 p-3" data-wp05-request-correction>
+                            @csrf
+                            <input type="text" name="review_note" required minlength="5" maxlength="1000" placeholder="Data yang perlu dikoreksi (wajib)" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs">
+                            <x-admin.button variant="secondary" size="sm" class="w-full">Minta koreksi</x-admin.button>
+                        </form>
                     </div>
+                @elseif ($finding->validation_status === \App\Models\InspectionFinding::VALIDATION_PERLU_KOREKSI)
+                    <form method="POST" action="{{ route('admin.inspeksi.findings.correct', $finding) }}" class="space-y-2 rounded-lg border border-amber-100 p-3" data-wp05-correct-finding>
+                        @csrf
+                        <p class="text-xs text-amber-800">Perlu koreksi: {{ $finding->validation_note }}. Lengkapi klasifikasi lalu temuan kembali menunggu validasi. Foto, petugas, dan koordinat tidak berubah.</p>
+                        <div class="grid gap-2 sm:grid-cols-3">
+                            <select name="suggested_team_type" class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                                <option value="">Tim tujuan belum ditetapkan</option>
+                                @foreach (['POSKO', 'ROW', 'HARSUS'] as $teamOption)
+                                    <option value="{{ $teamOption }}" @selected($finding->suggested_team_type === $teamOption)>{{ $teamOption }}</option>
+                                @endforeach
+                            </select>
+                            <input type="text" name="apkuk_no_tiang" value="{{ $finding->apkuk_no_tiang }}" maxlength="191" placeholder="No tiang (POSKO)" class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                            <input type="number" name="apkuk_target_quantity" value="{{ $finding->apkuk_target_quantity }}" min="1" max="1000" placeholder="Kebutuhan APKUK (bh)" class="rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                        </div>
+                        <input type="text" name="correction_note" required minlength="5" maxlength="1000" placeholder="Alasan koreksi (wajib)" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs">
+                        <x-admin.button variant="secondary" size="sm">Simpan koreksi</x-admin.button>
+                    </form>
                 @elseif ($finding->validation_status === 'DISETUJUI' && $finding->follow_up_work_order_id === null && $finding->isApprovedPoskoApkukTarget())
                     <div class="space-y-3">
                         <form method="POST" action="{{ route('admin.inspeksi.findings.posko-work-order', $finding) }}" class="space-y-2 rounded-lg border border-blue-200 bg-blue-50/40 p-3" data-confirm="Buat WO manual POSKO dari temuan APKUK yang telah disetujui?">

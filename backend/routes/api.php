@@ -43,6 +43,10 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
         Route::get('/work-orders/{workOrder}/escalations/by-client-request-id/{clientRequestId}', [WorkOrderController::class, 'escalationByClientRequestId'])
             ->name('work-orders.escalations.by-client-request-id');
 
+        // WP-05: riwayat observasi vegetasi per ID POHON (ROW/INSPEKSI, baca saja).
+        Route::get('/vegetation/{idPohon}/observations', [\App\Http\Controllers\Api\V1\Mobile\VegetationObservationController::class, 'index'])
+            ->where('idPohon', '[^/]{1,64}')
+            ->name('vegetation.observations');
         Route::get('/inspections', [InspectionController::class, 'index'])->name('inspections.index');
         Route::post('/inspections', [InspectionController::class, 'store'])->name('inspections.store');
         // Rekonsiliasi setelah timeout: hanya membaca kunjungan tim sendiri yang sudah ter-commit.

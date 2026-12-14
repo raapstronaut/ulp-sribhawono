@@ -268,3 +268,32 @@ Migration `2026_12_15_000001` diterapkan ke `ulp_sribhawono_dev` pada 14 Desembe
 - Belum diterapkan ke DB bersama. WP-04 tidak memiliki flag, sehingga ganti target perlu build Android yang mengirim revisi sebelum dipakai untuk tim lapangan.
 
 Handover: `docs/WP04_WORK_ORDER_MANAGEMENT.md`, `docs/MOBILE_HANDOVER_WP04.md`, dan `docs/MOBILE_HANDOVER_CONSOLIDATED_WP02_WP04.md`.
+
+## WP-05 checkpoint lokal (14 Desember 2026)
+
+WP-05 diimplementasikan pada `main` (lokal, belum di-push), meskipun roadmap awal menempatkannya pasca GO LIVE. Bagian yang bergantung pada D-06 (semantik vegetasi) **tidak** diimplementasikan: tidak ada klasifikasi otomatis dan tidak ada penilaian risiko.
+
+Yang dibangun:
+
+- validasi temuan dengan **minta koreksi**;
+- kolam kandidat internal dengan status turunan;
+- temuan POSKO ber-ACC masuk generator APKUK tanpa SPS, tanpa duplikasi tiang;
+- generator ROW harian 08:15 dengan kuota 10 WO SYSTEM per tim, idempoten, dan audit run. Flag `ROW_GENERATOR_ENABLED` mati, scheduler tidak terdaftar;
+- observasi vegetasi append-only per ID POHON dengan satuan eksplisit;
+- halaman Admin dan field API aditif.
+
+Migration `2026_12_16_000001` **belum diterapkan**.
+
+- Pretend aditif (19 statement), dan `up/down/up` SQLite lulus.
+- Pretend pertama menemukan FK ke tabel sendiri yang dibuat sebelum PK; sudah diperbaiki.
+- Smoke read-only di DB dev tanpa skema WP-05: 15 halaman Admin HTTP 200, snapshot data bisnis identik.
+
+Prasyarat aktivasi:
+
+- persetujuan migrasi;
+- rencana ROW diisi Admin;
+- joint test Android;
+- aktivasi flag;
+- keputusan aturan limpahan ROW.
+
+Handover: `docs/WP05_INSPECTION_AND_ROW.md` dan `docs/MOBILE_HANDOVER_WP05.md`.

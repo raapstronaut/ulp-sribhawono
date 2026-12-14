@@ -6,10 +6,12 @@ use App\Enums\WorkOrderStatus;
 use App\Models\ApkukQuotaLedgerEntry;
 use App\Models\FieldPersonnel;
 use App\Models\ReferenceCode;
+use App\Models\VegetationObservation;
 use App\Models\WorkEscalation;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderApkukTarget;
 use App\Models\WorkOrderIssue;
+use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderMedia;
 use App\Models\WorkOrderReport;
 use App\Models\WorkOrderReportPersonnel;
@@ -17,8 +19,10 @@ use App\Models\WorkOrderReschedule;
 use App\Models\WorkOrderStatusLog;
 use App\Services\Apkuk\Generation\ApkukShiftQuota;
 use App\Services\ShiftService;
+use App\Services\Vegetation\VegetationObservationService;
 use App\Services\WorkOrderLifecycleService;
 use App\Support\FieldWorkflowSchema;
+use App\Support\InspectionRowSchema;
 use App\Support\WorkOrderManagementSchema;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
@@ -116,6 +120,12 @@ class WorkOrderExecutionService
         if (filled($data['occurred_at'] ?? null)) {
             $fingerprint['occurred_at'] = self::occurredAt($data['occurred_at']);
         }
+        // WP-05: field vegetasi hanya dibandingkan bila dikirim (klien lama tetap replay).
+        foreach (['vegetation_id_pohon', 'vegetation_condition_note', 'vegetation_distance_value', 'vegetation_distance_unit'] as $key) {
+            if (filled($data[$key] ?? null)) {
+                $fingerprint[$key] = fn (WorkOrderReport $report) => self::sameVegetation($report, $key, (string) $data[$key]);
+            }
+        }
         // Revisi WP-04 hanya dibandingkan bila dikirim, agar retry klien lama tetap replay.
         foreach (['target_revision', 'work_cycle'] as $key) {
             if (filled($data[$key] ?? null) && WorkOrderManagementSchema::ready()) {
@@ -130,6 +140,63 @@ class WorkOrderExecutionService
             $fingerprint,
             fn () => $this->createReport($workOrder, $actor, $data, $photos, $captureSource),
         );
+    }
+
+    /**
+     * WP-05: field vegetasi laporan ROW (opsional, aditif). ID POHON diambil dari target WO VEGETASI;
+     * bila klien mengirim ID lain ditolak. Target non-pohon (lokasi temuan) wajib menyebut ID POHON
+     * bila mengirim kondisi/jarak. Jenis tindakan = jenis WO (RABAS/PANGKAS/TEBANG), bukan tebakan.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array{id_pohon: string, condition_note: ?string, distance_raw: ?string, distance_value: ?string, distance_unit: ?string}|null
+     */
+    private static function vegetationFields(WorkOrder $workOrder, string $type, array $data): ?array
+    {
+        $fields = VegetationObservationService::normalize([
+            'id_pohon' => $data['vegetation_id_pohon'] ?? null,
+            'condition_note' => $data['vegetation_condition_note'] ?? null,
+            'distance_value' => $data['vegetation_distance_value'] ?? null,
+            'distance_unit' => $data['vegetation_distance_unit'] ?? null,
+        ]);
+        if ($fields === null) {
+            return null;
+        }
+        if ($workOrder->team_type !== WorkOrder::TEAM_ROW || $type !== WorkOrderReport::TYPE_PEKERJAAN_SELESAI) {
+            throw ValidationException::withMessages(['vegetation_id_pohon' => 'Data vegetasi hanya untuk laporan pekerjaan WO ROW.']);
+        }
+        $target = $workOrder->locationTarget;
+        $targetId = $target !== null && $target->target_type === WorkOrderLocationTarget::TYPE_VEGETASI
+            ? mb_substr((string) $target->target_key, mb_strlen(LocationTargetResolver::VEGETATION_KEY_PREFIX))
+            : null;
+        if ($targetId !== null && $fields['id_pohon'] !== null && $fields['id_pohon'] !== $targetId) {
+            throw ValidationException::withMessages(['vegetation_id_pohon' => "ID POHON tidak sama dengan target WO ({$targetId})."]);
+        }
+        $fields['id_pohon'] ??= $targetId;
+        if ($fields['id_pohon'] === null) {
+            throw ValidationException::withMessages(['vegetation_id_pohon' => 'Isi ID POHON yang dikerjakan agar kondisi tercatat pada pohon yang benar.']);
+        }
+
+        return $fields;
+    }
+
+    private static function sameVegetation(WorkOrderReport $report, string $key, string $sent): bool
+    {
+        if (! InspectionRowSchema::ready()) {
+            return true;
+        }
+        $observation = VegetationObservation::query()->where('work_order_report_id', $report->getKey())->first();
+        if ($observation === null) {
+            return false;
+        }
+        $sent = trim($sent);
+
+        return match ($key) {
+            'vegetation_id_pohon' => $observation->id_pohon === $sent,
+            'vegetation_condition_note' => trim((string) $observation->condition_note) === $sent,
+            'vegetation_distance_value' => $observation->distance_raw === $sent,
+            'vegetation_distance_unit' => $observation->distance_unit === mb_strtoupper($sent),
+            default => true,
+        };
     }
 
     /**
@@ -172,6 +239,7 @@ class WorkOrderExecutionService
         if ($occurredAt->gt(CarbonImmutable::now()->addMinutes(10))) {
             throw ValidationException::withMessages(['occurred_at' => 'Waktu pelaksanaan tidak boleh di masa depan.']);
         }
+        $vegetation = self::vegetationFields($workOrder, $type, $data);
 
         $stored = [];
         try {
@@ -182,7 +250,7 @@ class WorkOrderExecutionService
                 }
             }
 
-            return DB::transaction(function () use ($workOrder, $actor, $data, $type, $installed, $remaining, $personnel, $occurredAt, $stored, $captureSource, $isCompletion): WorkOrderReport {
+            return DB::transaction(function () use ($workOrder, $actor, $data, $type, $installed, $remaining, $personnel, $occurredAt, $stored, $captureSource, $isCompletion, $vegetation): WorkOrderReport {
                 // Target/siklus dapat berubah (ganti target, buka kembali) selama foto diunggah: periksa
                 // ulang di bawah kunci baris WO agar laporan target lama tidak tercatat untuk target baru.
                 $workOrder = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->getKey());
@@ -248,6 +316,20 @@ class WorkOrderExecutionService
                         'gps_accuracy_m' => $data['gps_accuracy_m'] ?? null,
                         'uploaded_at' => now(),
                     ]);
+                }
+
+                if ($vegetation !== null) {
+                    // Observasi vegetasi append-only, satu per laporan; foto BEFORE/AFTER ada di laporan.
+                    app(VegetationObservationService::class)->record($vegetation, [
+                        'source' => VegetationObservation::SOURCE_ROW_REPORT,
+                        'work_order_id' => $workOrder->getKey(),
+                        'work_order_report_id' => $report->getKey(),
+                        'field_team_id' => $actor->team?->getKey() ?? $workOrder->field_team_id,
+                        'recorded_by_user_id' => $actor->user->getKey(),
+                        'action_type' => $workOrder->work_type,
+                        'latitude' => $data['latitude'] ?? null,
+                        'longitude' => $data['longitude'] ?? null,
+                    ], $occurredAt);
                 }
 
                 if ($type === WorkOrderReport::TYPE_PEMASANGAN_SELESAI) {

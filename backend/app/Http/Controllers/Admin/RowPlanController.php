@@ -6,7 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\FieldTeam;
 use App\Models\InspectionFinding;
 use App\Models\WorkOrder;
+use App\Models\RowGenerationRun;
+use App\Services\Row\RowDailyGenerator;
 use App\Services\Row\RowInspectionPlanService;
+use App\Support\InspectionRowSchema;
+use Carbon\CarbonImmutable;
 use App\Services\Row\RowPlanningReadOnlyPreview;
 use App\Support\QueryInput;
 use Illuminate\Http\RedirectResponse;
@@ -79,6 +83,36 @@ final class RowPlanController extends Controller
         return view('admin.row.preview', compact('date', 'report'));
     }
 
+    /**
+     * WP-05: pratinjau generator ROW harian tanpa tulis (alokasi per tim, kuota, alasan tertahan)
+     * dan riwayat run. Dibaca di dalam transaksi yang selalu di-rollback.
+     */
+    public function generator(Request $request, RowDailyGenerator $generator): View
+    {
+        abort_unless($this->isAllowedEnvironment(), 404);
+        abort_unless(Schema::hasTable('row_inspection_plans'), 503);
+        $validated = $request->validate(['work_date' => ['nullable', 'date_format:Y-m-d']]);
+        $date = $validated['work_date'] ?? $generator->currentOperationalDate();
+
+        DB::beginTransaction();
+        try {
+            $report = $generator->dryRun($date);
+        } finally {
+            DB::rollBack();
+        }
+        $runs = InspectionRowSchema::ready()
+            ? RowGenerationRun::query()->latest('id')->limit(20)->get()
+            : collect();
+
+        return view('admin.row.generator', [
+            'date' => $date,
+            'report' => $report,
+            'runs' => $runs,
+            'readiness' => $generator->readiness($date, CarbonImmutable::now()),
+            'blocked' => $generator->blockedReason(),
+        ]);
+    }
+
     public function store(Request $request, InspectionFinding $finding, RowInspectionPlanService $service): RedirectResponse
     {
         abort_unless($this->isAllowedEnvironment(), 404);
@@ -96,6 +130,11 @@ final class RowPlanController extends Controller
 
     private function isAllowedEnvironment(): bool
     {
+        // WP-05: setelah generator ROW diaktifkan (keputusan terpisah), perencanaan dan pratinjau
+        // ROW tersedia di environment target. Default mati: tetap hanya dev lokal / tes terisolasi.
+        if (RowDailyGenerator::enabled()) {
+            return true;
+        }
         $env = (string) app()->environment();
         $connection = (string) config('database.default');
         $db = (array) config("database.connections.{$connection}", []);

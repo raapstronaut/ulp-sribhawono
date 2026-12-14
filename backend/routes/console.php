@@ -29,6 +29,19 @@ if (config('apkuk.generator.enabled')) {
 }
 
 // =====================================
+// GENERATOR WO ROW HARIAN (WP-05)
+// Hanya terdaftar bila ROW_GENERATOR_ENABLED=true (default false). Jadwal 08:15 WIB; idempoten per
+// tim + hari (alokasi unik). Tanpa catch-up otomatis: aturan susulan ROW belum diputuskan.
+// =====================================
+if (config('row.generator.enabled')) {
+    Schedule::command('row:generate-daily --generate --trigger=SCHEDULER')
+        ->dailyAt((string) config('row.generator.run_at', '08:15'))
+        ->timezone('Asia/Jakarta')
+        ->withoutOverlapping(30)
+        ->appendOutputTo(storage_path('logs/row-generator.log'));
+}
+
+// =====================================
 // PEMBUKA SESI PASILA PER SHIFT (WP-02 readiness gate)
 // Hanya terdaftar bila PASILA_OPENER_ENABLED=true (default false). Dijalankan tepat pada awal
 // shift dan diulang tiap 15 menit: idempoten, sehingga eksekusi yang terlewat atau terlambat

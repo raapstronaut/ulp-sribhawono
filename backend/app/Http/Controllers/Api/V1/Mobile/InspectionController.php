@@ -111,6 +111,11 @@ class InspectionController extends Controller
             'findings.*.suggested_team_type' => ['nullable', 'string', 'max:24'],
             'findings.*.apkuk_no_tiang' => ['nullable', 'string', 'max:191'],
             'findings.*.apkuk_target_quantity' => ['nullable', 'integer', 'min:1', 'max:1000'],
+            // WP-05 (opsional): observasi pohon; jarak mentah + satuan eksplisit (M/CM).
+            'findings.*.vegetation_id_pohon' => ['nullable', 'string', 'max:64'],
+            'findings.*.vegetation_condition_note' => ['nullable', 'string', 'max:2000'],
+            'findings.*.vegetation_distance_value' => ['nullable', 'string', 'max:32'],
+            'findings.*.vegetation_distance_unit' => ['nullable', 'string', 'in:M,CM,m,cm'],
             'findings.*.photos' => ['nullable', 'array', 'max:10'],
             'findings.*.photos.*' => ['file', 'mimes:'.implode(',', MediaStore::MIMES), 'max:'.MediaStore::MAX_KILOBYTES],
         ]);

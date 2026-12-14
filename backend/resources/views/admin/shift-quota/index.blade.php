@@ -210,7 +210,11 @@
                                     <td class="px-4 py-3 text-right text-xs">{{ $item['overload'] ?: '—' }}</td>
                                     <td class="px-4 py-3 text-xs">
                                         @forelse ($item['planned'] as $planned)
-                                            <div>#{{ $planned['rank'] }} · <a class="text-blue-700" href="{{ route('admin.apkuk.show', $planned['apkuk_id']) }}">{{ $planned['no_tiang'] }}</a> · {{ $planned['kurang_bh'] }} bh</div>
+                                            @if (($planned['source'] ?? null) === 'INSPEKSI')
+                                                <div>#{{ $planned['rank'] }} · <a class="text-blue-700" href="{{ route('admin.inspeksi.show', $planned['inspection_id']) }}">{{ $planned['no_tiang'] }}</a> · {{ $planned['kurang_bh'] }} bh <span class="rounded bg-emerald-50 px-1 text-[10px] font-semibold text-emerald-700">Temuan INSPEKSI</span></div>
+                                            @else
+                                                <div>#{{ $planned['rank'] }} · <a class="text-blue-700" href="{{ route('admin.apkuk.show', $planned['apkuk_id']) }}">{{ $planned['no_tiang'] }}</a> · {{ $planned['kurang_bh'] }} bh</div>
+                                            @endif
                                         @empty
                                             @if ($item['status'] === ApkukShiftGenerator::POSKO_ALREADY_GENERATED)
                                                 <span class="text-amber-700" data-frozen-allocation>Alokasi sudah dibekukan oleh eksekusi #{{ $item['generated_by_run_id'] }}: {{ $item['new'] }} WO dibuat{{ $item['shortfall'] ? ', kekurangan '.$item['shortfall'].' tidak diisi ulang otomatis' : '' }}. Kandidat sah saat ini: {{ $item['eligible_candidates'] }}.@isset($item['current_total']) WO nyata saat pratinjau: {{ $item['current_total'] }}.@endisset</span>
