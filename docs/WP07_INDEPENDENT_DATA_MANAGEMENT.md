@@ -2,7 +2,7 @@
 
 Tanggal: 14 Desember 2026. Status: **implementasi lokal di `main`, belum di-push.**
 
-Migrasi WP-07 `2026_12_18_000001_add_data_independence_wp07` **belum diterapkan** ke DB mana pun selain DB uji terisolasi. Penerapan menunggu persetujuan terpisah dari Rafi.
+Migrasi WP-07 `2026_12_18_000001_add_data_independence_wp07` **sudah diterapkan** ke DB development lokal `ulp_sribhawono_dev` (batch 17) atas izin Rafi; lihat §8.
 
 Dokumen ini mencatat keputusan development, **bukan pengesahan PLN**. SPS/AppSheet diposisikan sebagai sumber historis/transisi. Tidak ada data legacy yang dihapus, tidak ada sinkronisasi yang dijalankan, dan tidak ada alias usulan yang diterapkan.
 
@@ -10,7 +10,7 @@ Dokumen ini mencatat keputusan development, **bukan pengesahan PLN**. SPS/AppShe
 
 | Bagian | Status |
 |---|---|
-| C2 POSKO dan penyulang dikelola TL (tambah, ubah, nonaktif, hapus hanya tanpa riwayat, relasi penyulang–POSKO, audit) | Implemented, Tested. Not activated (migrasi belum diterapkan). |
+| C2 POSKO dan penyulang dikelola TL (tambah, ubah, nonaktif, hapus hanya tanpa riwayat, relasi penyulang–POSKO, audit) | Implemented, Tested. Skema tersedia di DB dev lokal; belum ada data internal yang dibuat. |
 | C2 Tim, personel, jadwal shift/rotasi, kode referensi | Sudah ada sebelum WP-07 (Master Data). WP-07 memperluas pemeriksaan "sedang dipakai" ke tabel WP-05/WP-06. |
 | C2 Identitas pohon (`vegetation_trees`) | Implemented, Tested. Baris SPS mentah tidak pernah diubah. |
 | C2 Tiang, gardu, keypoint, aset jaringan | **Pending.** Tetap read-only dari sinkronisasi topologi/aset. Atribut teknis tidak boleh dikarang; butuh sumber data sah dari PLN sebelum dikelola internal. |
@@ -101,3 +101,10 @@ Perilaku tanpa skema: halaman Data Internal menampilkan peringatan skema belum t
 
 - **Rafi:** persetujuan penerapan migrasi WP-06 dan WP-07 ke DB dev utama; kapan scheduler SPS dimatikan permanen.
 - **PLN/TL:** keputusan atas 4 alias usulan dan 134 kandidat APKUK yang ditahan; sumber sah tiang/gardu/keypoint untuk dikelola internal; standar kondisi vegetasi (jarak aman, DT8, kategori tindakan); kebutuhan format Excel/PDF.
+
+## 8. Catatan penerapan migrasi (DB development lokal)
+
+- Diterapkan setelah WP-06, terpisah, dengan pretend dievaluasi lebih dulu (12 statement aditif).
+- Hash semantik `poskos` (6) dan `penyulangs` (16) tanpa kolom baru **identik** sebelum/sesudah; semua baris `managed_internally=false`. Tidak ada backfill.
+- Diverifikasi: `section_alias_decisions` 1 FK + index, `vegetation_trees` 2 FK + unique `id_pohon` + index; keduanya kosong; batch 17; tidak ada migrasi pending.
+- Smoke read-only: semua tab Data Internal, halaman Aset, ekspor aset dan WO HTTP 200; banner skema hilang; empat alias tetap tanpa keputusan (USULAN).

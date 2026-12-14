@@ -2,7 +2,7 @@
 
 Tanggal: 14 Desember 2026. Status: **implementasi lokal di `main`, belum di-push.**
 
-Migrasi WP-06 `2026_12_17_000001_create_incident_reports_wp06` **belum diterapkan** ke DB mana pun selain DB uji terisolasi. Penerapan menunggu persetujuan terpisah dari Rafi. Flag `INCIDENT_REPORTING_ENABLED` **mati**.
+Migrasi WP-06 `2026_12_17_000001_create_incident_reports_wp06` **sudah diterapkan** ke DB development lokal `ulp_sribhawono_dev` (batch 16) atas izin Rafi; lihat §11. Flag `INCIDENT_REPORTING_ENABLED` tetap **mati**.
 
 Dokumen ini mencatat keputusan development, **bukan pengesahan PLN**. Validasi TL atas laporan gangguan adalah default development, bukan prosedur resmi PLN.
 
@@ -10,7 +10,7 @@ Dokumen ini mencatat keputusan development, **bukan pengesahan PLN**. Validasi T
 
 | Bagian | Status |
 |---|---|
-| Laporan POSKO tanpa SPS/AppSheet, tanpa sesi PASILA atau WO aktif | Implemented, Tested. Not activated (flag mati, migrasi belum diterapkan). |
+| Laporan POSKO tanpa SPS/AppSheet, tanpa sesi PASILA atau WO aktif | Implemented, Tested. Not activated (flag mati; skema sudah ada di DB dev lokal). |
 | Pembaruan pemulihan, koreksi POSKO setelah diminta TL | Implemented, Tested. |
 | Validasi TL (setujui / minta koreksi / tolak beralasan), riwayat status + koreksi | Implemented, Tested. |
 | Duplikat (APKT sama, penyulang + waktu berdekatan, riwayat SPS) | Implemented, Tested. Hanya ditandai; tidak pernah digabung otomatis. |
@@ -106,3 +106,12 @@ Menu **Pekerjaan → Laporan Gangguan** (`/admin/gangguan`):
 - Apakah validasi TL menjadi prosedur resmi, dan apakah pemulihan setelah validasi wajib divalidasi ulang: **Rafi/PLN** (default §4).
 - Penentuan section dari tiang/keypoint: menunggu WP-07 (pemetaan section–POSKO) — saat ini tidak diisi otomatis.
 - Format Excel/PDF dan peta dengan peta dasar: pending (§1).
+
+## 11. Catatan penerapan migrasi (DB development lokal)
+
+- Target diverifikasi: `APP_ENV=local`, PostgreSQL 18.7 lokal, `ulp_sribhawono_dev`, schema `public`.
+- Snapshot read-only sebelum: 69 tabel (jumlah baris + hash isi per tabel).
+- Pretend `--path` khusus WP-06: 30 statement (3 create table, 7 index, 17 constraint, 3 primary key), semuanya pada tabel baru. Tipe kolom referensi cocok (`poskos`/`field_teams`/`penyulangs`/`work_orders` uuid, `keypoints`/`users` bigint).
+- Apply `--path` khusus WP-06: batch 16. Diverifikasi: `incident_reports` 34 kolom / 7 FK / 2 unique / 8 index, `incident_report_events` 3 FK / 1 unique, `incident_report_media` 3 FK / 1 unique; tidak ada constraint yang tidak tervalidasi; ketiga tabel kosong.
+- Snapshot sesudah: hanya tiga tabel baru (kosong) dan `migrations` yang berubah. Tidak ada backfill.
+- Smoke read-only (transaksi `READ ONLY`): halaman Laporan Gangguan, validasi, riwayat SPS, form, ekspor, dasbor, Master Data HTTP 200.
