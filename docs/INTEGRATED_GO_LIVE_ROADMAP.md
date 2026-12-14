@@ -245,3 +245,19 @@ Flag `P0_FIELD_WORKFLOW_ENABLED` mati secara bawaan. Kriteria penerimaan (a)–(
 Migration `2026_12_14_000001` diterapkan ke `ulp_sribhawono_dev` pada 14 Desember 2026 (batch 13) atas persetujuan Rafi khusus DB dev lokal. Smoke render read-only sebelum migrasi (mode legacy) dan sesudah migrasi (skema siap, flag mati) menghasilkan HTTP 200 tanpa SQL error. Snapshot data bisnis identik; satu-satunya tambahan adalah tabel `field_findings` kosong. Belum diterapkan pada DB bersama.
 
 Prasyarat aktivasi: persetujuan migrasi, backup, joint test Android, dan aktivasi flag. Handover: `docs/WP03_FIELD_P0_AND_ESCALATION.md` dan `docs/MOBILE_HANDOVER_WP03.md`.
+
+## WP-04 checkpoint lokal (14 Desember 2026)
+
+WP-04 diimplementasikan pada `main` (lokal, belum di-push). Cakupannya:
+
+- ganti target sebelum WO dimulai. Berlaku untuk status `DITUGASKAN` atau `DIJADWALKAN_ULANG` selama `started_at` kosong. Identitas WO tetap, snapshot target lama tersimpan, WO pindah ke urutan terakhir, dan kuota rutin tidak bertambah;
+- koreksi laporan append-only. Versi lama dan foto tetap ada;
+- buka kembali WO `SELESAI` dengan jadwal pilihan Admin, di luar kuota generator. Realisasi lintas siklus dijumlahkan tepat sekali per kiriman;
+- perlindungan kiriman offline lewat `target_revision`/`work_cycle` (`409 WO_TARGET_CHANGED`/`WO_CYCLE_CHANGED`);
+- tab "Kelola WO" di detail WO Web Admin.
+
+`SELESAI_DITERUSKAN`, `DIBATALKAN`, dan WO P0 tidak dapat dibuka kembali (ditahan sampai ada aturan).
+
+Migration `2026_12_15_000001` **belum** diterapkan ke DB mana pun selain DB uji terisolasi dan menunggu persetujuan terpisah Rafi. SQL pretend seluruhnya aditif, dan `up/down/up` lulus pada SQLite `:memory:`.
+
+Handover: `docs/WP04_WORK_ORDER_MANAGEMENT.md`, `docs/MOBILE_HANDOVER_WP04.md`, dan `docs/MOBILE_HANDOVER_CONSOLIDATED_WP02_WP04.md`.
