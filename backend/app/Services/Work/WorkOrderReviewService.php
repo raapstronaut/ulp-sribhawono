@@ -3,6 +3,7 @@
 namespace App\Services\Work;
 
 use App\Enums\WorkOrderStatus;
+use App\Models\ApkukQuotaLedgerEntry;
 use App\Models\AuditLog;
 use App\Models\Penyulang;
 use App\Models\User;
@@ -10,12 +11,14 @@ use App\Models\WorkEscalation;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderApkukTarget;
 use App\Models\WorkOrderIssue;
+use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderReport;
 use App\Models\WorkOrderReschedule;
 use App\Models\WorkOrderStatusLog;
-use App\Services\Audit\AuditLogger;
 use App\Services\Apkuk\Generation\ApkukShiftQuota;
+use App\Services\Audit\AuditLogger;
 use App\Services\WorkOrderLifecycleService;
+use App\Support\FieldWorkflowSchema;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -122,7 +125,7 @@ class WorkOrderReviewService
 
             $this->quota->record(
                 $workOrder->fresh(),
-                \App\Models\ApkukQuotaLedgerEntry::RESCHEDULE,
+                ApkukQuotaLedgerEntry::RESCHEDULE,
                 $proposedDate,
                 (string) ($reschedule->proposed_shift_code ?? $workOrder->shift_code),
                 'RESCHEDULE|'.$reschedule->getKey(),
@@ -170,8 +173,15 @@ class WorkOrderReviewService
         return DB::transaction(function () use ($escalation, $admin, $input, $note): WorkEscalation {
             $escalation = $this->pendingEscalation($escalation);
             $source = WorkOrder::query()->lockForUpdate()->findOrFail($escalation->source_work_order_id);
+            $kind = $this->escalationKind($escalation, $input);
+            $independent = $kind === WorkEscalation::KIND_INDEPENDEN;
 
-            if (! $source->status->canTransitionTo(WorkOrderStatus::SelesaiDiteruskan)) {
+            if ($independent) {
+                // INDEPENDEN tidak mengubah status WO induk; WO induk boleh sudah selesai.
+                if ($source->status === WorkOrderStatus::Dibatalkan) {
+                    throw new WorkflowConflictException('WO sumber dibatalkan sehingga limpahan independen tidak dapat diproses.');
+                }
+            } elseif (! $source->status->canTransitionTo(WorkOrderStatus::SelesaiDiteruskan)) {
                 throw new WorkflowConflictException("WO sumber berstatus {$source->status->label()} sehingga tidak dapat diteruskan.");
             }
             $penyulang = $source->penyulang_id ? Penyulang::query()->find($source->penyulang_id) : null;
@@ -189,20 +199,28 @@ class WorkOrderReviewService
                 'work_date' => $input['work_date'],
                 'due_date' => $input['due_date'],
                 'notes' => $input['notes'] ?? $escalation->note,
-            ], $penyulang, $this->targets->fromWorkOrder($source), WorkOrder::SOURCE_ESCALATION, $source, [
+            ], $penyulang, $independent ? $this->independentTarget($escalation, $source) : $this->targets->fromWorkOrder($source), WorkOrder::SOURCE_ESCALATION, $source, [
                 'escalation_id' => $escalation->getKey(),
+                'escalation_kind' => $kind,
                 'source_work_order_code' => $source->code,
-            ], lockTarget: false);
+            ], lockTarget: $independent);
 
-            $this->lifecycle->transition($source, WorkOrderStatus::SelesaiDiteruskan, $admin, WorkOrderStatusLog::ACTION_ESCALATION_APPROVED, $note, [
-                'completed_at' => now(),
-            ], [
+            $payload = [
                 'escalation_id' => $escalation->getKey(),
+                'escalation_kind' => $kind,
                 'child_work_order_id' => $child->getKey(),
                 'child_work_order_code' => $child->code,
-            ]);
+            ];
+            if ($independent) {
+                $this->lifecycle->log($source, WorkOrderStatusLog::ACTION_ESCALATION_APPROVED, null, null, $admin, $note, $payload + ['source_status_unchanged' => $source->status->value]);
+            } else {
+                // UTAMA/legacy: child WO sudah dibuat di transaksi yang sama; bila gagal, induk tidak pernah terminal.
+                $this->lifecycle->transition($source, WorkOrderStatus::SelesaiDiteruskan, $admin, WorkOrderStatusLog::ACTION_ESCALATION_APPROVED, $note, [
+                    'completed_at' => now(),
+                ], $payload);
+            }
 
-            $escalation->forceFill([
+            $escalation->forceFill(($kind !== null ? ['escalation_kind' => $kind] : []) + [
                 'status' => WorkEscalation::STATUS_DISETUJUI,
                 'reviewed_by_user_id' => $admin->getKey(),
                 'reviewed_at' => now(),
@@ -217,6 +235,61 @@ class WorkOrderReviewService
 
             return $escalation;
         });
+    }
+
+    /**
+     * Jenis limpahan saat ACC. Limpahan lama (escalation_kind NULL) tidak ditebak: bila workflow WP-03
+     * aktif (skema + flag) TL Teknik wajib memilih UTAMA/INDEPENDEN; selama flag mati perilaku lama
+     * (pekerjaan utama diteruskan) berlaku dan kolom tetap NULL.
+     *
+     * @param  array<string, mixed>  $input
+     */
+    private function escalationKind(WorkEscalation $escalation, array $input): ?string
+    {
+        if (! FieldWorkflowSchema::ready()) {
+            return null;
+        }
+        if ($escalation->escalation_kind !== null) {
+            if (filled($input['escalation_kind'] ?? null) && $input['escalation_kind'] !== $escalation->escalation_kind) {
+                throw ValidationException::withMessages(['escalation_kind' => 'Jenis limpahan sudah ditetapkan saat pengajuan ('.$escalation->kindLabel().').']);
+            }
+
+            return $escalation->escalation_kind;
+        }
+        if (! FieldWorkflowSchema::fieldP0Enabled()) {
+            return null;
+        }
+        $kind = $input['escalation_kind'] ?? null;
+        if (! in_array($kind, WorkEscalation::KINDS, true)) {
+            throw ValidationException::withMessages(['escalation_kind' => 'Limpahan ini belum memiliki jenis. Pilih UTAMA (pekerjaan induk diteruskan) atau INDEPENDEN (temuan terpisah, induk tetap berjalan).']);
+        }
+
+        return $kind;
+    }
+
+    /**
+     * Titik WO limpahan independen: koordinat yang dilaporkan, selain itu titik WO induk.
+     *
+     * @return array<string, mixed>
+     */
+    private function independentTarget(WorkEscalation $escalation, WorkOrder $source): array
+    {
+        $base = $this->targets->fromWorkOrder($source);
+
+        return [
+            // Jenis target WORK_ORDER yang sudah ada untuk child limpahan (tidak memperluas target HARSUS);
+            // kunci per limpahan agar beberapa temuan independen tidak saling mengunci.
+            'target_type' => WorkOrderLocationTarget::TYPE_WORK_ORDER,
+            'source_ref' => (string) $source->getKey(),
+            'target_key' => 'ESC:'.$escalation->getKey(),
+            'label' => $escalation->asset_label ?: 'Temuan independen dari '.$source->code,
+            'asset_type' => null,
+            'penyulang_source' => $base['penyulang_source'],
+            'section_source' => $base['section_source'],
+            'latitude' => $escalation->latitude ?? $base['latitude'],
+            'longitude' => $escalation->longitude ?? $base['longitude'],
+            'snapshot' => ['escalation_id' => $escalation->getKey(), 'escalation_kind' => WorkEscalation::KIND_INDEPENDEN] + $base['snapshot'],
+        ];
     }
 
     public function rejectEscalation(WorkEscalation $escalation, User $admin, string $note): WorkEscalation

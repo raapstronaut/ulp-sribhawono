@@ -112,7 +112,11 @@ class P0WorkflowTest extends OperationsTestCase
             ->assertJsonPath('data.0.work_type', WorkOrder::TYPE_P0)->assertJsonPath('data.0.p0.pasila_session_code', 'PSL-20261029-A-PUGUNG');
     }
 
-    public function test_rejection_requires_a_manual_replacement_in_the_same_session(): void
+    /**
+     * WP-03 (keputusan Rafi): penolakan tidak lagi mewajibkan P0 pengganti. Pengganti manual tetap
+     * boleh dibuat secara opsional dari sesi yang sama; histori penolakan tetap terlihat.
+     */
+    public function test_rejection_no_longer_requires_a_replacement_but_one_may_be_made_in_the_same_session(): void
     {
         $finding = $this->finding($this->session, 'LBSM BEDANA');
         $other = $this->finding($this->session, 'LBSM GUNUNG MAS');
@@ -121,13 +125,14 @@ class P0WorkflowTest extends OperationsTestCase
         $this->actingAs($this->admin)->post(route('admin.p0.reject', $item), ['review_note' => 'singkat'])->assertSessionHasErrors('review_note');
         $this->actingAs($this->admin)->post(route('admin.p0.reject', $item), ['review_note' => 'Lokasi sudah ditangani warga'])->assertRedirect(route('admin.p0.show', $item));
         $item->refresh();
-        $this->assertSame([P0Item::APPROVAL_DITOLAK, P0Item::REPLACEMENT_WAJIB, null, null, P0Item::STAGE_MENUNGGU_PENGGANTI], [$item->approval_status, $item->replacement_status, $item->active_source_key, $item->work_order_id, $item->stage()]);
+        $this->assertSame([P0Item::APPROVAL_DITOLAK, P0Item::REPLACEMENT_TIDAK_PERLU, null, null, P0Item::STAGE_DITOLAK], [$item->approval_status, $item->replacement_status, $item->active_source_key, $item->work_order_id, $item->stage()]);
         $this->assertSame(0, WorkOrder::query()->count(), 'Usulan ditolak tidak menjadi pekerjaan.');
         $this->assertSame(1, AuditLog::query()->where('entity_type', 'p0_item')->where('action', AuditLog::ACTION_REJECTED)->count());
 
-        $this->actingAs($this->admin)->get(route('admin.pasila.index'))->assertOk()->assertSee('Pengganti wajib dibuat Admin: 1');
+        $this->assertSame(0, $this->obligation()['replacement_open'], 'Tidak ada kewajiban pengganti terbuka.');
+        $this->actingAs($this->admin)->get(route('admin.pasila.index'))->assertOk()->assertDontSee('Pengganti wajib dibuat Admin');
         $this->actingAs($this->admin)->get($this->pasilaUrl())->assertOk()
-            ->assertSee('Ditolak, menunggu P0 pengganti')->assertSee('P0 tanpa kuota wajib')->assertSee('Kewajiban pengganti Admin: 1 terbuka')->assertSee($item->code.' (ditolak)');
+            ->assertSee('Usulan ditolak')->assertSee('P0 tanpa kuota wajib')->assertSee('P0 pengganti tidak wajib')->assertDontSee('Kewajiban pengganti Admin')->assertSee($item->code.' (ditolak)');
 
         // Pengganti hanya untuk sesi yang sama.
         $wjFinding = $this->finding($this->wayJeparaSession, 'REC BRAJA DEWA');
@@ -141,7 +146,7 @@ class P0WorkflowTest extends OperationsTestCase
         $obligation = $this->obligation();
         $this->assertSame([0, true, 0, false], [$obligation['replacement_open'], $obligation['fulfilled'], $obligation['completed'], $obligation['quota_applicable']]);
         $this->actingAs($this->admin)->get($this->pasilaUrl())->assertOk()
-            ->assertSee('P0 tanpa kuota wajib')->assertSee('Kewajiban pengganti Admin: tidak ada')->assertSee('Ditolak, pengganti sudah dibuat');
+            ->assertSee('P0 tanpa kuota wajib')->assertSee('P0 pengganti tidak wajib')->assertSee('Ditolak, pengganti sudah dibuat');
 
         // Satu penolakan hanya punya satu pengganti; sumber yang ditolak boleh dipakai lagi untuk P0 manual.
         $this->manual($this->session, $finding, ['replaces_p0_item_id' => $item->id])->assertSessionHasErrors('replaces_p0_item_id');
@@ -541,6 +546,7 @@ class P0WorkflowTest extends OperationsTestCase
         $this->assertSame(P0Item::STAGE_AKTIF, $item->refresh()->stage());
         $this->assertSame(1, WorkOrder::query()->count());
     }
+
     private function propose(PasilaFinding $finding): P0Item
     {
         return app(P0Service::class)->proposeSystem($this->session, P0Item::SOURCE_PASILA_FINDING, $finding->id, 'Pangkas ranting bambu yang menyentuh JTM', [

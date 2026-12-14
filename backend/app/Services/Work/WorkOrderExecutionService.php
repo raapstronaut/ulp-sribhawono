@@ -3,6 +3,7 @@
 namespace App\Services\Work;
 
 use App\Enums\WorkOrderStatus;
+use App\Models\ApkukQuotaLedgerEntry;
 use App\Models\FieldPersonnel;
 use App\Models\ReferenceCode;
 use App\Models\WorkEscalation;
@@ -17,6 +18,7 @@ use App\Models\WorkOrderStatusLog;
 use App\Services\Apkuk\Generation\ApkukShiftQuota;
 use App\Services\ShiftService;
 use App\Services\WorkOrderLifecycleService;
+use App\Support\FieldWorkflowSchema;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -344,7 +346,7 @@ class WorkOrderExecutionService
 
             $this->quota->record(
                 $workOrder->fresh(),
-                \App\Models\ApkukQuotaLedgerEntry::RESCHEDULE,
+                ApkukQuotaLedgerEntry::RESCHEDULE,
                 (string) $data['proposed_work_date'],
                 (string) ($proposedShift ?? $workOrder->shift_code),
                 'RESCHEDULE|'.$reschedule->getKey(),
@@ -365,7 +367,17 @@ class WorkOrderExecutionService
             WorkEscalation::class,
             $data['client_request_id'] ?? null,
             ['source_work_order_id', $workOrder->getKey(), 'WO lain'],
-            ['target_team_type' => $data['target_team_type'], 'target_work_type' => $data['target_work_type'], 'reason_code' => $data['reason_code'], 'note' => IdempotentSubmission::text($data['note'])],
+            array_filter([
+                'target_team_type' => $data['target_team_type'],
+                'target_work_type' => $data['target_work_type'],
+                'reason_code' => $data['reason_code'],
+                'note' => IdempotentSubmission::text($data['note']),
+                // Field WP-03 hanya dibandingkan bila dikirim, agar retry klien lama tetap replay.
+                'escalation_kind' => $data['escalation_kind'] ?? null,
+                'latitude' => IdempotentSubmission::decimal($data['latitude'] ?? null, 7),
+                'longitude' => IdempotentSubmission::decimal($data['longitude'] ?? null, 7),
+                'asset_label' => IdempotentSubmission::text($data['asset_label'] ?? null),
+            ], fn ($value) => $value !== null),
             fn () => $this->createEscalation($workOrder, $actor, $data),
         );
     }
@@ -375,7 +387,9 @@ class WorkOrderExecutionService
      */
     private function createEscalation(WorkOrder $workOrder, FieldActor $actor, array $data): WorkEscalation
     {
-        $this->assertWorkable($workOrder, self::WORKABLE);
+        $kind = $this->escalationKind($data);
+        $independent = $kind === WorkEscalation::KIND_INDEPENDEN;
+        $independent ? $this->assertIndependentSource($workOrder) : $this->assertWorkable($workOrder, self::WORKABLE);
 
         $targetTeam = $data['target_team_type'];
         if (! in_array($targetTeam, [WorkOrder::TEAM_HARSUS, WorkOrder::TEAM_ROW], true) || $targetTeam === $workOrder->team_type) {
@@ -392,16 +406,25 @@ class WorkOrderExecutionService
             throw ValidationException::withMessages(['note' => 'Catatan limpahan wajib diisi (minimal 5 karakter).']);
         }
 
-        return DB::transaction(function () use ($workOrder, $actor, $data, $note, $targetTeam): WorkEscalation {
+        return DB::transaction(function () use ($workOrder, $actor, $data, $note, $targetTeam, $kind, $independent): WorkEscalation {
             $workOrder = WorkOrder::query()->lockForUpdate()->findOrFail($workOrder->getKey());
             // The status may have changed while waiting for the source row lock.
-            $this->assertWorkable($workOrder, self::WORKABLE);
-            if (WorkEscalation::query()->where('source_work_order_id', $workOrder->getKey())
-                ->where('status', WorkEscalation::STATUS_MENUNGGU_ACC)->exists()) {
+            $independent ? $this->assertIndependentSource($workOrder) : $this->assertWorkable($workOrder, self::WORKABLE);
+            // Satu limpahan UTAMA (atau legacy tanpa jenis) menunggu ACC per WO; INDEPENDEN boleh lebih dari satu.
+            if (! $independent && WorkEscalation::query()->where('source_work_order_id', $workOrder->getKey())
+                ->where('status', WorkEscalation::STATUS_MENUNGGU_ACC)
+                ->when(FieldWorkflowSchema::ready(), fn ($q) => $q->where(fn ($q) => $q->whereNull('escalation_kind')->orWhere('escalation_kind', WorkEscalation::KIND_UTAMA)))
+                ->exists()) {
                 throw ValidationException::withMessages(['target_team_type' => 'WO ini sudah memiliki permintaan limpahan yang menunggu ACC.']);
             }
 
-            $escalation = WorkEscalation::create([
+            $fields = $kind === null ? [] : [
+                'escalation_kind' => $kind,
+                'latitude' => is_numeric($data['latitude'] ?? null) ? $data['latitude'] : null,
+                'longitude' => is_numeric($data['longitude'] ?? null) ? $data['longitude'] : null,
+                'asset_label' => IdempotentSubmission::text($data['asset_label'] ?? null),
+            ];
+            $escalation = WorkEscalation::create($fields + [
                 'source_work_order_id' => $workOrder->getKey(),
                 'target_team_type' => $targetTeam,
                 'target_work_type' => $data['target_work_type'],
@@ -418,10 +441,48 @@ class WorkOrderExecutionService
                 'target_team_type' => $targetTeam,
                 'target_work_type' => $data['target_work_type'],
                 'reason_code' => $data['reason_code'],
+                'escalation_kind' => $kind,
             ]);
 
             return $escalation;
         });
+    }
+
+    /**
+     * Jenis limpahan WP-03. Tanpa jenis = perilaku lama (dianggap memindahkan pekerjaan utama saat
+     * ACC, TL Teknik wajib mengklasifikasikan bila skema WP-03 aktif). Jenis hanya diterima saat
+     * skema dan flag P0_FIELD_WORKFLOW_ENABLED aktif.
+     *
+     * @param  array<string, mixed>  $data
+     */
+    private function escalationKind(array $data): ?string
+    {
+        $kind = filled($data['escalation_kind'] ?? null) ? strtoupper(trim((string) $data['escalation_kind'])) : null;
+        if ($kind === null) {
+            return null;
+        }
+        if (! in_array($kind, WorkEscalation::KINDS, true)) {
+            throw ValidationException::withMessages(['escalation_kind' => 'Jenis limpahan hanya UTAMA atau INDEPENDEN.']);
+        }
+        if (! FieldWorkflowSchema::fieldP0Enabled()) {
+            throw ValidationException::withMessages(['escalation_kind' => 'Jenis limpahan (UTAMA/INDEPENDEN) belum diaktifkan di server; kirim tanpa escalation_kind.']);
+        }
+
+        return $kind;
+    }
+
+    /**
+     * Temuan independen boleh dilaporkan dari WO yang sedang atau sudah dikerjakan (termasuk yang
+     * sudah selesai), tetapi tidak dari WO yang dibatalkan atau belum pernah dimulai.
+     */
+    private function assertIndependentSource(WorkOrder $workOrder): void
+    {
+        if ($workOrder->status === WorkOrderStatus::Dibatalkan) {
+            throw new WorkflowConflictException('WO dibatalkan tidak dapat menjadi sumber limpahan independen.');
+        }
+        if ($workOrder->started_at === null && $workOrder->status !== WorkOrderStatus::Dikerjakan) {
+            throw new WorkflowConflictException('Limpahan independen hanya untuk WO yang sudah mulai dikerjakan.');
+        }
     }
 
     /**

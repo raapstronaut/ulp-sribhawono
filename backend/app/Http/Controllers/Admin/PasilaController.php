@@ -15,11 +15,11 @@ use App\Models\WorkOrderReschedule;
 use App\Services\Apkuk\Generation\ApkukShiftQuota;
 use App\Services\Apkuk\SectionPoskoMap;
 use App\Services\Pasila\P0Service;
-use App\Services\Pasila\PasilaSectionService;
+use App\Services\Pasila\PasilaCrewReportReview;
 use App\Services\Pasila\PasilaReadinessGate;
+use App\Services\Pasila\PasilaSectionService;
 use App\Services\Pasila\PasilaShiftOpener;
 use App\Services\Pasila\PoskoCrewPreview;
-use App\Services\Pasila\PasilaCrewReportReview;
 use App\Services\ShiftService;
 use App\Support\DataLoader;
 use App\Support\QueryInput;
@@ -195,7 +195,8 @@ class PasilaController extends Controller
             'p0Items' => $p0Items,
             'p0Obligation' => P0Service::obligation($p0Items),
             'p0SourceOptions' => collect($p0Sources)->mapWithKeys(fn (array $source) => [$source['source_type'].':'.$source['source_id'] => $source['label']])->all(),
-            'p0ReplaceOptions' => $p0Items->filter(fn ($item) => $item->stage() === P0Item::STAGE_MENUNGGU_PENGGANTI)->mapWithKeys(fn ($item) => [$item->id => $item->code.' (ditolak)'])->all(),
+            // Pengganti opsional (WP-03): usulan ditolak yang belum diganti, termasuk baris lama berstatus WAJIB.
+            'p0ReplaceOptions' => $p0Items->filter(fn ($item) => in_array($item->stage(), [P0Item::STAGE_MENUNGGU_PENGGANTI, P0Item::STAGE_DITOLAK], true))->mapWithKeys(fn ($item) => [$item->id => $item->code.' (ditolak)'])->all(),
             'p0Schedule' => $session ? P0Controller::defaultSchedule($session, $shifts) : null,
             'p0Strategy' => $p0->strategy(),
             'lastAssigned' => $lastAssigned,

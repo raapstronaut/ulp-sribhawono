@@ -83,7 +83,11 @@
                 <x-admin.detail-item label="Dibuat">{{ $fmt($wo->created_at) }} · {{ $wo->createdBy?->displayName() ?? 'Sistem' }}</x-admin.detail-item>
             </dl>
             @if ($wo->parent)
-                <p class="mt-4 rounded-lg border border-violet-100 bg-violet-50 p-3 text-xs text-violet-800">Child WO limpahan dari <a class="font-semibold underline" href="{{ route('admin.work-orders.show', $wo->parent) }}">{{ $wo->parent->code }}</a>.</p>
+                <p class="mt-4 rounded-lg border border-violet-100 bg-violet-50 p-3 text-xs text-violet-800" data-wo-parent-kind="{{ $wo->source }}">{{ match ($wo->source) {
+                    \App\Models\WorkOrder::SOURCE_FIELD_P0 => 'P0 lapangan dibuat dari WO harian',
+                    \App\Models\WorkOrder::SOURCE_FIELD_FINDING => 'Tindak lanjut temuan lapangan; WO asal',
+                    default => 'Child WO limpahan dari',
+                } }} <a class="font-semibold underline" href="{{ route('admin.work-orders.show', $wo->parent) }}">{{ $wo->parent->code }}</a>.</p>
             @endif
             @foreach ($wo->children as $child)
                 <p class="mt-4 rounded-lg border border-violet-100 bg-violet-50 p-3 text-xs text-violet-800">Diteruskan ke <a class="font-semibold underline" href="{{ route('admin.work-orders.show', $child) }}">{{ $child->code }}</a> ({{ $child->teamLabel() }} · {{ $child->status->label() }}).</p>
@@ -220,6 +224,9 @@
             @forelse ($wo->escalations as $escalation)
                 <div class="mb-3 rounded-lg border border-slate-100 p-3 text-xs">
                     <div class="flex justify-between gap-2"><strong>{{ $escalation->target_team_type }} · {{ \App\Models\WorkOrder::WORK_TYPE_LABELS[$escalation->target_work_type] ?? $escalation->target_work_type }}</strong><x-admin.status-badge :tone="$decisionTone[$escalation->status] ?? 'slate'">{{ $escalation->statusLabel() }}</x-admin.status-badge></div>
+                    @if (\App\Support\FieldWorkflowSchema::ready())
+                        <div class="mt-1 text-[11px] font-semibold text-slate-600" data-escalation-kind="{{ $escalation->escalation_kind ?? 'LEGACY' }}">Jenis: {{ $escalation->kindLabel() }}{{ $escalation->escalation_kind === \App\Models\WorkEscalation::KIND_INDEPENDEN ? ' · WO induk tidak berubah' : '' }}</div>
+                    @endif
                     <div class="mt-1 text-slate-600">{{ $escalation->note }}</div>
                     @if ($escalation->childWorkOrder)<div class="mt-1">Child WO: <a class="font-semibold text-blue-600" href="{{ route('admin.work-orders.show', $escalation->childWorkOrder) }}">{{ $escalation->childWorkOrder->code }}</a></div>@endif
                     @if ($escalation->reviewed_at)<div class="mt-1 text-slate-500">Keputusan {{ $escalation->reviewedBy?->displayName() }}: {{ $escalation->review_note ?? '-' }}</div>@endif
@@ -298,6 +305,9 @@
                             @else
                                 <x-admin.select name="target" label="Tim & jenis tujuan" :options="$escalationTargets" placeholder="Pilih tujuan" required />
                                 <x-admin.select name="reason_code" label="Alasan" :options="$escalationReasons" placeholder="Pilih alasan" required />
+                                @if (\App\Support\FieldWorkflowSchema::fieldP0Enabled())
+                                    <x-admin.select name="escalation_kind" label="Jenis limpahan" :options="\App\Models\WorkEscalation::KIND_LABELS" placeholder="Pilih jenis" required />
+                                @endif
                                 <x-admin.textarea name="note" label="Catatan" rows="2" required />
                                 <x-admin.button variant="secondary">Ajukan limpahan</x-admin.button>
                             @endif

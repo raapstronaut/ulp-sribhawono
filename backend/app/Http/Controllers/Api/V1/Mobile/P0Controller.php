@@ -4,12 +4,19 @@ namespace App\Http\Controllers\Api\V1\Mobile;
 
 use App\Enums\WorkOrderStatus;
 use App\Http\Controllers\Controller;
+use App\Models\FieldFinding;
+use App\Models\FieldTeam;
 use App\Models\InspectionFinding;
 use App\Models\P0Item;
 use App\Models\PasilaFinding;
 use App\Models\WorkOrder;
+use App\Models\WorkOrderMedia;
+use App\Services\Pasila\FieldP0Service;
 use App\Services\ShiftService;
 use App\Services\Work\FieldWorkScope;
+use App\Services\Work\MediaStore;
+use App\Support\ClientRequestId;
+use App\Support\FieldWorkflowSchema;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,8 +26,10 @@ use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Read-only P0 API. Approval, verification and execution retain their
- * existing workflow. P0 has no production quota.
+ * P0 API POSKO. Baca: daftar/detail/foto. WP-03 (di balik P0_FIELD_WORKFLOW_ENABLED + skema):
+ * buat P0 lapangan tanpa ACC awal, konversi P0 tidak tuntas menjadi temuan, dan rekonsiliasi
+ * berdasarkan client_request_id. Pelaksanaan, laporan BEFORE/AFTER, dan verifikasi tetap lewat
+ * endpoint work-orders (laporan P0 selalu menunggu verifikasi TL Teknik). P0 tidak memakai kuota.
  */
 class P0Controller extends Controller
 {
@@ -30,7 +39,85 @@ class P0Controller extends Controller
         P0Item::STAGE_SELESAI,
         P0Item::STAGE_SELESAI_DITERUSKAN,
         P0Item::STAGE_TIDAK_DILANJUTKAN,
+        P0Item::STAGE_MENJADI_TEMUAN,
     ];
+
+    public function store(Request $request, FieldP0Service $service): JsonResponse
+    {
+        $this->assertPosko($request);
+        $service->assertEnabled();
+        $data = $request->validate([
+            'client_request_id' => ['required', 'string', 'max:64'],
+            'source_type' => ['required', 'string', Rule::in([P0Item::SOURCE_WORK_ORDER, P0Item::SOURCE_PASILA_SESSION])],
+            'source_id' => ['required', 'uuid'],
+            'description' => ['required', 'string', 'min:10', 'max:2000'],
+            'latitude' => ['required', 'numeric', 'between:-90,90'],
+            'longitude' => ['required', 'numeric', 'between:-180,180'],
+            'asset_label' => ['nullable', 'string', 'max:160'],
+            'section' => ['nullable', 'string', 'max:160'],
+            'occurred_at' => ['nullable', 'date'],
+        ]);
+
+        $created = $service->create($request->user(), $data);
+
+        return $this->respond($this->item($this->findScoped($request, $created->getKey())), 201, $created->wasRecentlyCreated);
+    }
+
+    public function toFinding(Request $request, string $p0, FieldP0Service $service): JsonResponse
+    {
+        $this->assertPosko($request);
+        $service->assertEnabled();
+        $item = $this->findScoped($request, $p0);
+        $data = $request->validate([
+            'client_request_id' => ['required', 'string', 'max:64'],
+            'reason' => ['required', 'string', 'min:10', 'max:2000'],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'occurred_at' => ['nullable', 'date'],
+            'photos_before' => ['nullable', 'array', 'max:10'],
+            'photos_before.*' => ['file', 'mimes:'.implode(',', MediaStore::MIMES), 'max:'.MediaStore::MAX_KILOBYTES],
+            'photos_after' => ['nullable', 'array', 'max:10'],
+            'photos_after.*' => ['file', 'mimes:'.implode(',', MediaStore::MIMES), 'max:'.MediaStore::MAX_KILOBYTES],
+        ]);
+
+        $finding = $service->convertToFinding($item, $request->user(), $data, [
+            'before' => $request->file('photos_before', []),
+            'after' => $request->file('photos_after', []),
+        ]);
+
+        return $this->respond($this->fieldFindingData($finding->load('media')), 201, $finding->wasRecentlyCreated);
+    }
+
+    /**
+     * Rekonsiliasi setelah timeout: P0 lapangan yang dibuat tim ini dengan kunci tersebut.
+     * 404 berarti belum ada yang ter-commit dengan kunci ini (kirim ulang payload yang sama aman),
+     * bukan bukti kiriman sebelumnya ditolak. Diterima bukan berarti sudah diverifikasi.
+     */
+    public function showByClientRequestId(Request $request, string $clientRequestId): JsonResponse
+    {
+        $team = $this->assertPosko($request);
+        $key = ClientRequestId::fromPath($clientRequestId);
+        $item = FieldWorkflowSchema::ready()
+            ? P0Item::query()->where('client_request_id', $key)->where('field_team_id', $team->getKey())->first()
+            : null;
+        abort_if($item === null, 404, 'P0 dengan client_request_id ini tidak ditemukan untuk tim ini.');
+        $item = $this->findScoped($request, $item->getKey());
+
+        return $this->respond(['client_request_id' => $key, 'submission_status' => 'DITERIMA'] + $this->item($item));
+    }
+
+    public function findingByClientRequestId(Request $request, string $p0, string $clientRequestId): JsonResponse
+    {
+        $item = $this->findScoped($request, $p0);
+        $key = ClientRequestId::fromPath($clientRequestId);
+        $finding = FieldWorkflowSchema::ready()
+            ? FieldFinding::query()->with('media')->where('p0_item_id', $item->getKey())->where('client_request_id', $key)->first()
+            : null;
+        abort_if($finding === null, 404, 'Temuan dengan client_request_id ini tidak ditemukan pada P0 ini.');
+
+        return $this->respond(['client_request_id' => $key, 'submission_status' => 'DITERIMA'] + $this->fieldFindingData($finding));
+    }
 
     public function index(Request $request, ShiftService $shifts): JsonResponse
     {
@@ -71,7 +158,7 @@ class P0Controller extends Controller
         }
 
         $page = $listQuery
-            ->with(['session:id,code', 'workOrder.escalations.childWorkOrder.fieldTeam', 'penyulang:id,kode_penyulang'])
+            ->with($this->relations())
             ->latest()
             ->orderByDesc('id')
             ->paginate(30);
@@ -185,15 +272,7 @@ class P0Controller extends Controller
     private function scopedQuery(Request $request): Builder
     {
         $account = $request->user();
-        $team = $account->fieldTeam;
-
-        abort_unless(
-            $team !== null
-                && $team->role === WorkOrder::TEAM_POSKO
-                && $team->posko_id !== null,
-            403,
-            'Hanya akun tim POSKO yang dapat melihat P0.'
-        );
+        $team = $this->assertPosko($request);
 
         $authorized = FieldWorkScope::query($account)
             ->where('work_type', WorkOrder::TYPE_P0)
@@ -208,10 +287,52 @@ class P0Controller extends Controller
             ->whereIn('work_order_id', $authorized);
     }
 
+    private function assertPosko(Request $request): FieldTeam
+    {
+        $team = $request->user()->fieldTeam;
+
+        abort_unless(
+            $team !== null
+                && $team->role === WorkOrder::TEAM_POSKO
+                && $team->posko_id !== null,
+            403,
+            'Hanya akun tim POSKO yang dapat melihat P0.'
+        );
+
+        return $team;
+    }
+
+    /**
+     * @return array<int, string|\Closure>
+     */
+    private function relations(): array
+    {
+        $relations = ['session:id,code', 'workOrder.escalations.childWorkOrder.fieldTeam', 'penyulang:id,kode_penyulang'];
+        if (FieldWorkflowSchema::ready()) {
+            $relations[] = 'finding.followUpWorkOrder';
+            $relations[] = 'sourceWorkOrder:id,code,status';
+        }
+
+        return $relations;
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function respond(array $data, int $status = 200, ?bool $created = null): JsonResponse
+    {
+        $meta = ['server_time' => now()->toIso8601String()];
+        if ($created !== null) {
+            $meta['idempotent_replay'] = ! $created;
+        }
+
+        return response()->json(['data' => $data, 'meta' => $meta], $status);
+    }
+
     private function findScoped(Request $request, string $id): P0Item
     {
         $item = $this->scopedQuery($request)
-            ->with(['session:id,code', 'workOrder.escalations.childWorkOrder.fieldTeam', 'penyulang:id,kode_penyulang'])
+            ->with($this->relations())
             ->whereKey($id)
             ->first();
 
@@ -257,7 +378,21 @@ class P0Controller extends Controller
             P0Item::STAGE_TIDAK_DILANJUTKAN => [
                 WorkOrderStatus::Dibatalkan->value,
             ],
+            P0Item::STAGE_MENJADI_TEMUAN => [
+                WorkOrderStatus::SelesaiDiteruskan->value,
+            ],
         };
+
+        // P0 yang menjadi temuan juga berstatus WO SELESAI_DITERUSKAN; dipisahkan lewat relasi temuan.
+        if (FieldWorkflowSchema::ready()) {
+            if ($stage === P0Item::STAGE_MENJADI_TEMUAN) {
+                $query->whereHas('finding');
+            } elseif ($stage === P0Item::STAGE_SELESAI_DITERUSKAN) {
+                $query->whereDoesntHave('finding');
+            }
+        } elseif ($stage === P0Item::STAGE_MENJADI_TEMUAN) {
+            $query->whereRaw('1 = 0');
+        }
 
         return $query->whereHas(
             'workOrder',
@@ -310,9 +445,11 @@ class P0Controller extends Controller
         $monitoringStage = $item->stage();
         // `stage` tetap memakai nilai legacy agar aplikasi Flutter lama tidak
         // menghitung WO forwarded sebagai aktif. Konsumen baru memakai field aditif.
-        $legacyStage = $monitoringStage === P0Item::STAGE_SELESAI_DITERUSKAN
+        // MENJADI_TEMUAN (WP-03) juga bukan pekerjaan aktif bagi klien lama.
+        $legacyStage = in_array($monitoringStage, [P0Item::STAGE_SELESAI_DITERUSKAN, P0Item::STAGE_MENJADI_TEMUAN], true)
             ? P0Item::STAGE_TIDAK_DILANJUTKAN
             : $monitoringStage;
+        $fieldFinding = FieldWorkflowSchema::ready() ? $item->finding : null;
         $forwarding = $item->workOrder->escalations
             ->first(fn ($escalation) => $escalation->childWorkOrder !== null);
         $receiver = $forwarding?->childWorkOrder;
@@ -320,10 +457,24 @@ class P0Controller extends Controller
         return [
             'id' => $item->getKey(),
             'code' => $item->code,
-            'pasila_session' => [
+            // P0 lapangan dari WO harian tidak memiliki sesi PASILA (null; bukan sesi fiktif).
+            'pasila_session' => $item->pasila_session_id === null ? null : [
                 'id' => $item->pasila_session_id,
-                'code' => $item->session->code,
+                'code' => $item->session?->code,
             ],
+            'workflow_version' => $item->workflow_version,
+            'origin' => $item->origin,
+            'source_work_order' => $item->source_work_order_id === null ? null : [
+                'id' => $item->source_work_order_id,
+                'code' => $item->sourceWorkOrder?->code,
+            ],
+            'operational_date' => $item->operational_date?->toDateString(),
+            'occurred_at' => $item->occurred_at?->toIso8601String(),
+            'latitude' => $item->latitude === null ? null : (float) $item->latitude,
+            'longitude' => $item->longitude === null ? null : (float) $item->longitude,
+            'asset_label' => $item->asset_label,
+            'client_request_id' => $item->client_request_id,
+            'field_finding' => $fieldFinding === null ? null : $this->fieldFindingData($fieldFinding, withMedia: false),
             'stage' => $legacyStage,
             'monitoring_stage' => $monitoringStage,
             'source_type' => $item->source_type,
@@ -350,6 +501,40 @@ class P0Controller extends Controller
                 ],
             ],
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function fieldFindingData(FieldFinding $finding, bool $withMedia = true): array
+    {
+        $followUp = $finding->followUpWorkOrder;
+
+        return [
+            'id' => $finding->getKey(),
+            'code' => $finding->code,
+            'kind' => $finding->kind,
+            'p0_item_id' => $finding->p0_item_id,
+            'reason' => $finding->reason,
+            'notes' => $finding->notes,
+            'operational_date' => $finding->operational_date?->toDateString(),
+            'shift_code' => $finding->shift_code,
+            'occurred_at' => $finding->occurred_at?->toIso8601String(),
+            'latitude' => $finding->latitude === null ? null : (float) $finding->latitude,
+            'longitude' => $finding->longitude === null ? null : (float) $finding->longitude,
+            // Diterima ≠ divalidasi: MENUNGGU_VALIDASI sampai TL Teknik memutuskan.
+            'validation_status' => $finding->validation_status,
+            'follow_up' => $followUp === null ? null : [
+                'team_type' => $finding->follow_up_team_type,
+                'work_order' => ['id' => $followUp->getKey(), 'code' => $followUp->code, 'status' => $followUp->status->value],
+            ],
+            'received_at' => $finding->created_at?->toIso8601String(),
+        ] + ($withMedia ? [
+            'photo_counts' => [
+                'before' => $finding->media->where('photo_type', WorkOrderMedia::PHOTO_BEFORE)->count(),
+                'after' => $finding->media->where('photo_type', WorkOrderMedia::PHOTO_AFTER)->count(),
+            ],
+        ] : []);
     }
 
     private function finding(P0Item $item): PasilaFinding|InspectionFinding|null

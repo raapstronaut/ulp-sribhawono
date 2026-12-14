@@ -189,6 +189,8 @@ Route::prefix('admin')
         Route::post('/review/reschedule/{reschedule}/reject', [ReviewController::class, 'rejectReschedule'])->name('reviews.reschedules.reject');
         Route::post('/review/limpahan/{escalation}/approve', [ReviewController::class, 'approveEscalation'])->name('reviews.escalations.approve');
         Route::post('/review/limpahan/{escalation}/reject', [ReviewController::class, 'rejectEscalation'])->name('reviews.escalations.reject');
+        Route::post('/review/temuan-lapangan/{fieldFinding}/approve', [ReviewController::class, 'approveFieldFinding'])->whereUuid('fieldFinding')->name('reviews.field-findings.approve');
+        Route::post('/review/temuan-lapangan/{fieldFinding}/reject', [ReviewController::class, 'rejectFieldFinding'])->whereUuid('fieldFinding')->name('reviews.field-findings.reject');
 
         Route::get('/special-case', [SpecialCaseController::class, 'index'])->name('special-case.index');
         Route::get('/special-case/detail', [SpecialCaseController::class, 'show'])->name('special-case.show');

@@ -40,6 +40,8 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
         // Rekonsiliasi laporan WO (APKUK, ROW, HARSUS, P0): read-only, cakupan WO yang sama dengan GET /work-orders/{id}.
         Route::get('/work-orders/{workOrder}/reports/by-client-request-id/{clientRequestId}', [WorkOrderController::class, 'reportByClientRequestId'])
             ->name('work-orders.reports.by-client-request-id');
+        Route::get('/work-orders/{workOrder}/escalations/by-client-request-id/{clientRequestId}', [WorkOrderController::class, 'escalationByClientRequestId'])
+            ->name('work-orders.escalations.by-client-request-id');
 
         Route::get('/inspections', [InspectionController::class, 'index'])->name('inspections.index');
         Route::post('/inspections', [InspectionController::class, 'store'])->name('inspections.store');
@@ -61,6 +63,15 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
 
         // P0 POSKO yang sudah menjadi pekerjaan; pelaksanaan lewat endpoint work-orders.
         Route::get('/p0', [P0Controller::class, 'index'])->name('p0.index');
+        // WP-03 P0 lapangan (flag P0_FIELD_WORKFLOW_ENABLED, default mati → 403 FIELD_P0_DISABLED).
+        Route::post('/p0', [P0Controller::class, 'store'])->name('p0.store');
+        Route::post('/p0/{p0}/to-finding', [P0Controller::class, 'toFinding'])->whereUuid('p0')->name('p0.to-finding');
+        // Rekonsiliasi read-only; aktif tanpa flag agar kiriman yang sempat diterima tetap bisa dicek.
+        Route::get('/p0/by-client-request-id/{clientRequestId}', [P0Controller::class, 'showByClientRequestId'])
+            ->name('p0.by-client-request-id');
+        Route::get('/p0/{p0}/findings/by-client-request-id/{clientRequestId}', [P0Controller::class, 'findingByClientRequestId'])
+            ->whereUuid('p0')
+            ->name('p0.findings.by-client-request-id');
         Route::get('/p0/{p0}', [P0Controller::class, 'show'])
             ->whereUuid('p0')
             ->name('p0.show');

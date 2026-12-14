@@ -2,6 +2,7 @@
 
 namespace App\Services\Admin;
 
+use App\Models\FieldFinding;
 use App\Models\FieldTeam;
 use App\Models\Inspection;
 use App\Models\InspectionFinding;
@@ -11,19 +12,22 @@ use App\Models\PasilaFinding;
 use App\Models\PasilaFindingMedia;
 use App\Models\PasilaSession;
 use App\Models\User;
+use App\Models\WorkEscalation;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderMedia;
 use App\Models\WorkOrderReport;
 use App\Services\Work\FieldWorkScope;
+use App\Support\FieldWorkflowSchema;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Throwable;
 
 /**
- * Rekonsiliasi kiriman mobile untuk Admin: mencari satu client_request_id secara exact di tiga
- * tabel kiriman (inspeksi, laporan WO, temuan PASILA). Kunci unik per tabel, bukan lintas tabel,
- * sehingga hasil dapat berisi lebih dari satu jenis kiriman.
+ * Rekonsiliasi kiriman mobile untuk Admin: mencari satu client_request_id secara exact di tabel
+ * kiriman (inspeksi, laporan WO, temuan PASILA, permintaan limpahan, dan — bila migrasi WP-03
+ * diterapkan — P0 lapangan serta temuan P0 tidak tuntas). Kunci unik per tabel, bukan lintas
+ * tabel, sehingga hasil dapat berisi lebih dari satu jenis kiriman.
  *
  * Hanya membaca. Tidak membuat transaksi pengganti, tidak mengubah status, dan tidak menampilkan
  * token, sandi, hash sandi, maupun path penyimpanan. Pemeriksaan file fisik hanya berjalan bila
@@ -42,10 +46,19 @@ class SubmissionReconciliation
 
     public const TYPE_TEMUAN_PASILA = 'TEMUAN_PASILA';
 
+    public const TYPE_LIMPAHAN = 'LIMPAHAN';
+
+    public const TYPE_P0_LAPANGAN = 'P0_LAPANGAN';
+
+    public const TYPE_TEMUAN_P0 = 'TEMUAN_P0';
+
     public const TYPE_LABELS = [
         self::TYPE_INSPEKSI => 'Kiriman INSPEKSI',
         self::TYPE_LAPORAN_WO => 'Laporan WO',
         self::TYPE_TEMUAN_PASILA => 'Temuan PASILA',
+        self::TYPE_LIMPAHAN => 'Permintaan limpahan',
+        self::TYPE_P0_LAPANGAN => 'P0 lapangan POSKO',
+        self::TYPE_TEMUAN_P0 => 'Temuan lapangan (P0 tidak tuntas)',
     ];
 
     public function __construct(private readonly int $maxFileChecks = self::MAX_FILE_CHECKS) {}
@@ -67,7 +80,90 @@ class SubmissionReconciliation
             $this->inspection($key, $budget),
             $this->workOrderReport($key, $budget),
             $this->pasilaFinding($key, $budget),
+            $this->escalation($key),
+            FieldWorkflowSchema::ready() ? $this->fieldP0($key) : null,
+            FieldWorkflowSchema::ready() ? $this->fieldFinding($key, $budget) : null,
         ]));
+    }
+
+    /** @return array<string, mixed>|null */
+    private function escalation(string $key): ?array
+    {
+        $escalation = WorkEscalation::query()
+            ->with(['requestedBy:id,name,username', 'requestedByTeam:id,code,name,role,posko_id', 'sourceWorkOrder', 'childWorkOrder:id,code,status'])
+            ->where('client_request_id', $key)
+            ->first();
+        if ($escalation === null) {
+            return null;
+        }
+
+        $wo = $escalation->sourceWorkOrder;
+        // Diterima ≠ disetujui: status menunggu ACC sampai TL Teknik memutuskan.
+        $status = [
+            'Limpahan: '.$escalation->statusLabel(),
+            'WO sumber '.$wo->code.': '.$wo->status->label(),
+        ];
+        if (FieldWorkflowSchema::ready()) {
+            $status[] = 'Jenis: '.$escalation->kindLabel();
+        }
+        $links = [['label' => 'Detail WO '.$wo->code, 'url' => route('admin.work-orders.show', $wo)]];
+        if ($escalation->childWorkOrder) {
+            $status[] = 'WO tindak lanjut '.$escalation->childWorkOrder->code.': '.$escalation->childWorkOrder->status->label();
+            $links[] = ['label' => 'Detail WO '.$escalation->childWorkOrder->code, 'url' => route('admin.work-orders.show', $escalation->childWorkOrder)];
+        }
+        $notes = $this->movedAway($wo, $escalation->requestedByTeam)
+            ? ['WO sumber kini di luar cakupan tim pengirim. Lookup dari HP menjawab 404; permintaan tetap tercatat di sini.']
+            : [];
+
+        return $this->row(self::TYPE_LIMPAHAN, $escalation->client_request_id, $escalation->getKey(), $wo->code, $escalation->requestedBy, $escalation->requestedByTeam,
+            $escalation->created_at, $status, $notes, ['records' => 0, 'check' => null], $links);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function fieldP0(string $key): ?array
+    {
+        $item = P0Item::query()
+            ->with(['createdBy:id,name,username', 'fieldTeam:id,code,name,role,posko_id', 'workOrder', 'session:id,code', 'sourceWorkOrder:id,code'])
+            ->where('client_request_id', $key)
+            ->first();
+        if ($item === null) {
+            return null;
+        }
+
+        $status = ['P0: '.$item->stageLabel(), 'Sumber: '.$item->sourceLabel().' '.($item->session?->code ?? $item->sourceWorkOrder?->code ?? '')];
+        $links = [['label' => 'Detail P0 '.$item->code, 'url' => route('admin.p0.show', $item)]];
+        if ($item->workOrder) {
+            $status[] = 'WO P0 '.$item->workOrder->code.': '.$item->workOrder->status->label();
+            $links[] = ['label' => 'Detail WO '.$item->workOrder->code, 'url' => route('admin.work-orders.show', $item->workOrder)];
+        }
+
+        return $this->row(self::TYPE_P0_LAPANGAN, $item->client_request_id, $item->getKey(), $item->code, $item->createdBy, $item->fieldTeam,
+            $item->created_at, $status, [], ['records' => 0, 'check' => null], $links);
+    }
+
+    /** @return array<string, mixed>|null */
+    private function fieldFinding(string $key, int &$budget): ?array
+    {
+        $finding = FieldFinding::query()
+            ->with(['createdBy:id,name,username', 'fieldTeam:id,code,name,role,posko_id', 'p0Item', 'followUpWorkOrder:id,code,status'])
+            ->where('client_request_id', $key)
+            ->first();
+        if ($finding === null) {
+            return null;
+        }
+
+        $status = ['Validasi: '.$finding->validationLabel()];
+        $links = [];
+        if ($finding->p0Item) {
+            $links[] = ['label' => 'Detail P0 '.$finding->p0Item->code, 'url' => route('admin.p0.show', $finding->p0Item)];
+        }
+        if ($finding->followUpWorkOrder) {
+            $status[] = 'Tindak lanjut '.$finding->follow_up_team_type.' '.$finding->followUpWorkOrder->code.': '.$finding->followUpWorkOrder->status->label();
+            $links[] = ['label' => 'Detail WO '.$finding->followUpWorkOrder->code, 'url' => route('admin.work-orders.show', $finding->followUpWorkOrder)];
+        }
+
+        return $this->row(self::TYPE_TEMUAN_P0, $finding->client_request_id, $finding->getKey(), $finding->code, $finding->createdBy, $finding->fieldTeam,
+            $finding->created_at, $status, [], $this->media(WorkOrderMedia::query()->where('field_finding_id', $finding->getKey()), $budget), $links);
     }
 
     /** @return array<string, mixed>|null */

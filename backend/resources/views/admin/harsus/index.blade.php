@@ -246,8 +246,10 @@
                 <strong class="text-slate-800">Limpahan lintas tim:</strong>
                 tim mengajukan limpahan dari WO asal, lalu Admin memutuskan di
                 Review &amp; Validasi. Bila disetujui, sistem membuat WO HARSUS
-                baru (child) dan WO asal berstatus Selesai Diteruskan. Tidak
-                ada limpahan yang dibuat tanpa persetujuan Admin.
+                baru (child). Limpahan UTAMA menutup WO asal sebagai Selesai
+                Diteruskan (bukan penyelesaian fisik); limpahan INDEPENDEN
+                tidak mengubah WO asal. Tidak ada limpahan yang dibuat tanpa
+                persetujuan Admin.
             </p>
 
             <p>
@@ -295,7 +297,7 @@
                 <ol class="mt-2 list-decimal space-y-1 pl-4">
                     <li>Tim POSKO/ROW mengajukan limpahan dengan kode alasan dari WO yang sedang dikerjakan.</li>
                     <li>Admin menyetujui atau menolak di Review &amp; Validasi, serta menentukan tim dan jadwal.</li>
-                    <li>Disetujui: WO HARSUS baru dibuat dan tertaut ke WO asal; WO asal menjadi Selesai Diteruskan.</li>
+                    <li>Disetujui: WO HARSUS baru dibuat dan tertaut ke WO asal. UTAMA: WO asal menjadi Selesai Diteruskan. INDEPENDEN: WO asal tetap berjalan.</li>
                     <li>Ditolak: tidak ada WO baru; WO asal tetap pada tim semula.</li>
                 </ol>
                 <p class="mt-2 text-slate-500">Kode alasan limpahan saat ini konfigurasi development, belum standar resmi PLN.</p>

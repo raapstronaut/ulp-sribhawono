@@ -42,6 +42,12 @@ class WorkOrder extends Model
 
     public const SOURCE_ESCALATION = 'ESCALATION';
 
+    /** WO P0 lapangan yang dibuat petugas POSKO tanpa ACC awal (WP-03). */
+    public const SOURCE_FIELD_P0 = 'FIELD_P0';
+
+    /** WO tindak lanjut yang diterbitkan TL Teknik dari temuan lapangan POSKO (WP-03). */
+    public const SOURCE_FIELD_FINDING = 'FIELD_FINDING';
+
     public const TEAM_LABELS = [
         self::TEAM_POSKO => 'POSKO',
         self::TEAM_HARSUS => 'HARSUS',
@@ -68,6 +74,8 @@ class WorkOrder extends Model
         self::SOURCE_ADMIN_MANUAL => 'Manual Admin',
         self::SOURCE_SYSTEM => 'Otomatis sistem',
         self::SOURCE_ESCALATION => 'Limpahan (eskalasi)',
+        self::SOURCE_FIELD_P0 => 'P0 lapangan (petugas POSKO)',
+        self::SOURCE_FIELD_FINDING => 'Tindak lanjut temuan lapangan',
     ];
 
     protected $fillable = [

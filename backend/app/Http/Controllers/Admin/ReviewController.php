@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
+use App\Models\FieldFinding;
 use App\Models\FieldTeam;
 use App\Models\InspectionFinding;
 use App\Models\Posko;
@@ -11,13 +12,16 @@ use App\Models\WorkEscalation;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderReport;
 use App\Models\WorkOrderReschedule;
+use App\Services\Pasila\FieldP0Service;
 use App\Services\ShiftService;
 use App\Services\Work\WorkOrderReviewService;
 use App\Support\DataLoader;
+use App\Support\FieldWorkflowSchema;
 use App\Support\QueryInput;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
 /**
@@ -33,6 +37,7 @@ class ReviewController extends Controller
         'reschedules' => 'Pengajuan reschedule',
         'escalations' => 'Permintaan limpahan',
         'findings' => 'Temuan inspeksi',
+        'field_findings' => 'Temuan lapangan POSKO (P0 tidak tuntas)',
     ];
 
     public const TEAM_TYPES = [
@@ -58,6 +63,7 @@ class ReviewController extends Controller
             }
         };
         $show = fn (string $category) => in_array($filters['category'], ['', $category], true);
+        $schemaReady = FieldWorkflowSchema::ready();
         $page = fn (string $name, Builder $query) => $query->paginate(self::PER_PAGE, ['*'], $name.'_page')->withQueryString()->tap(DataLoader::withinRange(...));
 
         return view('admin.reviews.index', [
@@ -83,11 +89,19 @@ class ReviewController extends Controller
                 ->with(['inspection.fieldTeam', 'inspection.penyulang', 'media'])
                 ->where('validation_status', InspectionFinding::VALIDATION_MENUNGGU)
                 ->orderBy('created_at')), DataLoader::emptyPage(self::PER_PAGE, 'findings_page')) : null,
+            // Tanpa migrasi WP-03 antrean ini kosong (null), bukan galat.
+            'fieldFindings' => $show('field_findings') && $schemaReady ? $load->attempt('field_findings', fn () => $page('field_findings', FieldFinding::query()
+                ->with(['p0Item:id,code,source_type,pasila_session_id,source_work_order_id', 'sourceWorkOrder:id,code,status', 'originWorkOrder:id,code', 'session:id,code', 'posko:id,nama_posko', 'fieldTeam:id,name', 'penyulang:id,kode_penyulang', 'media'])
+                ->where('validation_status', FieldFinding::VALIDATION_MENUNGGU)
+                ->when($filters['posko_id'] !== '', fn ($q) => $q->where('posko_id', $filters['posko_id']))
+                ->orderBy('created_at')), DataLoader::emptyPage(self::PER_PAGE, 'field_findings_page')) : null,
+            'schemaReady' => $schemaReady,
             'counts' => [
                 'reports' => $load->attempt('count_reports', fn () => WorkOrderReport::query()->where('verification_status', WorkOrderReport::VERIFICATION_MENUNGGU)->count()),
                 'reschedules' => $load->attempt('count_reschedules', fn () => WorkOrderReschedule::query()->where('status', WorkOrderReschedule::STATUS_MENUNGGU_ACC)->count()),
                 'escalations' => $load->attempt('count_escalations', fn () => WorkEscalation::query()->where('status', WorkEscalation::STATUS_MENUNGGU_ACC)->count()),
                 'findings' => $load->attempt('count_findings', fn () => InspectionFinding::query()->where('validation_status', InspectionFinding::VALIDATION_MENUNGGU)->count()),
+                'field_findings' => $schemaReady ? $load->attempt('count_field_findings', fn () => FieldFinding::query()->where('validation_status', FieldFinding::VALIDATION_MENUNGGU)->count()) : 0,
             ],
             'poskoOptions' => $load->attempt('poskos', fn () => Posko::query()->orderBy('nama_posko')->pluck('nama_posko', 'id')->all(), []),
             'teamsByRole' => FieldTeam::query()->where('is_active', true)->orderBy('name')->get(['id', 'name', 'role'])->groupBy('role')->map(fn ($teams) => $teams->pluck('name', 'id')->all())->all(),
@@ -139,11 +153,51 @@ class ReviewController extends Controller
             'due_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:work_date'],
             'notes' => ['nullable', 'string', 'max:2000'],
             'review_note' => ['nullable', 'string', 'max:1000'],
+            // Wajib untuk limpahan lama tanpa jenis bila skema WP-03 aktif; tidak ditebak sistem.
+            'escalation_kind' => ['nullable', Rule::in(WorkEscalation::KINDS)],
         ]);
         $escalation = $review->approveEscalation($escalation, $request->user(), $data, $data['review_note'] ?? null);
+        $source = $escalation->sourceWorkOrder;
 
         return redirect()->route('admin.work-orders.show', $escalation->child_work_order_id)
-            ->with('flash', "Limpahan disetujui. Child WO dibuat; WO sumber {$escalation->sourceWorkOrder->code} berstatus Selesai Diteruskan.");
+            ->with('flash', $escalation->escalation_kind === WorkEscalation::KIND_INDEPENDEN
+                ? "Limpahan independen disetujui. WO tindak lanjut dibuat; WO induk {$source->code} tetap {$source->status->label()}."
+                : "Limpahan disetujui. Child WO dibuat; WO sumber {$source->code} berstatus Selesai Diteruskan.");
+    }
+
+    public function approveFieldFinding(Request $request, string $fieldFinding, FieldP0Service $service, ShiftService $shifts): RedirectResponse
+    {
+        $finding = $this->fieldFinding($fieldFinding);
+        $data = $request->validate([
+            'team_type' => ['required', Rule::in(FieldFinding::FOLLOW_UP_TEAMS)],
+            'work_type' => ['nullable', 'string', 'max:40'],
+            'field_team_id' => ['nullable', 'uuid'],
+            'work_date' => ['required', 'date_format:Y-m-d'],
+            'due_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:work_date'],
+            'shift_code' => ['nullable', Rule::in($shifts->codes())],
+            'notes' => ['nullable', 'string', 'max:2000'],
+            'review_note' => ['nullable', 'string', 'max:1000'],
+        ]);
+        $finding = $service->approveFinding($finding, $request->user(), $data, $data['review_note'] ?? null);
+
+        return redirect()->route('admin.work-orders.show', $finding->follow_up_work_order_id)
+            ->with('flash', "Temuan {$finding->code} divalidasi; tindak lanjut {$finding->follow_up_team_type} {$finding->followUpWorkOrder->code} dibuat.");
+    }
+
+    public function rejectFieldFinding(Request $request, string $fieldFinding, FieldP0Service $service): RedirectResponse
+    {
+        $finding = $this->fieldFinding($fieldFinding);
+        $data = $request->validate(['review_note' => ['required', 'string', 'min:5', 'max:1000']]);
+        $service->rejectFinding($finding, $request->user(), $data['review_note']);
+
+        return back()->with('flash', "Temuan {$finding->code} ditolak; tidak ada WO tindak lanjut. Riwayat P0 dan foto parsial tetap tersimpan.");
+    }
+
+    private function fieldFinding(string $id): FieldFinding
+    {
+        abort_unless(FieldWorkflowSchema::ready(), 404, 'Temuan lapangan belum tersedia (migrasi WP-03 belum diterapkan).');
+
+        return FieldFinding::query()->findOrFail($id);
     }
 
     public function rejectEscalation(Request $request, WorkEscalation $escalation, WorkOrderReviewService $review): RedirectResponse

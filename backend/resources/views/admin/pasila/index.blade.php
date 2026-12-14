@@ -75,7 +75,7 @@
         <div class="mt-3 space-y-2 border-t border-amber-200 pt-3 leading-relaxed text-amber-900">
             <p>Pembukaan sesi {{ $blockedReason ? 'nonaktif di lingkungan ini' : 'diizinkan oleh konfigurasi' }}. Pembukaan otomatis tetap memerlukan scheduler yang berjalan; status scheduler tidak disimpulkan dari konfigurasi ini.</p>
             <p>Strategi {{ $strategy->name() }} {{ $strategy->version() }} adalah rotasi baseline, bukan ML atau skor risiko. Referensi Section–Posko berasal dari SECTION_PIC_RAW yang masih staging; entri ambigu ditahan.</p>
-            <p>Tanpa temuan <strong>dan</strong> tanpa laporan nihil berarti <strong>belum ada laporan patroli</strong>. P0 adalah pekerjaan khusus yang hanya diterbitkan Admin jika diperlukan, tanpa kuota wajib per shift. PASILA adalah survei area dan dapat melaporkan temuan maupun nihil.</p>
+            <p>Tanpa temuan <strong>dan</strong> tanpa laporan nihil berarti <strong>belum ada laporan patroli</strong>. P0 adalah pekerjaan khusus tanpa kuota wajib per shift: dibuat petugas POSKO di lapangan (dari WO harian atau sesi PASILA, tanpa ACC awal, diverifikasi TL Teknik) atau diterbitkan Admin. P0 tidak membuka atau menutup PASILA. PASILA adalah survei area dan dapat melaporkan temuan maupun nihil.</p>
         </div>
     </details>
 
@@ -201,7 +201,7 @@
                                     @endif
                                 @endforeach
                                 @if ($row['p0']['replacement_open'] > 0)
-                                    <div class="mt-1 font-semibold text-red-700" data-p0-replacement-open="{{ $row['p0']['replacement_open'] }}">Pengganti wajib dibuat Admin: {{ $row['p0']['replacement_open'] }}</div>
+                                    <div class="mt-1 text-slate-500" data-p0-replacement-open="{{ $row['p0']['replacement_open'] }}">Ditolak (catatan lama, pengganti tidak wajib): {{ $row['p0']['replacement_open'] }}</div>
                                 @endif
                             @endif
                         </td>

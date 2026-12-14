@@ -374,7 +374,7 @@
             <div class="flex flex-wrap items-center gap-3 border-b border-slate-100 px-4 py-3 text-xs" data-p0-obligation="TANPA_KUOTA">
                 <x-admin.status-badge tone="slate">P0 tanpa kuota wajib</x-admin.status-badge>
                 <span class="text-slate-600">{{ $p0Obligation['assigned'] }} WO diterbitkan · {{ $p0Obligation['completed'] }} P0 selesai</span>
-                <x-admin.status-badge :tone="$p0Obligation['replacement_open'] > 0 ? 'red' : 'slate'" data-p0-replacement-open="{{ $p0Obligation['replacement_open'] }}">Kewajiban pengganti Admin: {{ $p0Obligation['replacement_open'] > 0 ? $p0Obligation['replacement_open'].' terbuka' : 'tidak ada' }}</x-admin.status-badge>
+                <x-admin.status-badge tone="slate" data-p0-replacement-open="{{ $p0Obligation['replacement_open'] }}">P0 pengganti tidak wajib{{ $p0Obligation['replacement_open'] > 0 ? ' · '.$p0Obligation['replacement_open'].' penolakan lama tercatat' : '' }}</x-admin.status-badge>
                 @if ($p0Items->isEmpty())
                     <span class="text-amber-800">Belum ada P0 untuk sesi ini.</span>
                 @endif
@@ -389,7 +389,7 @@
                                 <span class="text-slate-600">· {{ $item->originLabel() }} · {{ $item->sourceLabel() }} · {{ $item->section_name }}</span>
                                 <div class="text-slate-700">{{ $item->description }}</div>
                             </div>
-                            <x-admin.status-badge :tone="$item->stage() === \App\Models\P0Item::STAGE_SELESAI ? 'emerald' : ($item->stage() === \App\Models\P0Item::STAGE_MENUNGGU_PENGGANTI ? 'red' : 'blue')">{{ $item->stageLabel() }}</x-admin.status-badge>
+                            <x-admin.status-badge :tone="$item->stage() === \App\Models\P0Item::STAGE_SELESAI ? 'emerald' : ($item->stage() === \App\Models\P0Item::STAGE_MENJADI_TEMUAN ? 'amber' : 'blue')">{{ $item->stageLabel() }}</x-admin.status-badge>
                         </li>
                     @endforeach
                 </ul>
@@ -408,7 +408,7 @@
                         <x-admin.input type="date" name="work_date" label="Tanggal operasional" :value="$p0Schedule['work_date']" required />
                         <x-admin.select name="shift_code" label="Shift" :options="$shiftOptions" :value="$p0Schedule['shift_code']" required />
                         @if ($p0ReplaceOptions !== [])
-                            <div class="md:col-span-2"><x-admin.select name="replaces_p0_item_id" label="Sebagai pengganti usulan yang ditolak" :options="$p0ReplaceOptions" placeholder="Bukan pengganti" /></div>
+                            <div class="md:col-span-2"><x-admin.select name="replaces_p0_item_id" label="Sebagai pengganti usulan yang ditolak (opsional)" :options="$p0ReplaceOptions" placeholder="Bukan pengganti" /></div>
                         @endif
                         <div class="md:col-span-2"><x-admin.button>Buat P0 dan tugaskan ke POSKO</x-admin.button></div>
                     </form>

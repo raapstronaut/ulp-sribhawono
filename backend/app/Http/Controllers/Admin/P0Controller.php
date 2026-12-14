@@ -10,6 +10,7 @@ use App\Services\Pasila\P0Service;
 use App\Services\ShiftService;
 use App\Services\Work\PoskoWorkOrderCrewReview;
 use App\Support\DataLoader;
+use App\Support\FieldWorkflowSchema;
 use App\Support\QueryInput;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -18,9 +19,10 @@ use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
 /**
- * Monitoring dan keputusan P0 POSKO (Batch B3.3): usulan SYSTEM menunggu ACC, ditolak menunggu
- * pengganti, aktif, menunggu verifikasi, dan selesai. P0 manual dibuat dari detail sesi PASILA.
- * Status P0 terpisah dari WO APKUK; pelaksanaan memakai WO P0.
+ * Monitoring dan keputusan P0 POSKO. Sumber: P0 lapangan petugas POSKO (WP-03, dari WO harian
+ * atau sesi PASILA, tanpa ACC awal), P0 manual Admin dari sesi PASILA, usulan SYSTEM historis,
+ * dan tindak lanjut temuan lapangan. Penolakan tidak mewajibkan P0 pengganti. Status P0 terpisah
+ * dari WO APKUK; pelaksanaan dan verifikasi TL Teknik memakai WO P0.
  */
 class P0Controller extends Controller
 {
@@ -31,7 +33,7 @@ class P0Controller extends Controller
         $stage = QueryInput::choice($request, 'stage', array_keys(P0Item::STAGE_LABELS));
         $poskoId = QueryInput::uuid($request, 'posko_id');
         $items = $load->attempt('items', fn () => P0Item::query()
-            ->with(['session.shiftInstance', 'posko', 'penyulang', 'workOrder.escalations.childWorkOrder.fieldTeam', 'replacement:id,code,replaces_p0_item_id'])
+            ->with(array_merge(['session.shiftInstance', 'posko', 'penyulang', 'workOrder.escalations.childWorkOrder.fieldTeam', 'replacement:id,code,replaces_p0_item_id'], self::fieldRelations()))
             ->when($poskoId !== '', fn ($q) => $q->where('posko_id', $poskoId))
             ->latest()
             ->limit(self::LIMIT)
@@ -40,6 +42,8 @@ class P0Controller extends Controller
         return view('admin.p0.index', [
             'items' => $stage === '' ? $items : $items->filter(fn (P0Item $item) => $item->stage() === $stage)->values(),
             'counts' => $items->countBy(fn (P0Item $item) => $item->stage())->all(),
+            // P0 aktif yang shift kerjanya sudah lewat: tidak dipindah otomatis, TL Teknik memutuskan.
+            'overdue' => $items->filter(fn (P0Item $item) => $item->isOverdue())->values(),
             'filters' => ['stage' => $stage, 'posko_id' => $poskoId],
             'stageOptions' => P0Item::STAGE_LABELS,
             'poskoOptions' => $load->attempt('poskos', fn () => Posko::query()->where('is_active', true)->orderBy('nama_posko')->pluck('nama_posko', 'id')->all(), []),
@@ -51,12 +55,14 @@ class P0Controller extends Controller
 
     public function show(P0Item $p0Item, ShiftService $shifts, PoskoWorkOrderCrewReview $crewReview): View
     {
-        $p0Item->load(['session.shiftInstance', 'session.posko', 'posko', 'penyulang', 'workOrder.escalations.childWorkOrder.fieldTeam', 'replaces', 'replacement', 'createdBy:id,name,username', 'reviewedBy:id,name,username']);
+        $p0Item->load(array_merge(['session.shiftInstance', 'session.posko', 'posko', 'penyulang', 'workOrder.escalations.childWorkOrder.fieldTeam', 'workOrder.statusLogs.actor', 'replaces', 'replacement', 'createdBy:id,name,username', 'reviewedBy:id,name,username'], self::fieldRelations()));
+        $current = $shifts->instanceAt();
 
         return view('admin.p0.show', [
             'crewAudit' => $p0Item->workOrder ? $crewReview->forWorkOrder($p0Item->workOrder) : null,
             'item' => $p0Item,
-            'schedule' => $this->defaultSchedule($p0Item->session, $shifts),
+            // P0 lapangan dari WO harian tidak punya sesi PASILA.
+            'schedule' => $p0Item->session ? $this->defaultSchedule($p0Item->session, $shifts) : ['work_date' => $current['operational_date'], 'shift_code' => $current['code']],
             'shiftOptions' => $this->shiftOptions($shifts),
         ]);
     }
@@ -78,7 +84,7 @@ class P0Controller extends Controller
         $data = $request->validate(['review_note' => ['required', 'string', 'max:1000']]);
         $item = $p0->reject($p0Item, $request->user(), $data['review_note']);
 
-        return redirect()->route('admin.p0.show', $item)->with('flash', "Usulan {$item->code} ditolak. Buat P0 manual pengganti dari sesi PASILA yang sama.");
+        return redirect()->route('admin.p0.show', $item)->with('flash', "Usulan {$item->code} ditolak. Tidak ada kewajiban P0 pengganti; P0 manual tetap dapat dibuat bila diperlukan.");
     }
 
     public function store(Request $request, PasilaSession $pasilaSession, P0Service $p0, ShiftService $shifts): RedirectResponse
@@ -120,6 +126,18 @@ class P0Controller extends Controller
         $current = $shifts->instanceAt();
 
         return ['work_date' => $current['operational_date'], 'shift_code' => $current['code']];
+    }
+
+    /**
+     * Relasi WP-03; hanya dimuat bila skema sudah dimigrasikan (mode legacy tetap aman).
+     *
+     * @return array<int, string>
+     */
+    public static function fieldRelations(): array
+    {
+        return FieldWorkflowSchema::ready()
+            ? ['sourceWorkOrder:id,code,status,work_type', 'fieldTeam:id,name', 'finding.followUpWorkOrder', 'finding.validatedBy:id,name,username', 'finding.media', 'sourceFinding:id,code']
+            : [];
     }
 
     /**

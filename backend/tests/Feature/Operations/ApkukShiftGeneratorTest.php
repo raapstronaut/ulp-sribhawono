@@ -486,7 +486,7 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
         $page = $this->actingAs($this->admin)->get(route('admin.shift-quota.index', ['operational_date' => self::DATE, 'shift_code' => self::SHIFT]))->assertOk();
         $row = $page->viewData('rows')->firstWhere('posko.nama_posko', 'PUGUNG');
         $this->assertSame([7, 5, 2, 0, 0], [$row['total'], $row['manual']->count(), $row['generated']->count(), $row['overload'], $row['allocation_drift']]);
-        $page->assertSee('Saat generate: limpahan 0 + lain 0 + dibuat 2 = 2');
+        $page->assertSee('Saat generate: pindahan reschedule 0 + lain 0 + dibuat 2 = 2');
 
         $preview = $this->summaryFor($this->preview(), 'PUGUNG');
         $this->assertSame([ApkukShiftGenerator::POSKO_ALREADY_GENERATED, 2, 4, 7], [$preview['status'], $preview['total'], $preview['shortfall'], $preview['current_total']]);
@@ -518,7 +518,7 @@ class ApkukShiftGeneratorTest extends OperationsTestCase
         $page = $this->actingAs($this->admin)->get(route('admin.shift-quota.index', ['operational_date' => self::DATE, 'shift_code' => self::SHIFT]))->assertOk();
         $pugung = $page->viewData('rows')->firstWhere('posko.nama_posko', 'PUGUNG');
         $this->assertSame([10, 9, 3, true, 1], [$pugung['total'], $pugung['carry_over']->count(), $pugung['overload'], $pugung['overload_from_carry_over'], $pugung['allocation_drift']]);
-        $page->assertSee('WO manual dan limpahan dapat sah');
+        $page->assertSee('WO manual dan pindahan reschedule dapat sah');
     }
 
     public function test_admin_schedule_edit_can_move_manual_apkuk_work_order_into_full_shift(): void

@@ -17,7 +17,7 @@
 @endphp
 <div class="mx-auto max-w-7xl space-y-4 pb-8">
     <x-admin.page-header section="Kontrol" title="Review & Validasi" state="live"
-        description="Tinjau laporan, reschedule, limpahan, dan temuan inspeksi. Semua keputusan Admin dicatat dalam audit." />
+        description="Tinjau laporan (termasuk hasil P0 POSKO), reschedule, limpahan UTAMA/INDEPENDEN, temuan inspeksi, dan temuan lapangan POSKO. Semua keputusan dicatat dalam audit." />
 
     {{-- Satu antrean per halaman: angka pada tab adalah total global, bukan total setelah filter. --}}
     <nav aria-label="Kategori antrean review" class="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm">
@@ -32,6 +32,7 @@
                     'reports' => 'Laporan',
                     'reschedules' => 'Reschedule',
                     'escalations' => 'Limpahan',
+                    'field_findings' => 'Temuan lapangan POSKO',
                     default => 'Temuan inspeksi',
                 } }}</span>
                 <span class="rounded-md px-1.5 py-0.5 tabular-nums {{ $selected ? 'bg-white/20 text-white' : (($total ?? 0) > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600') }}">{{ $total === null ? '—' : number_format($total, 0, ',', '.') }}</span>
@@ -148,7 +149,7 @@
 
     @if ($show['escalations'])
         <div @if ($activeCategory !== 'escalations') hidden @endif>
-        <x-admin.panel flush title="Permintaan limpahan" description="ACC membuat child WO dan menutup WO sumber sebagai Selesai Diteruskan; Tolak tidak membuat WO baru.">
+        <x-admin.panel flush title="Permintaan limpahan" description="UTAMA: ACC membuat child WO dan menutup WO sumber sebagai Selesai Diteruskan (bukan penyelesaian fisik). INDEPENDEN: ACC membuat WO tindak lanjut; WO induk tetap berjalan. Tolak tidak membuat WO baru.">
             @if ($load->failed('escalations'))
                 <x-admin.error-state />
             @elseif ($escalations->isEmpty())
@@ -161,12 +162,24 @@
                             <div class="text-sm lg:col-span-1">
                                 <a href="{{ route('admin.work-orders.show', $wo) }}" class="font-bold text-blue-700 hover:text-blue-900">{{ $wo->code }}</a>
                                 <span class="ml-1 text-xs text-slate-500">{{ $wo->teamLabel() }} · {{ $wo->status->label() }}</span>
+                                @if ($schemaReady)
+                                    <x-admin.status-badge :tone="$escalation->escalation_kind === \App\Models\WorkEscalation::KIND_INDEPENDEN ? 'blue' : ($escalation->escalation_kind ? 'violet' : 'amber')" data-escalation-kind="{{ $escalation->escalation_kind ?? 'LEGACY' }}">{{ $escalation->kindLabel() }}</x-admin.status-badge>
+                                @endif
                                 <p class="mt-1 text-xs">Ke <strong>{{ $escalation->target_team_type }} · {{ \App\Models\WorkOrder::WORK_TYPE_LABELS[$escalation->target_work_type] ?? $escalation->target_work_type }}</strong></p>
                                 <p class="mt-1 text-xs text-slate-600"><strong>{{ $escalationReasons[$escalation->reason_code] ?? $escalation->reason_code }}</strong> — {{ $escalation->note }}</p>
                                 <p class="mt-1 text-[11px] text-slate-500">Diajukan {{ $escalation->requestedByTeam?->name ?? $escalation->requestedBy?->displayName() }} · {{ $fmt($escalation->created_at) }}</p>
                             </div>
-                            <form method="POST" action="{{ route('admin.reviews.escalations.approve', $escalation) }}" class="grid grid-cols-2 gap-2 lg:col-span-1" data-confirm="Setujui limpahan {{ $wo->code }}? Child WO dibuat dan WO sumber ditutup sebagai Selesai Diteruskan.">
+                            <form method="POST" action="{{ route('admin.reviews.escalations.approve', $escalation) }}" class="grid grid-cols-2 gap-2 lg:col-span-1" data-confirm="Setujui limpahan {{ $wo->code }}? {{ $escalation->escalation_kind === \App\Models\WorkEscalation::KIND_INDEPENDEN ? 'WO tindak lanjut dibuat; WO induk tidak berubah.' : 'Child WO dibuat dan WO sumber ditutup sebagai Selesai Diteruskan (UTAMA).' }}">
                                 @csrf
+                                @if (\App\Support\FieldWorkflowSchema::fieldP0Enabled() && $escalation->escalation_kind === null)
+                                    <label class="col-span-2 text-[11px] font-semibold text-amber-800">Jenis limpahan (wajib dipilih; limpahan lama tidak ditebak)
+                                        <select name="escalation_kind" required class="mt-1 w-full rounded-lg border border-amber-300 px-2 py-1.5 text-xs">
+                                            <option value="">Pilih jenis</option>
+                                            <option value="UTAMA">UTAMA — pekerjaan induk diteruskan (induk Selesai Diteruskan)</option>
+                                            <option value="INDEPENDEN">INDEPENDEN — temuan terpisah, induk tetap berjalan</option>
+                                        </select>
+                                    </label>
+                                @endif
                                 <label class="col-span-2 text-[11px] font-semibold text-slate-600">Tim pelaksana child WO
                                     <select name="field_team_id" class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
                                         <option value="">Semua tim {{ $escalation->target_team_type }}</option>
@@ -220,6 +233,70 @@
                     @endforeach
                 </x-admin.table>
                 <x-admin.pagination :paginator="$findings" label="temuan" />
+            @endif
+        </x-admin.panel>
+        </div>
+    @endif
+
+    @if ($show['field_findings'])
+        <div @if ($activeCategory !== 'field_findings') hidden @endif>
+        <x-admin.panel flush title="Temuan lapangan POSKO (P0 tidak tuntas)" description="P0 yang tidak dapat dituntaskan POSKO. Riwayat dan foto parsial tetap tersimpan. TL Teknik memilih tindak lanjut POSKO (P0 baru), ROW, atau HARSUS, atau menolak dengan alasan.">
+            @if (! $schemaReady)
+                <p class="px-4 py-5 text-sm text-slate-500" data-field-findings-unavailable>Belum tersedia: migrasi WP-03 belum diterapkan pada database ini.</p>
+            @elseif ($load->failed('field_findings'))
+                <x-admin.error-state />
+            @elseif ($fieldFindings === null || $fieldFindings->isEmpty())
+                <p class="px-4 py-5 text-sm text-slate-500">Tidak ada temuan lapangan yang menunggu validasi.</p>
+            @else
+                <div class="divide-y divide-slate-100">
+                    @foreach ($fieldFindings as $ff)
+                        <article class="grid grid-cols-1 gap-4 p-4 lg:grid-cols-3" data-field-finding="{{ $ff->code }}">
+                            <div class="text-sm">
+                                <p class="font-bold text-slate-900">{{ $ff->code }}</p>
+                                <p class="mt-1 text-xs text-slate-600">{{ $ff->posko?->nama_posko }} · {{ $ff->section_name ?? '-' }} ({{ $ff->penyulang?->kode_penyulang ?? '-' }}) · {{ $ff->operational_date?->format('d/m/Y') }} Shift {{ $ff->shift_code }}</p>
+                                <p class="mt-1 text-xs">P0 <a href="{{ $ff->p0Item ? route('admin.p0.show', $ff->p0Item) : '#' }}" class="font-semibold text-blue-600 hover:underline">{{ $ff->p0Item?->code }}</a>
+                                    · sumber {{ $ff->session ? 'PASILA '.$ff->session->code : ($ff->originWorkOrder ? 'WO harian '.$ff->originWorkOrder->code : '-') }}</p>
+                                <p class="mt-1 text-xs text-slate-700"><strong>Alasan:</strong> {{ $ff->reason }}</p>
+                                <p class="mt-1 text-[11px] text-slate-500">{{ $ff->fieldTeam?->name ?? '-' }} · {{ $fmt($ff->occurred_at) }} · {{ $ff->media->count() }} foto parsial · GPS {{ $ff->latitude !== null ? $ff->latitude.', '.$ff->longitude : '-' }}</p>
+                            </div>
+                            <form method="POST" action="{{ route('admin.reviews.field-findings.approve', $ff) }}" class="grid grid-cols-2 gap-2" data-confirm="Validasi temuan {{ $ff->code }} dan buat satu WO tindak lanjut?">
+                                @csrf
+                                <label class="text-[11px] font-semibold text-slate-600">Tindak lanjut
+                                    <select name="team_type" required class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                                        <option value="POSKO">POSKO (P0 baru)</option>
+                                        <option value="ROW">ROW</option>
+                                        <option value="HARSUS">HARSUS</option>
+                                    </select>
+                                </label>
+                                <label class="text-[11px] font-semibold text-slate-600">Jenis (ROW/HARSUS)
+                                    <select name="work_type" class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                                        <option value="">—</option>
+                                        @foreach ([\App\Models\WorkOrder::TEAM_ROW, \App\Models\WorkOrder::TEAM_HARSUS] as $teamKey)
+                                            @foreach (\App\Models\WorkOrder::WORK_TYPES_BY_TEAM[$teamKey] ?? [] as $type)
+                                                <option value="{{ $type }}">{{ $teamKey }} · {{ \App\Models\WorkOrder::WORK_TYPE_LABELS[$type] ?? $type }}</option>
+                                            @endforeach
+                                        @endforeach
+                                    </select>
+                                </label>
+                                <label class="text-[11px] font-semibold text-slate-600">Tanggal kerja<input type="date" name="work_date" value="{{ $today }}" required class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"></label>
+                                <label class="text-[11px] font-semibold text-slate-600">Shift (POSKO)
+                                    <select name="shift_code" class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs">
+                                        <option value="">—</option><option value="A">A</option><option value="B">B</option><option value="C">C</option>
+                                    </select>
+                                </label>
+                                <label class="col-span-2 text-[11px] font-semibold text-slate-600">Target selesai (ROW/HARSUS)<input type="date" name="due_date" value="{{ $today }}" class="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"></label>
+                                <input type="text" name="review_note" maxlength="1000" placeholder="Catatan validasi (opsional)" class="col-span-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs">
+                                <x-admin.button variant="success" size="sm" class="col-span-2">Validasi — buat tindak lanjut</x-admin.button>
+                            </form>
+                            <form method="POST" action="{{ route('admin.reviews.field-findings.reject', $ff) }}" class="space-y-2">
+                                @csrf
+                                <input type="text" name="review_note" required minlength="5" maxlength="1000" placeholder="Alasan penolakan (wajib)" class="w-full rounded-lg border border-slate-300 px-3 py-1.5 text-xs">
+                                <x-admin.button variant="danger" size="sm" class="w-full">Tolak temuan</x-admin.button>
+                            </form>
+                        </article>
+                    @endforeach
+                </div>
+                <x-admin.pagination :paginator="$fieldFindings" label="temuan" />
             @endif
         </x-admin.panel>
         </div>

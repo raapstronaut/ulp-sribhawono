@@ -47,7 +47,7 @@
             </div>
         </div>
         <div class="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-blue-100 pt-2 text-xs text-slate-600">
-            <span><strong>{{ $rows->count() }} POSKO</strong> · Patokan <strong>{{ $rows->count() * $target }} WO otomatis</strong> · Total di atas patokan <strong>{{ $totals['overload'] }} WO</strong> (tambahan manual/limpahan dapat sah)</span>
+            <span><strong>{{ $rows->count() }} POSKO</strong> · Patokan <strong>{{ $rows->count() * $target }} WO otomatis</strong> · Total di atas patokan <strong>{{ $totals['overload'] }} WO</strong> (tambahan manual Admin/WO pindahan reschedule dapat sah)</span>
             <span class="font-semibold {{ $blockedReason ? 'text-amber-800' : 'text-blue-700' }}">Generator otomatis nonaktif di tampilan Web Admin: sumber INSPEKSI belum tersedia · Backend: {{ $blockedReason ?: 'jalur legacy masih ada, jangan digunakan' }}</span>
         </div>
     </section>
@@ -83,7 +83,7 @@
         <div class="rounded-xl border border-slate-300 bg-white px-4 py-3 shadow-sm">
             <div class="text-[10px] font-bold uppercase text-slate-700">4 · WO diterbitkan</div>
             <div class="mt-1 text-2xl font-black text-slate-900">{{ $rows->sum('total') }}</div>
-            <p class="mt-1 text-[11px] text-slate-500">WO nyata pada shift ini (manual Admin, limpahan, atau generator).</p>
+            <p class="mt-1 text-[11px] text-slate-500">WO nyata pada shift ini (manual Admin, pindahan reschedule, atau generator).</p>
         </div>
     </section>
 
@@ -110,19 +110,19 @@
             <x-admin.stat-card label="Patokan otomatis" :value="$rows->count() * $target" hint="Semua POSKO aktif pada shift ini" />
             <x-admin.stat-card label="WO terjadwal" :value="$rows->sum('total')" hint="WO nyata, tidak termasuk simulasi" tone="blue" />
             <x-admin.stat-card label="Sisa slot ke patokan" :value="$totals['open']" hint="Patokan dikurangi WO nyata; tidak diisi otomatis" tone="amber" />
-            <x-admin.stat-card label="WO limpahan sah" :value="$totals['carry']" hint="Reschedule yang disetujui" />
+            <x-admin.stat-card label="WO pindahan reschedule" :value="$totals['carry']" hint="Reschedule berlaku langsung ke shift ini; bukan limpahan antar-tim" />
             <x-admin.stat-card label="WO manual Admin" :value="$totals['manual']" hint="Diterbitkan Admin, bukan generator" />
             <x-admin.stat-card label="WO dari generator" :value="$totals['generated']" hint="Sudah tersimpan, bukan pratinjau" tone="blue" />
         </div>
     </section>
 
-    <x-admin.panel flush title="Pencapaian kuota per POSKO" description="WO nyata, bukan simulasi. Enam adalah patokan otomatis, bukan batas total. Tambahan manual Admin maupun limpahan sah dapat membuat total di atas enam. Alokasi generator lama masih historis.">
+    <x-admin.panel flush title="Pencapaian kuota per POSKO" description="WO nyata, bukan simulasi. Enam adalah patokan otomatis, bukan batas total. Tambahan manual Admin maupun WO pindahan reschedule dapat membuat total di atas enam. Limpahan antar-tim (ROW/HARSUS) dan P0 tidak dihitung di sini. Alokasi generator lama masih historis.">
         @if ($load->failed('scheduled') || $load->failed('poskos'))
             <x-admin.error-state />
         @else
             <x-admin.table>
                 <x-slot:head>
-                    <th class="px-4 py-3">Posko</th><th class="px-4 py-3 text-right">Target</th><th class="px-4 py-3 text-right">Limpahan</th><th class="px-4 py-3 text-right">Manual Admin</th><th class="px-4 py-3 text-right">Generator</th><th class="px-4 py-3">Terisi / target</th><th class="px-4 py-3 text-right">Sisa slot</th><th class="px-4 py-3 text-right">Di atas patokan</th><th class="px-4 py-3">Mengapa belum {{ $target }}?</th><th class="px-4 py-3">Alokasi generate</th>
+                    <th class="px-4 py-3">Posko</th><th class="px-4 py-3 text-right">Target</th><th class="px-4 py-3 text-right">Pindahan reschedule</th><th class="px-4 py-3 text-right">Manual Admin</th><th class="px-4 py-3 text-right">Generator</th><th class="px-4 py-3">Terisi / target</th><th class="px-4 py-3 text-right">Sisa slot</th><th class="px-4 py-3 text-right">Di atas patokan</th><th class="px-4 py-3">Mengapa belum {{ $target }}?</th><th class="px-4 py-3">Alokasi generate</th>
                 </x-slot:head>
                 @foreach ($rows as $row)
                     <tr class="hover:bg-slate-50" data-posko="{{ $row['posko']->nama_posko }}">
@@ -143,7 +143,7 @@
                         <td class="px-4 py-3 text-right text-xs">
                             @if ($row['overload'])
                                 <span class="font-semibold">{{ $row['overload'] }}</span>
-                                <div class="text-slate-500" data-overload-source="allowed">Di atas patokan; WO manual dan limpahan dapat sah</div>
+                                <div class="text-slate-500" data-overload-source="allowed">Di atas patokan; WO manual dan pindahan reschedule dapat sah</div>
                             @else
                                 —
                             @endif
@@ -152,7 +152,7 @@
                         <td class="px-4 py-3 text-xs">
                             @if ($row['allocation'])
                                 Eksekusi #{{ $row['allocation']->generation_run_id }} · {{ $fmt($row['allocation']->generated_at) }}
-                                <div class="text-slate-500" data-allocation-frozen>Saat generate: limpahan {{ $row['allocation']->carry_over_count }} + lain {{ $row['allocation']->existing_count }} + dibuat {{ $row['allocation']->generated_count }} = {{ $row['allocation']->total_count }}</div>
+                                <div class="text-slate-500" data-allocation-frozen>Saat generate: pindahan reschedule {{ $row['allocation']->carry_over_count }} + lain {{ $row['allocation']->existing_count }} + dibuat {{ $row['allocation']->generated_count }} = {{ $row['allocation']->total_count }}</div>
                                 @if ($row['allocation']->shortfall_count > 0)<div class="text-amber-700">Kekurangan kandidat {{ $row['allocation']->shortfall_count }} (tidak diisi ulang otomatis)</div>@endif
                                 @if ($row['allocation_drift'])
                                     <div class="text-blue-700" data-allocation-drift="{{ $row['allocation_drift'] }}">Berubah setelah generate: slot rutin kini {{ $row['routine_total'] }} ({{ $row['allocation_drift'] > 0 ? '+' : '' }}{{ $row['allocation_drift'] }})</div>

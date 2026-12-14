@@ -7,8 +7,15 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * Permintaan limpahan pekerjaan lintas tim. WO sumber tidak dihapus atau dipindah;
- * ACC Admin membuat child WO dan menandai sumber SELESAI_DITERUSKAN.
+ * Permintaan limpahan pekerjaan lintas tim. WO sumber tidak dihapus atau dipindah.
+ *
+ * escalation_kind (WP-03):
+ * - UTAMA: pekerjaan utama tidak dapat diselesaikan tim asal. ACC membuat child WO dan, dalam
+ *   transaksi yang sama, menandai sumber SELESAI_DITERUSKAN (bukan penyelesaian fisik).
+ * - INDEPENDEN: temuan tambahan yang berdiri sendiri. ACC membuat child WO yang merujuk ke temuan;
+ *   status WO asal tidak berubah.
+ * - NULL: limpahan legacy. Klasifikasinya tidak ditebak; yang sudah disetujui dahulu dibaca dengan
+ *   perilaku lama (sumber SELESAI_DITERUSKAN), yang masih menunggu wajib diklasifikasi Admin saat ACC.
  */
 class WorkEscalation extends Model
 {
@@ -19,6 +26,17 @@ class WorkEscalation extends Model
     public const STATUS_DISETUJUI = 'DISETUJUI';
 
     public const STATUS_DITOLAK = 'DITOLAK';
+
+    public const KIND_UTAMA = 'UTAMA';
+
+    public const KIND_INDEPENDEN = 'INDEPENDEN';
+
+    public const KINDS = [self::KIND_UTAMA, self::KIND_INDEPENDEN];
+
+    public const KIND_LABELS = [
+        self::KIND_UTAMA => 'Limpahan pekerjaan utama',
+        self::KIND_INDEPENDEN => 'Temuan tambahan independen',
+    ];
 
     public const STATUS_LABELS = [
         self::STATUS_MENUNGGU_ACC => 'Menunggu ACC',
@@ -40,6 +58,10 @@ class WorkEscalation extends Model
         'review_note',
         'child_work_order_id',
         'client_request_id',
+        'escalation_kind',
+        'latitude',
+        'longitude',
+        'asset_label',
     ];
 
     protected function casts(): array
@@ -72,6 +94,18 @@ class WorkEscalation extends Model
     public function reviewedBy(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reviewed_by_user_id');
+    }
+
+    public function kindLabel(): string
+    {
+        return $this->escalation_kind === null
+            ? 'Legacy (belum diklasifikasi)'
+            : (self::KIND_LABELS[$this->escalation_kind] ?? $this->escalation_kind);
+    }
+
+    public function isIndependent(): bool
+    {
+        return $this->escalation_kind === self::KIND_INDEPENDEN;
     }
 
     public function statusLabel(): string

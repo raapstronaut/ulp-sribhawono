@@ -107,6 +107,7 @@ class WorkOrderActionController extends Controller
             'target' => ['required', 'string', 'max:80'],
             'reason_code' => ['required', 'string', 'max:80'],
             'note' => ['required', 'string', 'min:5', 'max:2000'],
+            'escalation_kind' => ['nullable', 'string', 'max:16'],
         ]);
         [$teamType, $workType] = array_pad(explode('|', $data['target'], 2), 2, '');
 
@@ -115,6 +116,7 @@ class WorkOrderActionController extends Controller
             'target_work_type' => $workType,
             'reason_code' => $data['reason_code'],
             'note' => $data['note'],
+            'escalation_kind' => $data['escalation_kind'] ?? null,
         ]);
 
         return redirect()->route('admin.work-orders.show', $workOrder)->with('flash', 'Permintaan limpahan dibuat dan menunggu ACC di Review & Validasi.');

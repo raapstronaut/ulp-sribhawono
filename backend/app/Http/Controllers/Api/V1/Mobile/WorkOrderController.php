@@ -4,6 +4,8 @@ namespace App\Http\Controllers\Api\V1\Mobile;
 
 use App\Enums\WorkOrderStatus;
 use App\Http\Controllers\Controller;
+use App\Models\P0Item;
+use App\Models\WorkEscalation;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderIssue;
 use App\Models\WorkOrderMedia;
@@ -14,6 +16,7 @@ use App\Services\Work\MediaStore;
 use App\Services\Work\PoskoWorkOrderCrewReview;
 use App\Services\Work\WorkOrderExecutionService;
 use App\Support\ClientRequestId;
+use App\Support\FieldWorkflowSchema;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -276,11 +279,48 @@ class WorkOrderController extends Controller
             'target_work_type' => ['required', 'string', 'max:40'],
             'reason_code' => ['required', 'string', 'max:80'],
             'note' => ['required', 'string', 'min:5', 'max:2000'],
+            // WP-03 (aditif, opsional): tanpa escalation_kind perilaku lama berlaku.
+            'escalation_kind' => ['nullable', 'string', Rule::in(WorkEscalation::KINDS)],
+            'latitude' => ['nullable', 'numeric', 'between:-90,90'],
+            'longitude' => ['nullable', 'numeric', 'between:-180,180'],
+            'asset_label' => ['nullable', 'string', 'max:160'],
         ]);
 
         $escalation = $this->execution->requestEscalation($wo, FieldActor::mobile($request->user()), $data);
 
-        return $this->respond(['escalation_id' => $escalation->getKey(), 'status' => $escalation->status], 201, $escalation->wasRecentlyCreated);
+        return $this->respond($this->escalationData($escalation), 201, $escalation->wasRecentlyCreated);
+    }
+
+    /**
+     * Rekonsiliasi limpahan setelah timeout. 404 = belum ada yang ter-commit dengan kunci ini pada WO ini.
+     * DITERIMA bukan berarti disetujui: status MENUNGGU_ACC sampai TL Teknik memutuskan.
+     */
+    public function escalationByClientRequestId(Request $request, string $workOrder, string $clientRequestId): JsonResponse
+    {
+        $wo = $this->scoped($request, $workOrder);
+        $key = ClientRequestId::fromPath($clientRequestId);
+        $escalation = WorkEscalation::query()
+            ->where('source_work_order_id', $wo->getKey())
+            ->where('client_request_id', $key)
+            ->first();
+        abort_if($escalation === null, 404, 'Limpahan dengan client_request_id ini tidak ditemukan pada WO ini.');
+
+        return $this->respond(['client_request_id' => $key, 'submission_status' => 'DITERIMA'] + $this->escalationData($escalation));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function escalationData(WorkEscalation $escalation): array
+    {
+        return [
+            'escalation_id' => $escalation->getKey(),
+            'status' => $escalation->status,
+            'escalation_kind' => FieldWorkflowSchema::ready() ? $escalation->escalation_kind : null,
+            'target_team_type' => $escalation->target_team_type,
+            'target_work_type' => $escalation->target_work_type,
+            'child_work_order_id' => $escalation->child_work_order_id,
+        ];
     }
 
     public function issue(Request $request, string $workOrder): JsonResponse
@@ -357,11 +397,15 @@ class WorkOrderController extends Controller
                 ? [
                     'id' => $p0->getKey(),
                     'code' => $p0->code,
-                    'pasila_session_code' => $p0->session->code,
+                    // null untuk P0 lapangan dari WO harian (tanpa sesi PASILA; WP-03).
+                    'pasila_session_code' => $p0->session?->code,
                     'pasila_session_id' => $p0->pasila_session_id,
                     'source_type' => $p0->source_type,
+                    'source_work_order_id' => $p0->source_work_order_id,
                     'description' => $p0->description,
-                    'stage' => $p0->stage(),
+                    // Nilai baru MENJADI_TEMUAN hanya di monitoring_stage; `stage` tetap nilai lama.
+                    'stage' => ($stage = $p0->stage()) === P0Item::STAGE_MENJADI_TEMUAN ? P0Item::STAGE_SELESAI_DITERUSKAN : $stage,
+                    'monitoring_stage' => $stage,
                     'section' => $p0->section_name,
                 ]
                 : null,
@@ -383,8 +427,7 @@ class WorkOrderController extends Controller
                 'occurred_at' => $r->occurred_at?->toIso8601String(),
                 'personnel' => $r->personnel->pluck('personnel_name')->all(),
                 'photos' => $r->media
-                    ->filter(fn (WorkOrderMedia $photo) =>
-                        $photo->work_order_id === $wo->getKey())
+                    ->filter(fn (WorkOrderMedia $photo) => $photo->work_order_id === $wo->getKey())
                     ->sortBy('id')
                     ->values()
                     ->map(fn (WorkOrderMedia $photo) => [

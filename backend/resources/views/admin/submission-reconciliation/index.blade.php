@@ -13,7 +13,7 @@
         section="Pengaturan & Admin"
         title="Rekonsiliasi Kiriman"
         state="live"
-        description="Cari client_request_id kiriman HP yang statusnya tidak pasti: INSPEKSI, laporan WO (APKUK, ROW, HARSUS, P0), dan temuan PASILA. Halaman ini hanya membaca data."
+        description="Cari client_request_id kiriman HP yang statusnya tidak pasti: INSPEKSI, laporan WO (APKUK, ROW, HARSUS, P0), temuan PASILA, permintaan limpahan, serta P0 lapangan dan temuan P0 tidak tuntas (bila migrasi WP-03 diterapkan). Diterima tidak berarti sudah diverifikasi. Halaman ini hanya membaca data."
     />
 
     <x-admin.notice tone="info" title="Cara membaca hasil.">
@@ -33,7 +33,7 @@
     @if ($results !== null)
         @if ($results === [])
             <x-admin.notice tone="warning" title="Tidak ditemukan.">
-                Belum ada kiriman INSPEKSI, laporan WO, atau temuan PASILA dengan client_request_id <span class="font-mono">{{ $key }}</span> pada saat pencarian ini.
+                Belum ada kiriman INSPEKSI, laporan WO, temuan PASILA, limpahan, atau P0 lapangan dengan client_request_id <span class="font-mono">{{ $key }}</span> pada saat pencarian ini.
                 Ini <strong>bukan bukti</strong> kiriman gagal: permintaan bisa masih diproses, belum tiba, atau memakai kunci berbeda.
                 Admin juga tidak dapat menjamin permintaan lama tidak akan tercatat kemudian. Jangan meminta petugas mengirim ulang dengan kunci baru hanya berdasarkan hasil ini;
                 minta HP mengulang kiriman dengan kunci dan isi yang sama, lalu cari lagi.

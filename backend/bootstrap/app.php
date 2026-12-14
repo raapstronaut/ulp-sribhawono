@@ -3,6 +3,7 @@
 use App\Http\Middleware\EnsureActiveAdmin;
 use App\Http\Middleware\EnsureFieldAccount;
 use App\Http\Middleware\TrustConfiguredProxies;
+use App\Services\Pasila\FieldP0AccessDenied;
 use App\Services\Work\WorkflowConflictException;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -45,6 +46,19 @@ return Application::configure(basePath: dirname(__DIR__))
                     'message' => $e->getMessage(),
                     'errors' => ['workflow' => [$e->getMessage()]],
                 ], 409);
+            }
+
+            return back()->withInput()->withErrors(['workflow' => $e->getMessage()]);
+        });
+
+        // P0 lapangan (WP-03): kewenangan atau flag rollout belum aktif → 403 dengan kode mesin.
+        $exceptions->dontReport(FieldP0AccessDenied::class);
+        $exceptions->render(function (FieldP0AccessDenied $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['code' => [$e->errorCode]],
+                ], 403);
             }
 
             return back()->withInput()->withErrors(['workflow' => $e->getMessage()]);

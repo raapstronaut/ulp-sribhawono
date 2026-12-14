@@ -14,9 +14,11 @@ class WorkOrderMedia extends Model
     use HasUuids;
 
     public const PHOTO_BEFORE = 'BEFORE';
+
     public const PHOTO_AFTER = 'AFTER';
 
     public const SOURCE_CAMERA = 'CAMERA';
+
     public const SOURCE_GALLERY = 'GALLERY';
 
     protected $table = 'work_order_media';
@@ -36,6 +38,7 @@ class WorkOrderMedia extends Model
         'longitude',
         'gps_accuracy_m',
         'uploaded_at',
+        'field_finding_id',
     ];
 
     protected function casts(): array

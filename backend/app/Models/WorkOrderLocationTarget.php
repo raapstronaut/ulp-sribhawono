@@ -24,12 +24,16 @@ class WorkOrderLocationTarget extends Model
 
     public const TYPE_PASILA = 'PASILA';
 
+    /** Titik yang dilaporkan petugas untuk P0 lapangan, temuan lapangan, atau temuan independen. */
+    public const TYPE_TEMUAN_LAPANGAN = 'TEMUAN_LAPANGAN';
+
     public const TYPE_LABELS = [
         self::TYPE_KEYPOINT => 'Aset jaringan (keypoint)',
         self::TYPE_VEGETASI => 'Pohon (ID POHON, VEGETASI_RAW)',
         self::TYPE_WORK_ORDER => 'Lokasi WO asal (limpahan)',
         self::TYPE_INSPEKSI => 'Lokasi temuan inspeksi',
         self::TYPE_PASILA => 'Lokasi temuan PASILA',
+        self::TYPE_TEMUAN_LAPANGAN => 'Titik temuan lapangan POSKO',
     ];
 
     protected $fillable = [

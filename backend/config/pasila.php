@@ -29,4 +29,12 @@ return [
     // Strategi usulan P0 SYSTEM (B3.3). Belum siap: klasifikasi kode temuan dan bobot prioritas resmi
     // belum ada, sehingga tidak ada usulan otomatis; P0 dibuat lewat jalur manual Admin.
     'p0_strategy' => UnavailableP0CandidateStrategy::class,
+
+    // WP-03: P0 lapangan (dibuat petugas POSKO tanpa ACC awal) dan konversi P0 tidak tuntas menjadi
+    // temuan. Rollout guard default MATI: aktifkan hanya setelah migration WP-03 diterapkan, Android
+    // kompatibel (MOBILE_HANDOVER_WP03), dan TL Teknik menyetujui aktivasi. Saat mati, endpoint
+    // mutasi P0 lapangan membalas 403 FIELD_P0_DISABLED; data legacy tetap terbaca.
+    'p0' => [
+        'field_workflow_enabled' => (bool) env('P0_FIELD_WORKFLOW_ENABLED', false),
+    ],
 ];

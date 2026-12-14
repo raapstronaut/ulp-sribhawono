@@ -31,11 +31,12 @@ use Illuminate\Validation\ValidationException;
  * - Setiap P0 terkait sesi PASILA dan sumber masalah yang tercatat: temuan PASILA milik Posko sesi
  *   (sesi itu atau sebelumnya) atau temuan inspeksi yang sudah divalidasi Admin. Section dan Penyulang
  *   diambil dari sumber dan harus terverifikasi milik Posko sesi pada referensi terkini.
- * - Usulan SYSTEM menunggu ACC Admin dan bukan pekerjaan. ACC membuat WO P0; tolak menimbulkan
- *   kewajiban P0 manual pengganti dalam sesi yang sama. P0 manual Admin divalidasi setara.
+ * - Usulan SYSTEM (legacy) menunggu ACC Admin dan bukan pekerjaan. ACC membuat WO P0; penolakan
+ *   TIDAK lagi mewajibkan P0 pengganti (keputusan WP-03). Baris lama yang tercatat WAJIB tetap
+ *   dibaca apa adanya; pengganti manual tetap boleh dibuat secara opsional.
  * - WO P0 dikerjakan POSKO lewat alur WO yang ada (laporan BEFORE/AFTER, GPS, petugas, verifikasi
- *   Admin). P0 merupakan tugas khusus yang diterbitkan Admin bila diperlukan; tidak ada
- *   target jumlah P0 per POSKO per shift. Catatan usulan SYSTEM lama tetap dapat diaudit.
+ *   Admin). Tidak ada target jumlah P0 per POSKO per shift. P0 lapangan yang dibuat petugas
+ *   tanpa ACC awal ditangani FieldP0Service.
  * - Satu sumber hanya boleh punya satu P0 berjalan (active_source_key unik); titik yang sama tidak
  *   boleh punya dua WO P0 aktif (active_target_key). P0 tidak termasuk kuota WO APKUK.
  * - Tidak ada kandidat yang dikarang: tanpa sumber sah, tidak ada P0; tidak dianggap kurang target.
@@ -185,7 +186,8 @@ class P0Service
             $before = $this->state($item);
             $item->forceFill([
                 'approval_status' => P0Item::APPROVAL_DITOLAK,
-                'replacement_status' => P0Item::REPLACEMENT_WAJIB,
+                // WP-03: penolakan tidak menimbulkan kewajiban P0 pengganti.
+                'replacement_status' => P0Item::REPLACEMENT_TIDAK_PERLU,
                 'active_source_key' => null,
                 'reviewed_by_user_id' => $admin->getKey(),
                 'reviewed_at' => now(),
@@ -199,7 +201,7 @@ class P0Service
 
     /**
      * P0 manual Admin (langsung menjadi WO P0), opsional sebagai pengganti usulan SYSTEM yang ditolak
-     * dalam sesi yang sama.
+     * dalam sesi yang sama (tidak wajib sejak WP-03).
      *
      * @param  array{source_type: string, source_id: string, description: string, work_date: string, shift_code: string, replaces_p0_item_id?: ?string}  $input
      */
@@ -213,8 +215,8 @@ class P0Service
             if (filled($input['replaces_p0_item_id'] ?? null)) {
                 $replaced = P0Item::query()->whereKey($input['replaces_p0_item_id'])->lockForUpdate()->first();
                 if ($replaced === null || $replaced->pasila_session_id !== $session->getKey()
-                    || $replaced->approval_status !== P0Item::APPROVAL_DITOLAK || $replaced->replacement_status !== P0Item::REPLACEMENT_WAJIB) {
-                    throw ValidationException::withMessages(['replaces_p0_item_id' => 'P0 pengganti hanya untuk usulan SYSTEM yang ditolak dan belum diganti dalam sesi PASILA yang sama.']);
+                    || $replaced->approval_status !== P0Item::APPROVAL_DITOLAK || $replaced->replacement_status === P0Item::REPLACEMENT_TERPENUHI) {
+                    throw ValidationException::withMessages(['replaces_p0_item_id' => 'P0 pengganti (opsional) hanya untuk usulan SYSTEM yang ditolak dan belum diganti dalam sesi PASILA yang sama.']);
                 }
             }
 
@@ -238,7 +240,8 @@ class P0Service
     }
 
     /**
-     * Ringkasan P0 sesi: bukan kuota wajib. P0 hanya ada jika Admin menerbitkan WO khusus.
+     * Ringkasan P0 sesi: bukan kuota wajib. replacement_open hanya menghitung baris legacy yang
+     * tercatat WAJIB sebelum WP-03 (tidak ada kewajiban baru).
      * Kunci target/fulfilled dipertahankan untuk pembaca snapshot lama (target=0;
      * fulfilled=true berarti tidak ada target yang harus dikejar, BUKAN ada P0 selesai).
      * Pengganti usulan lama yang terlanjur ditolak tetap tercatat sebagai histori.
