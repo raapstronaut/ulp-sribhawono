@@ -9,6 +9,7 @@ use App\Models\PoskoExternalIdentifier;
 use App\Models\SectionPicSourceRow;
 use App\Services\Topology\PoskoIdentityReconciler;
 use App\Services\Topology\PoskoIdentityResolver;
+use App\Support\DataIndependenceSchema;
 use App\Support\PenyulangName;
 use App\Support\PoskoIdentity;
 use Illuminate\Console\Command;
@@ -222,11 +223,17 @@ class SyncCoreTopologyMasters extends Command
             $sortedFeeders = array_keys($validFeedersFound);
             sort($sortedFeeders);
 
+            // WP-07: penyulang yang dikelola TL (managed_internally) tidak ditimpa sinkronisasi transisi.
+            $internal = DataIndependenceSchema::ready()
+                ? Penyulang::query()->where('managed_internally', true)->pluck('kode_penyulang')->flip()->all()
+                : [];
             foreach ($sortedFeeders as $feederName) {
-                $penyulang = Penyulang::query()->updateOrCreate(
-                    ['kode_penyulang' => $feederName],
-                    ['nama_penyulang' => $feederName, 'is_active' => true]
-                );
+                $penyulang = isset($internal[$feederName])
+                    ? Penyulang::query()->where('kode_penyulang', $feederName)->firstOrFail()
+                    : Penyulang::query()->updateOrCreate(
+                        ['kode_penyulang' => $feederName],
+                        ['nama_penyulang' => $feederName, 'is_active' => true]
+                    );
 
                 $penyulangMap[$feederName] = $penyulang;
                 $penyulangsSynced[] = [
@@ -264,6 +271,9 @@ class SyncCoreTopologyMasters extends Command
             // 1. Clean feeder (hanya memiliki baris Posko valid): reconcile exact pivot set with sync().
             // 2. Incomplete feeder (memiliki baris blank/unknown Posko): preserve existing pivots dan attach valid mappings dengan syncWithoutDetaching().
             foreach ($penyulangMap as $feederName => $penyulang) {
+                if (isset($internal[$feederName])) {
+                    continue; // relasi POSKO dikelola TL
+                }
                 $validPoskoIds = array_keys($feederToPoskoIds[$feederName] ?? []);
                 $hasUncertainPosko = isset($feedersWithUncertainPosko[$feederName]);
 

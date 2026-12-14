@@ -1,0 +1,103 @@
+# WP-07 — Pengelolaan Data Mandiri (Independen dari SPS/AppSheet)
+
+Tanggal: 14 Desember 2026. Status: **implementasi lokal di `main`, belum di-push.**
+
+Migrasi WP-07 `2026_12_18_000001_add_data_independence_wp07` **belum diterapkan** ke DB mana pun selain DB uji terisolasi. Penerapan menunggu persetujuan terpisah dari Rafi.
+
+Dokumen ini mencatat keputusan development, **bukan pengesahan PLN**. SPS/AppSheet diposisikan sebagai sumber historis/transisi. Tidak ada data legacy yang dihapus, tidak ada sinkronisasi yang dijalankan, dan tidak ada alias usulan yang diterapkan.
+
+## 1. Status per bagian
+
+| Bagian | Status |
+|---|---|
+| C2 POSKO dan penyulang dikelola TL (tambah, ubah, nonaktif, hapus hanya tanpa riwayat, relasi penyulang–POSKO, audit) | Implemented, Tested. Not activated (migrasi belum diterapkan). |
+| C2 Tim, personel, jadwal shift/rotasi, kode referensi | Sudah ada sebelum WP-07 (Master Data). WP-07 memperluas pemeriksaan "sedang dipakai" ke tabel WP-05/WP-06. |
+| C2 Identitas pohon (`vegetation_trees`) | Implemented, Tested. Baris SPS mentah tidak pernah diubah. |
+| C2 Tiang, gardu, keypoint, aset jaringan | **Pending.** Tetap read-only dari sinkronisasi topologi/aset. Atribut teknis tidak boleh dikarang; butuh sumber data sah dari PLN sebelum dikelola internal. |
+| C3 Review mapping Section–POSKO (pratinjau dampak, setujui/tolak/cabut, riwayat) | Implemented, Tested. Empat alias usulan **tetap USULAN**; 134 kandidat APKUK yang ditahan tetap ditahan. |
+| C4 Kebutuhan APKUK internal tanpa SPS | Implemented (mekanisme WP-04/WP-05), Tested dengan tabel `apkuks` kosong. Tidak ada baris SPS palsu. |
+| C5 Vegetasi internal | Identitas pohon: Implemented. Entri kondisi oleh TL: **Pending** (hanya lewat laporan lapangan WP-05). Tidak ada asumsi jarak aman/DT8/risiko; tidak ada rekomendasi TEBANG/PANGKAS/RABAS otomatis. |
+| C6 Relasi aset | Implemented, Tested. Hanya padanan persis; data tak bertaut ditampilkan sebagai kondisi kualitas data. |
+| C7 Workspace kualitas data dengan scheduler SPS mati | Implemented, Tested. |
+| C8 Ekspor (WO+realisasi, temuan, gangguan, aset, vegetasi, riwayat per tim) | CSV: Implemented, Tested. Excel/PDF: **Pending** (tidak ada library di proyek; tidak menambah dependensi). |
+| API mobile | **Tidak berubah.** Tidak ada `MOBILE_HANDOVER_WP07.md` karena tidak ada kontrak mobile baru. Flutter tidak diubah. |
+
+## 2. Audit sebelum implementasi
+
+- **Tim, personel, kode referensi, jadwal shift** sudah memiliki CRUD di Master Data dengan pemeriksaan "sedang dipakai" dan audit. Pemeriksaan tim diperluas ke `vegetation_observations`, `row_daily_allocations`, `incident_reports`, dan `incident_report_events.actor_team_id` (masing-masing dijaga `Schema::hasTable`). Kode referensi `INCIDENT_CAUSE` ikut dicek.
+- **POSKO dan penyulang** berasal dari sinkronisasi (`topology:sync-core-masters`). Sinkronisasi menimpa nama/status penyulang lewat `updateOrCreate` dan menyamakan pivot POSKO. Inilah alasan kolom `managed_internally`.
+- **Alias section** berasal dari `config/section_aliases.php` (4 entri, semuanya USULAN). Halaman kualitas data lama bersifat read-only.
+- **Pohon** hanya ada sebagai baris mentah `vegetasi_source_rows`; tidak ada identitas internal.
+
+## 3. Desain
+
+### 3.1 Penanda kepemilikan
+
+- `poskos.managed_internally` dan `penyulangs.managed_internally` (boolean, default `false`) menjadi `true` saat TL menyimpan baris lewat Web Admin.
+- `SyncCoreTopologyMasters` **tidak menimpa** penyulang yang `managed_internally` (nama, status aktif, pivot POSKO dilewati). Penyulang lain tetap disinkronkan seperti semula. Bila skema belum ada, perilaku sinkronisasi persis sama dengan sebelum WP-07.
+
+### 3.2 Identitas stabil dan penghapusan aman
+
+- Kode POSKO, kode penyulang, dan ID pohon unik. Kode **tidak dapat diubah** setelah dipakai.
+- Hapus hanya bila tidak ada riwayat (tim, WO, temuan, observasi, gangguan, pivot, dsb.) dan wajib beralasan. Selain itu hanya **nonaktif**.
+- Semua perubahan tercatat di `audit_logs` (CREATED / UPDATED / DEACTIVATED / DELETED, sebelum/sesudah, aktor, alasan).
+
+### 3.3 Keputusan alias (`section_alias_decisions`, append-only)
+
+- Hanya alias yang terdaftar di `config/section_aliases.php` yang dapat diputuskan. Referensi (nomor nota dinas/BA) wajib, minimal 3 karakter.
+- Keputusan: `APPROVED`, `REJECTED`, `REVOKED` (mencabut keputusan terakhir, kembali ke USULAN). Keputusan identik berturut-turut ditolak.
+- Setiap keputusan menyimpan cuplikan pratinjau dampak (`impact`) dari `SectionMappingSimulation` saat diputuskan.
+- `SectionAliasRegistry` menimpa status konfigurasi dengan keputusan DB terakhir: APPROVED → AKTIF (approval dengan sumber DB), REJECTED → TIDAK_SAH.
+- Keputusan alias **tidak memindahkan** WO aktif dan **tidak menjalankan** APKUK apply. Penerapan ke kandidat tetap lewat proses APKUK terpisah yang tidak dijalankan di WP-07.
+
+### 3.4 Kebutuhan APKUK internal (C4)
+
+- Sumber: temuan INSPEKSI tervalidasi (kolam kandidat WP-05), temuan lapangan, dan pembuatan WO manual oleh TL (WP-04). Pencegahan target aktif ganda memakai pemeriksaan yang sudah ada: kolam kandidat menahan target dengan alasan `WO_AKTIF` (`InspectionFullCandidatePool`), dan `ApkukWorkOrderService` mencegah duplikasi lewat penilaian kandidat + unique index. WP-07 tidak menambah generator dan tidak menjalankannya.
+- Uji memastikan kandidat tersedia dengan `apkuks` kosong dan tidak ada baris SPS yang dibuat.
+
+### 3.5 Pohon (`vegetation_trees`)
+
+- `origin = SPS_REF` bila ID pohon sudah ada di `vegetasi_source_rows`, selain itu `INTERNAL`. Baris SPS mentah tidak disentuh.
+- Koordinat harus berpasangan. Penyulang opsional (FK restrict). Tidak ada atribut jarak, spesies baku, atau risiko yang ditebak.
+
+### 3.6 Relasi aset dan kualitas data
+
+- Halaman **Aset** mencari padanan persis berdasarkan `no_tiang`, `keypoint_id`, atau `id_pohon` di WO, temuan, observasi vegetasi, gangguan internal, dan riwayat SPS. Tidak ada tautan spekulatif (fuzzy/jarak).
+- Tab **Kualitas** menampilkan status scheduler SPS (MATI/AKTIF), jumlah riwayat legacy, dan daftar data tak lengkap/tak bertaut (temuan tanpa keypoint maupun koordinat, POSKO aktif tanpa tim, penyulang aktif tanpa POSKO, dsb.). Semua dibaca dari DB lokal; tidak memanggil SPS.
+
+### 3.7 Ekspor
+
+- `/admin/data-internal/ekspor/{dataset}`: `work-orders`, `inspection-findings`, `incidents` (dialihkan ke ekspor WP-06), `assets`, `vegetation`, `team-history`.
+- CSV UTF-8 + BOM, mengikuti filter (`from`, `to`, `field_team_id`, dll.) dan otorisasi Web Admin. Kolom kredensial/token tidak pernah diekspor (diuji).
+
+## 4. Web Admin
+
+Menu baru **Data Internal** (setelah Master Data; juga di workspace Jaringan): tab POSKO, Penyulang, Pohon, Alias Section, Kualitas, Ekspor, plus halaman Aset. Hak akses mengikuti modul admin yang ada; akun lapangan mendapat 403.
+
+## 5. Migrasi
+
+`2026_12_18_000001_add_data_independence_wp07` — **aditif saja**:
+
+- `ALTER TABLE poskos / penyulangs ADD COLUMN managed_internally boolean NOT NULL DEFAULT false` (metadata-only di PostgreSQL ≥ 11; tidak menulis ulang tabel).
+- `CREATE TABLE section_alias_decisions` (uuid PK, FK `decided_by_user_id` → users ON DELETE SET NULL, indeks `(penyulang, alias, created_at)`).
+- `CREATE TABLE vegetation_trees` (uuid PK, unique `id_pohon`, FK `penyulang_id` → penyulangs RESTRICT, FK `created_by_user_id` → users SET NULL, indeks `(penyulang_id, is_active)`).
+
+Bukti:
+
+- PostgreSQL pretend (`--path` khusus WP-07, target `ulp_sribhawono_dev` lokal): 12 statement aditif, tidak ada perubahan pada data atau kolom lama. WP-06 dan WP-07 tetap **Pending** setelah pretend.
+- SQLite in-memory up → down → up lulus; tabel WP-06 dan tabel inti tetap utuh saat rollback.
+
+Rollback: `migrate:rollback --step=1` menghapus kedua tabel baru dan kedua kolom. Risiko: keputusan alias dan identitas pohon yang sudah dibuat ikut hilang. Penanda `managed_internally` hilang sehingga sinkronisasi transisi kembali boleh menimpa penyulang. Ekspor data sebelum rollback.
+
+Perilaku tanpa skema: halaman Data Internal menampilkan peringatan skema belum tersedia; penulisan ditolak (`DATA_INDEPENDENCE_SCHEMA_UNAVAILABLE`, 503 untuk JSON / `errors.workflow` untuk web). Tidak ada respons sukses yang membuang data. Keputusan alias tidak dibaca sehingga status alias tetap dari konfigurasi.
+
+## 6. Default development (bukan keputusan PLN)
+
+- TL (akun admin Web Admin) adalah pemilik data internal. Belum ada pemisahan peran pemilik per POSKO.
+- Referensi keputusan alias cukup teks bebas ≥ 3 karakter. Format nota dinas resmi belum ditentukan.
+- Penghapusan hanya untuk data tanpa riwayat; selain itu nonaktif.
+
+## 7. Menunggu keputusan
+
+- **Rafi:** persetujuan penerapan migrasi WP-06 dan WP-07 ke DB dev utama; kapan scheduler SPS dimatikan permanen.
+- **PLN/TL:** keputusan atas 4 alias usulan dan 134 kandidat APKUK yang ditahan; sumber sah tiang/gardu/keypoint untuk dikelola internal; standar kondisi vegetasi (jarak aman, DT8, kategori tindakan); kebutuhan format Excel/PDF.

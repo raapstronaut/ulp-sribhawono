@@ -249,6 +249,16 @@ Route::prefix('admin')
         Route::get('/rekonsiliasi-kiriman', [SubmissionReconciliationController::class, 'index'])->name('submission-reconciliation.index');
         // Kualitas data operasional (APKUK, simulasi mapping Section, vegetasi): baca saja (GET), tanpa aksi ubah.
         Route::get('/kualitas-data', [DataQualityController::class, 'index'])->name('data-quality.index');
+        // WP-07: data internal (master dikelola TL, alias Section, relasi aset, kualitas, ekspor). Tanpa sinkronisasi.
+        Route::get('/data-internal', [\App\Http\Controllers\Admin\InternalDataController::class, 'index'])->name('internal-data.index');
+        Route::get('/data-internal/aset', [\App\Http\Controllers\Admin\InternalDataController::class, 'asset'])->name('internal-data.asset');
+        Route::get('/data-internal/ekspor/{dataset}', [\App\Http\Controllers\Admin\InternalDataController::class, 'export'])->name('internal-data.export');
+        Route::post('/data-internal/alias', [\App\Http\Controllers\Admin\InternalDataController::class, 'decideAlias'])->name('internal-data.alias');
+        Route::get('/data-internal/{type}/create', [\App\Http\Controllers\Admin\InternalDataController::class, 'form'])->whereIn('type', ['posko', 'penyulang', 'pohon'])->name('internal-data.create');
+        Route::post('/data-internal/{type}', [\App\Http\Controllers\Admin\InternalDataController::class, 'save'])->whereIn('type', ['posko', 'penyulang', 'pohon'])->name('internal-data.store');
+        Route::get('/data-internal/{type}/{id}/edit', [\App\Http\Controllers\Admin\InternalDataController::class, 'form'])->whereIn('type', ['posko', 'penyulang', 'pohon'])->name('internal-data.edit');
+        Route::put('/data-internal/{type}/{id}', [\App\Http\Controllers\Admin\InternalDataController::class, 'save'])->whereIn('type', ['posko', 'penyulang', 'pohon'])->name('internal-data.update');
+        Route::delete('/data-internal/{type}/{id}', [\App\Http\Controllers\Admin\InternalDataController::class, 'destroy'])->whereIn('type', ['posko', 'penyulang', 'pohon'])->name('internal-data.destroy');
         Route::get('/audit-log', [AuditLogController::class, 'index'])->name('audit-logs.index');
         Route::get('/audit-log/umum', [AuditLogController::class, 'general'])->name('audit-logs.general');
         Route::get('/audit-log/umum/{auditLog}', [AuditLogController::class, 'showGeneral'])->where('auditLog', '[0-9]{1,18}')->name('audit-logs.general.show');

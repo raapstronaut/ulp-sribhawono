@@ -49,6 +49,7 @@ final class AdminWorkspaceMenu
                     $item('admin.aset.index'),
                     $item('admin.maps.index'),
                     $item('admin.master-data.index'),
+                    $item('admin.internal-data.index'),
                 ],
             ],
             [

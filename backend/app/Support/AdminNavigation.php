@@ -48,6 +48,7 @@ final class AdminNavigation
                 'items' => [
                     ['label' => 'APKUK — Data Sumber', 'route' => 'admin.apkuk.index', 'active' => 'admin.apkuk.*', 'icon' => 'AP'],
                     ['label' => 'Master Data', 'route' => 'admin.master-data.index', 'active' => 'admin.master-data.*', 'icon' => 'MD'],
+                    ['label' => 'Data Internal', 'route' => 'admin.internal-data.index', 'active' => 'admin.internal-data.*', 'icon' => 'DI'],
                     ['label' => 'Katalog Aset (Sumber)', 'route' => 'admin.aset.index', 'active' => 'admin.aset.*', 'icon' => 'AS'],
                     ['label' => 'Rekonsiliasi APKUK', 'route' => 'admin.apkuk-reconciliation.index', 'active' => 'admin.apkuk-reconciliation.*', 'icon' => 'RK'],
                     ['label' => 'Kualitas Data', 'route' => 'admin.data-quality.index', 'active' => 'admin.data-quality.*', 'icon' => 'KD'],

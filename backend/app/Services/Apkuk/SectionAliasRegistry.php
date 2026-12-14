@@ -2,6 +2,8 @@
 
 namespace App\Services\Apkuk;
 
+use App\Models\SectionAliasDecision;
+use App\Services\MasterData\SectionAliasDecisionService;
 use App\Support\PenyulangName;
 
 /**
@@ -9,6 +11,10 @@ use App\Support\PenyulangName;
  * SECTION_PIC_RAW, dibatasi penyulang, tanpa fuzzy matching. Hanya alias VERIFIED dengan
  * persetujuan lengkap yang aktif; USULAN aktif hanya dalam simulasi pratinjau. Data sumber tidak
  * pernah diubah.
+ *
+ * WP-07: keputusan eksplisit TL (section_alias_decisions, keputusan terakhir berlaku) menimpa status
+ * config untuk alias yang terdaftar: APPROVED = VERIFIED dengan approval (by, at, reference),
+ * REJECTED = tidak sah, REVOKED = kembali ke config. Tanpa skema WP-07: config saja.
  */
 final class SectionAliasRegistry
 {
@@ -44,7 +50,13 @@ final class SectionAliasRegistry
     public function evaluate(array $sections): array
     {
         $entries = [];
+        $decisions = SectionAliasDecisionService::latest();
         foreach ((array) config('section_aliases.aliases', []) as $raw) {
+            $decision = $decisions[SectionAliasDecisionService::key((string) ($raw['penyulang'] ?? ''), (string) ($raw['alias'] ?? ''), (string) ($raw['canonical'] ?? ''))] ?? null;
+            if ($decision?->decision === SectionAliasDecision::APPROVED) {
+                $raw['status'] = 'VERIFIED';
+                $raw['approval'] = ['by' => $decision->decidedBy?->name ?? 'TL', 'at' => $decision->created_at?->toDateString(), 'reference' => $decision->reference, 'source' => 'DB'];
+            }
             $feeder = PenyulangName::canonical((string) ($raw['penyulang'] ?? ''));
             $alias = ApkukSectionService::normalize($raw['alias'] ?? null);
             $canonical = ApkukSectionService::normalize($raw['canonical'] ?? null);
@@ -56,6 +68,7 @@ final class SectionAliasRegistry
                 $feeder === null || $feeder === '' => 'penyulang kosong/tidak dikenal',
                 $alias === '' || $canonical === '' || ApkukSectionService::isPlaceholder($alias) || ApkukSectionService::isPlaceholder($canonical) => 'alias/target kosong atau placeholder',
                 $alias === $canonical => 'alias sama dengan target',
+                $decision?->decision === SectionAliasDecision::REJECTED => 'ditolak TL ('.$decision->reference.')',
                 ! in_array($status, ['USULAN', 'VERIFIED'], true) => 'status harus USULAN atau VERIFIED',
                 $status === 'VERIFIED' && ! $approved => 'VERIFIED tanpa approval lengkap (by, at, reference)',
                 ! isset($sections[$canonical]['feeders'][$feeder]) => 'target tidak ada pada penyulang ini di SECTION_PIC_RAW',
@@ -79,6 +92,7 @@ final class SectionAliasRegistry
                 'note' => $problem ?? ($state === self::STATE_KONFLIK ? 'alias sudah merupakan Section sah di SECTION_PIC_RAW' : null),
                 'provenance' => array_values((array) ($raw['provenance'] ?? [])),
                 'approval' => $approved ? $approval : null,
+                'decision' => $decision?->decision,
             ];
         }
 

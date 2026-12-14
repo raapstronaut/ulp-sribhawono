@@ -310,3 +310,14 @@ Laporan gangguan internal POSKO tanpa SPS/AppSheet, di tabel terpisah (`incident
 - Migration `2026_12_17_000001` **belum diterapkan** (pretend 30 statement aditif; SQLite up/down/up lulus). Flag `INCIDENT_REPORTING_ENABLED` mati.
 
 Handover: `docs/WP06_INCIDENT_REPORTING.md` dan `docs/MOBILE_HANDOVER_WP06.md`.
+
+## WP-07 checkpoint lokal (14 Desember 2026)
+
+Pengelolaan data mandiri: SPS/AppSheet menjadi sumber historis/transisi. Tidak ada data legacy yang dihapus, sinkronisasi tidak dijalankan, alias usulan tidak diterapkan.
+
+- Web Admin **Data Internal**: POSKO, penyulang (+ relasi POSKO), identitas pohon, keputusan alias Section (pratinjau dampak, setujui/tolak/cabut, riwayat append-only), relasi aset (padanan persis), kualitas data dengan scheduler SPS mati, ekspor CSV (WO+realisasi, temuan, gangguan, aset, vegetasi, riwayat per tim).
+- Identitas stabil, cegah duplikat, nonaktif bila ada riwayat, audit seluruh perubahan. Sinkronisasi topologi tidak menimpa baris `managed_internally`.
+- Tiang/gardu/keypoint/aset jaringan, entri kondisi vegetasi oleh TL, dan Excel/PDF masih **pending**.
+- Migration `2026_12_18_000001` **belum diterapkan** (pretend 12 statement aditif; SQLite up/down/up lulus). API mobile tidak berubah.
+
+Handover: `docs/WP07_INDEPENDENT_DATA_MANAGEMENT.md`.

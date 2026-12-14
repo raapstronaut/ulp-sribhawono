@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\Audit\AuditLogger;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -180,7 +181,12 @@ class MasterDataService
             || DB::table('work_order_reports')->where('submitted_by_field_team_id', $id)->exists()
             || DB::table('work_order_status_logs')->where('actor_field_team_id', $id)->exists()
             || DB::table('pasila_findings')->where('submitted_by_field_team_id', $id)->exists()
-            || DB::table('pasila_nil_reports')->where('submitted_by_field_team_id', $id)->exists();
+            || DB::table('pasila_nil_reports')->where('submitted_by_field_team_id', $id)->exists()
+            // WP-05/06: riwayat baru (tabel dapat belum ada sebelum migrasi).
+            || (Schema::hasTable('vegetation_observations') && DB::table('vegetation_observations')->where('field_team_id', $id)->exists())
+            || (Schema::hasTable('row_daily_allocations') && DB::table('row_daily_allocations')->where('field_team_id', $id)->exists())
+            || (Schema::hasTable('incident_reports') && DB::table('incident_reports')->where('field_team_id', $id)->exists())
+            || (Schema::hasTable('incident_report_events') && DB::table('incident_report_events')->where('actor_team_id', $id)->exists());
     }
 
     public function personnelInUse(FieldPersonnel $person): bool
@@ -198,6 +204,7 @@ class MasterDataService
             ReferenceCode::CATEGORY_ESCALATION_REASON => DB::table('work_escalations')->where('reason_code', $code->code)->exists(),
             ReferenceCode::CATEGORY_INSPECTION_FINDING => DB::table('inspection_findings')->where('finding_code', $code->code)->exists(),
             ReferenceCode::CATEGORY_PASILA_FINDING => DB::table('pasila_findings')->where('finding_code', $code->code)->exists(),
+            ReferenceCode::CATEGORY_INCIDENT_CAUSE => Schema::hasTable('incident_reports') && DB::table('incident_reports')->where('cause_code', $code->code)->exists(),
             default => false,
         };
     }
