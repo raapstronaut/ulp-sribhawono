@@ -52,7 +52,7 @@
                             <tr data-observation="{{ $observation->id }}">
                                 <td class="px-4 py-3 text-xs">{{ $observation->observed_at?->timezone('Asia/Jakarta')->format('d/m/Y H:i') }}</td>
                                 <td class="px-4 py-3 text-xs"><a class="font-semibold text-blue-700" href="{{ route('admin.vegetation-observations.index', ['id_pohon' => $observation->id_pohon]) }}">{{ $observation->id_pohon }}</a></td>
-                                <td class="px-4 py-3 text-xs">{{ $observation->sourceLabel() }}</td>
+                                <td class="px-4 py-3 text-xs">{{ $observation->sourceLabel() }}<div class="mt-0.5 {{ $observation->isOperationalReference() ? 'text-emerald-700' : 'text-amber-700' }}">{{ $observation->validationLabel() }}</div></td>
                                 <td class="px-4 py-3 text-xs">{{ $observation->action_type ?? '—' }}</td>
                                 <td class="px-4 py-3 text-xs">{{ $observation->condition_note ?? '—' }}</td>
                                 <td class="px-4 py-3 text-xs">{{ $observation->distanceLabel() ?? '—' }}@if ($observation->distance_raw)<div class="text-slate-400">mentah: {{ $observation->distance_raw }}</div>@endif</td>

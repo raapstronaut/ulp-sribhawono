@@ -12,6 +12,8 @@ use App\Models\User;
 use App\Models\VegetationObservation;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderApkukTarget;
+use App\Models\WorkOrderMedia;
+use App\Models\WorkOrderReport;
 use App\Services\Apkuk\Generation\ApkukShiftGenerator;
 use App\Services\Inspection\InspectionCandidatePool;
 use App\Services\Row\RowDailyGenerator;
@@ -335,12 +337,97 @@ final class InspectionRowWp05Test extends OperationsTestCase
         $vegetationId = $this->vegetation(['id_pohon_raw' => 'PH-003']);
         $wo = $this->rowTreeWorkOrder($vegetationId, 'PH-003');
         InspectionRowSchema::assume(false);
+        // Data vegetasi tidak boleh dibuang diam-diam: 503 yang dapat dipulihkan, laporan tidak tersimpan.
         $this->rowReport($wo, 'noschema-1', ['vegetation_condition_note' => 'Dipangkas', 'vegetation_distance_value' => '3', 'vegetation_distance_unit' => 'M'])
-            ->assertCreated();
+            ->assertStatus(503)->assertHeader('Retry-After')->assertJsonPath('errors.code.0', 'VEGETATION_SCHEMA_UNAVAILABLE');
+        $this->assertSame(0, $wo->fresh()->reports()->count());
+        $this->assertSame(0, WorkOrderMedia::query()->count(), 'Foto tidak tersimpan sebagai yatim.');
+        $this->inspectionWithTree('PH-003', 'Dekat kawat', '1', 'M')
+            ->assertStatus(503)->assertJsonPath('errors.code.0', 'VEGETATION_SCHEMA_UNAVAILABLE');
+        $this->assertSame(0, Inspection::query()->count());
+        // Klien lama tanpa field vegetasi tetap berjalan.
+        $this->rowReport($wo, 'noschema-2')->assertCreated();
+        InspectionRowSchema::assume(true);
         $this->assertSame(0, VegetationObservation::query()->count());
+        InspectionRowSchema::assume(false);
         $this->actingAs($this->admin)->get(route('admin.vegetation-observations.index'))->assertOk()->assertSee('data-wp05-schema-missing', false);
         $this->actingAs($this->admin)->get(route('admin.row.generator', ['work_date' => '2026-10-28']))->assertOk()->assertSee('belum dipasang');
         $this->artisan('row:generate-daily', ['--date' => '2026-10-28', '--generate' => true])->assertFailed();
+    }
+
+    public function test_row_vegetation_contract_rollout_requires_condition_and_distance_for_new_builds_only(): void
+    {
+        $vegetationId = $this->vegetation(['id_pohon_raw' => 'PH-010']);
+        $wo = $this->rowTreeWorkOrder($vegetationId, 'PH-010');
+
+        $this->rowReport($wo, 'c-1', ['vegetation_contract' => 1])
+            ->assertUnprocessable()->assertJsonValidationErrors('vegetation_condition_note');
+        $this->rowReport($wo, 'c-2', ['vegetation_contract' => 1, 'vegetation_condition_note' => 'Dipangkas'])
+            ->assertUnprocessable()->assertJsonValidationErrors('vegetation_distance_value');
+        $this->assertSame(0, $wo->fresh()->reports()->count());
+
+        config(['row.report.require_vegetation' => true]);
+        $this->rowReport($wo, 'c-3')->assertUnprocessable()->assertJsonValidationErrors('vegetation_condition_note');
+        config(['row.report.require_vegetation' => false]);
+
+        // Klien lama (tanpa kontrak) tetap diterima pada fase 1.
+        $this->rowReport($wo, 'c-4')->assertCreated();
+        $this->assertSame(0, VegetationObservation::query()->count());
+    }
+
+    public function test_observation_validation_state_follows_finding_validation_and_report_supersession(): void
+    {
+        $this->inspectionWithTree('PH-020', 'Dekat kawat', '1', 'M')->assertCreated();
+        $observation = VegetationObservation::query()->sole();
+        $finding = $observation->finding;
+        $this->assertSame(VegetationObservation::VALIDATION_BELUM, $observation->validationState(), 'Tersimpan, tetapi belum tervalidasi.');
+        $this->assertFalse($observation->isOperationalReference());
+
+        foreach ([
+            InspectionFinding::VALIDATION_PERLU_KOREKSI => VegetationObservation::VALIDATION_TIDAK_SAH,
+            InspectionFinding::VALIDATION_DITOLAK => VegetationObservation::VALIDATION_TIDAK_SAH,
+            InspectionFinding::VALIDATION_DISETUJUI => VegetationObservation::VALIDATION_TERVALIDASI,
+        ] as $status => $expected) {
+            $finding->forceFill(['validation_status' => $status])->save();
+            $this->assertSame($expected, $observation->fresh()->validationState(), $status);
+        }
+
+        $rowAccount = $this->fieldAccount($this->rowTeam, 'ROW_VEG_STATE');
+        $this->api($rowAccount)->getJson('/api/v1/mobile/vegetation/PH-020/observations')->assertOk()
+            ->assertJsonPath('data.0.validation_state', VegetationObservation::VALIDATION_TERVALIDASI);
+
+        $vegetationId = $this->vegetation(['id_pohon_raw' => 'PH-021']);
+        $wo = $this->rowTreeWorkOrder($vegetationId, 'PH-021');
+        $this->rowReport($wo, 'vs-1', ['vegetation_condition_note' => 'Dipangkas', 'vegetation_distance_value' => '3', 'vegetation_distance_unit' => 'M'])->assertCreated();
+        $rowObservation = VegetationObservation::query()->where('id_pohon', 'PH-021')->sole();
+        $report = $rowObservation->report;
+        $this->assertNotSame(VegetationObservation::VALIDATION_DIGANTI, $rowObservation->validationState());
+        $report->forceFill(['verification_status' => WorkOrderReport::VERIFICATION_DITOLAK])->save();
+        $this->assertSame(VegetationObservation::VALIDATION_TIDAK_SAH, $rowObservation->fresh()->validationState());
+        $report->forceFill(['verification_status' => WorkOrderReport::VERIFICATION_DISETUJUI, 'superseded_at' => now()])->save();
+        $this->assertSame(VegetationObservation::VALIDATION_DIGANTI, $rowObservation->fresh()->validationState());
+    }
+
+    public function test_forwarded_follow_up_is_not_physical_completion_until_successor_finishes(): void
+    {
+        $pool = app(InspectionCandidatePool::class);
+        $finding = $this->poskoFinding('F.REOG.9', 2);
+        $make = fn (string $code, WorkOrderStatus $status, ?string $parent = null) => WorkOrder::create([
+            'code' => $code, 'team_type' => WorkOrder::TEAM_POSKO, 'work_type' => WorkOrder::TYPE_PEMASANGAN_APKUK,
+            'source' => WorkOrder::SOURCE_ADMIN_MANUAL, 'status' => $status, 'posko_id' => $this->posko->id,
+            'penyulang_id' => $this->penyulang->id, 'work_date' => '2026-10-28', 'shift_code' => 'A', 'parent_work_order_id' => $parent,
+        ]);
+        $forwarded = $make('WO-FWD-1', WorkOrderStatus::SelesaiDiteruskan);
+        $finding->forceFill(['follow_up_work_order_id' => $forwarded->id])->save();
+        $state = fn () => $pool->classify($finding->fresh(['inspection.penyulang', 'followUpWorkOrder']));
+
+        $this->assertSame(['state' => 'SUDAH_DITUGASKAN', 'reason' => 'DITERUSKAN_BELUM_SELESAI'], $state(), 'Tanpa WO lanjutan.');
+        $child = $make('WO-FWD-2', WorkOrderStatus::Ditugaskan, $forwarded->id);
+        $this->assertSame(['state' => 'SUDAH_DITUGASKAN', 'reason' => 'DITERUSKAN_BELUM_SELESAI'], $state());
+        $child->forceFill(['status' => WorkOrderStatus::Dibatalkan])->save();
+        $this->assertSame(['state' => 'TERTAHAN', 'reason' => 'DITERUSKAN_DIBATALKAN'], $state());
+        $child->forceFill(['status' => WorkOrderStatus::Selesai])->save();
+        $this->assertSame(['state' => 'SUDAH_DITANGANI', 'reason' => null], $state());
     }
 
     // ---------------------------------------------------------------- Helper

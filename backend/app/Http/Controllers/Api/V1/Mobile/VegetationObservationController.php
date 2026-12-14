@@ -24,7 +24,7 @@ class VegetationObservationController extends Controller
 
         $items = InspectionRowSchema::ready()
             ? VegetationObservation::query()->where('id_pohon', $idPohon)
-                ->with(['workOrder:id,code', 'finding:id,finding_code,validation_status'])
+                ->with(['workOrder:id,code', 'finding:id,finding_code,validation_status', 'report:id,verification_status,superseded_at,superseded_by_report_id'])
                 ->orderByDesc('observed_at')->orderByDesc('created_at')->limit(50)->get()
             : collect();
 
@@ -41,6 +41,8 @@ class VegetationObservationController extends Controller
                 'work_order_code' => $o->workOrder?->code,
                 'finding_code' => $o->finding?->finding_code,
                 'finding_validation_status' => $o->finding?->validation_status,
+                'validation_state' => $o->validationState(),
+                'validation_label' => $o->validationLabel(),
             ])->all(),
             'meta' => [
                 'server_time' => now()->toIso8601String(),

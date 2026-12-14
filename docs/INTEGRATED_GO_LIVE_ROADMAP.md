@@ -282,15 +282,17 @@ Yang dibangun:
 - observasi vegetasi append-only per ID POHON dengan satuan eksplisit;
 - halaman Admin dan field API aditif.
 
-Migration `2026_12_16_000001` **belum diterapkan**.
+Migration `2026_12_16_000001` **diterapkan di DB dev lokal** (batch 15, atas persetujuan Rafi); DB bersama belum.
 
 - Pretend aditif (19 statement), dan `up/down/up` SQLite lulus.
 - Pretend pertama menemukan FK ke tabel sendiri yang dibuat sebelum PK; sudah diperbaiki.
-- Smoke read-only di DB dev tanpa skema WP-05: 15 halaman Admin HTTP 200, snapshot data bisnis identik.
+- Smoke read-only tanpa skema (15 halaman) dan dengan skema (17 halaman Admin + API mobile per peran): HTTP sesuai, snapshot data bisnis identik; tabel baru kosong.
+
+Finalisasi WP-05: field vegetasi tanpa skema → 503 `VEGETATION_SCHEMA_UNAVAILABLE` (tidak dibuang), kontrak `vegetation_contract=1` + flag fase 2 `ROW_REPORT_VEGETATION_REQUIRED`, `validation_state` observasi, dan `SELESAI_DITERUSKAN` tidak lagi dihitung sebagai penyelesaian fisik.
 
 Prasyarat aktivasi:
 
-- persetujuan migrasi;
+- migrasi di DB bersama;
 - rencana ROW diisi Admin;
 - joint test Android;
 - aktivasi flag;

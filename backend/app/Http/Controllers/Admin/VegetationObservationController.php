@@ -22,7 +22,7 @@ final class VegetationObservationController extends Controller
         $observations = $ready
             ? VegetationObservation::query()
                 ->when($idPohon !== '', fn ($q) => $q->where('id_pohon', $idPohon))
-                ->with(['workOrder:id,code,status,work_type', 'finding:id,finding_code,validation_status,inspection_id', 'fieldTeam:id,code', 'recordedBy:id,name'])
+                ->with(['workOrder:id,code,status,work_type', 'finding:id,finding_code,validation_status,inspection_id', 'fieldTeam:id,code', 'recordedBy:id,name', 'report:id,verification_status,superseded_at,superseded_by_report_id'])
                 ->orderByDesc('observed_at')->orderByDesc('created_at')
                 ->paginate(30)->withQueryString()
             : null;

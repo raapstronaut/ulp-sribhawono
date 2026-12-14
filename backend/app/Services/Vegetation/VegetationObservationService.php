@@ -3,6 +3,7 @@
 namespace App\Services\Vegetation;
 
 use App\Models\VegetationObservation;
+use App\Support\FeatureSchemaUnavailable;
 use App\Support\InspectionRowSchema;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\DB;
@@ -76,11 +77,9 @@ final class VegetationObservationService
      * @param  array{id_pohon: string, condition_note: ?string, distance_raw: ?string, distance_value: ?string, distance_unit: ?string}  $fields
      * @param  array<string, mixed>  $links  source, work_order_id, work_order_report_id, inspection_id, inspection_finding_id, field_team_id, recorded_by_user_id, action_type, latitude, longitude
      */
-    public function record(array $fields, array $links, CarbonInterface $observedAt): ?VegetationObservation
+    public function record(array $fields, array $links, CarbonInterface $observedAt): VegetationObservation
     {
-        if (! InspectionRowSchema::ready()) {
-            return null;
-        }
+        self::assertAvailable();
 
         $idPohon = (string) $fields['id_pohon'];
         // Serialisasi per ID POHON agar rantai previous_observation_id tidak bercabang (PostgreSQL).
@@ -104,6 +103,20 @@ final class VegetationObservationService
             'source', 'work_order_id', 'work_order_report_id', 'inspection_id', 'inspection_finding_id',
             'field_team_id', 'recorded_by_user_id', 'action_type', 'latitude', 'longitude',
         ])));
+    }
+
+    /**
+     * Dipanggil SEBELUM menyimpan apa pun bila klien mengirim field vegetasi: tanpa skema WP-05
+     * kiriman ditolak 503 (dapat dikirim ulang), bukan diterima sambil membuang data vegetasi.
+     */
+    public static function assertAvailable(): void
+    {
+        if (! InspectionRowSchema::ready()) {
+            throw new FeatureSchemaUnavailable(
+                'Server belum siap mencatat data vegetasi. Simpan kiriman ini dan kirim ulang nanti dengan client_request_id yang sama.',
+                'VEGETATION_SCHEMA_UNAVAILABLE',
+            );
+        }
     }
 
     /** @return array<string, mixed> */

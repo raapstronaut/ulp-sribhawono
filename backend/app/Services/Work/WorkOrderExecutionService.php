@@ -158,10 +158,20 @@ class WorkOrderExecutionService
             'distance_value' => $data['vegetation_distance_value'] ?? null,
             'distance_unit' => $data['vegetation_distance_unit'] ?? null,
         ]);
+        $isRowWork = $workOrder->team_type === WorkOrder::TEAM_ROW && $type === WorkOrderReport::TYPE_PEKERJAAN_SELESAI;
+        // Kontrak build baru (vegetation_contract >= 1) atau flag server: kondisi + jarak wajib.
+        $required = $isRowWork && ((int) ($data['vegetation_contract'] ?? 0) >= 1 || (bool) config('row.report.require_vegetation', false));
         if ($fields === null) {
+            if ($required) {
+                throw ValidationException::withMessages(['vegetation_condition_note' => 'Laporan pekerjaan ROW wajib menyertakan kondisi pohon dan jarak ukur setelah pekerjaan.']);
+            }
+
             return null;
         }
-        if ($workOrder->team_type !== WorkOrder::TEAM_ROW || $type !== WorkOrderReport::TYPE_PEKERJAAN_SELESAI) {
+        if ($required && ($fields['condition_note'] === null || $fields['distance_value'] === null)) {
+            throw ValidationException::withMessages([$fields['condition_note'] === null ? 'vegetation_condition_note' : 'vegetation_distance_value' => 'Laporan pekerjaan ROW wajib menyertakan kondisi pohon dan jarak ukur (dengan satuan) setelah pekerjaan.']);
+        }
+        if (! $isRowWork) {
             throw ValidationException::withMessages(['vegetation_id_pohon' => 'Data vegetasi hanya untuk laporan pekerjaan WO ROW.']);
         }
         $target = $workOrder->locationTarget;
@@ -175,6 +185,8 @@ class WorkOrderExecutionService
         if ($fields['id_pohon'] === null) {
             throw ValidationException::withMessages(['vegetation_id_pohon' => 'Isi ID POHON yang dikerjakan agar kondisi tercatat pada pohon yang benar.']);
         }
+        // Tanpa skema WP-05: tolak 503 sebelum foto disimpan, bukan membuang data vegetasi.
+        VegetationObservationService::assertAvailable();
 
         return $fields;
     }

@@ -451,6 +451,9 @@ class InspectionService
         if ($vegetation !== null && $vegetation['id_pohon'] === null) {
             throw ValidationException::withMessages(["{$key}.vegetation_id_pohon" => 'Kondisi vegetasi wajib menyebut ID POHON.']);
         }
+        if ($vegetation !== null) {
+            VegetationObservationService::assertAvailable();
+        }
 
         $photos = array_values(array_filter($finding['photos'] ?? [], fn ($file) => $file instanceof UploadedFile));
         if ($requirePhotos && $photos === []) {

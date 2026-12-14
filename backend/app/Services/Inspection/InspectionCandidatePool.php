@@ -62,6 +62,8 @@ final class InspectionCandidatePool
         'LOKASI_TIDAK_ADA' => 'Temuan tidak punya aset maupun koordinat.',
         'KEYPOINT_BELUM_TERKAIT' => 'HARSUS memerlukan aset keypoint terverifikasi.',
         'WO_TINDAK_LANJUT_DIBATALKAN' => 'WO tindak lanjut dibatalkan; TL perlu memutuskan ulang.',
+        'DITERUSKAN_BELUM_SELESAI' => 'WO diteruskan ke tim lain; belum ada bukti penyelesaian fisik.',
+        'DITERUSKAN_DIBATALKAN' => 'WO lanjutan hasil penerusan dibatalkan; TL perlu memutuskan ulang.',
     ];
 
     /**
@@ -80,14 +82,7 @@ final class InspectionCandidatePool
         }
 
         if ($finding->follow_up_work_order_id !== null) {
-            $status = $finding->followUpWorkOrder?->status;
-            $value = $status instanceof WorkOrderStatus ? $status : WorkOrderStatus::tryFrom((string) $status);
-
-            return match ($value) {
-                WorkOrderStatus::Selesai, WorkOrderStatus::SelesaiDiteruskan => ['state' => self::STATE_SUDAH_DITANGANI, 'reason' => null],
-                WorkOrderStatus::Dibatalkan => ['state' => self::STATE_TERTAHAN, 'reason' => 'WO_TINDAK_LANJUT_DIBATALKAN'],
-                default => ['state' => self::STATE_SUDAH_DITUGASKAN, 'reason' => null],
-            };
+            return $this->followUpState($finding->followUpWorkOrder);
         }
 
         $penyulang = $finding->inspection?->penyulang;
@@ -167,6 +162,46 @@ final class InspectionCandidatePool
     public static function label(string $state): string
     {
         return self::STATE_LABELS[$state] ?? $state;
+    }
+
+    /**
+     * SELESAI_DITERUSKAN bukan penyelesaian fisik: telusuri WO lanjutan (parent_work_order_id)
+     * sampai ada yang SELESAI. Rantai dibatasi agar data rusak tidak membuat loop.
+     *
+     * @return array{state: string, reason: ?string}
+     */
+    private function followUpState(?WorkOrder $workOrder, int $depth = 0): array
+    {
+        $value = self::statusOf($workOrder);
+        if ($value === WorkOrderStatus::Selesai) {
+            return ['state' => self::STATE_SUDAH_DITANGANI, 'reason' => null];
+        }
+        if ($value === WorkOrderStatus::Dibatalkan) {
+            return ['state' => self::STATE_TERTAHAN, 'reason' => $depth === 0 ? 'WO_TINDAK_LANJUT_DIBATALKAN' : 'DITERUSKAN_DIBATALKAN'];
+        }
+        if ($value !== WorkOrderStatus::SelesaiDiteruskan || $depth >= 5) {
+            return ['state' => self::STATE_SUDAH_DITUGASKAN, 'reason' => $depth === 0 && $value !== WorkOrderStatus::SelesaiDiteruskan ? null : 'DITERUSKAN_BELUM_SELESAI'];
+        }
+        $children = WorkOrder::query()->where('parent_work_order_id', $workOrder->getKey())->get(['id', 'status', 'parent_work_order_id']);
+        if ($children->isEmpty()) {
+            return ['state' => self::STATE_SUDAH_DITUGASKAN, 'reason' => 'DITERUSKAN_BELUM_SELESAI'];
+        }
+        $states = $children->map(fn (WorkOrder $child) => $this->followUpState($child, $depth + 1));
+        if (($done = $states->firstWhere('state', self::STATE_SUDAH_DITANGANI)) !== null) {
+            return $done;
+        }
+        if ($states->contains('state', self::STATE_SUDAH_DITUGASKAN)) {
+            return ['state' => self::STATE_SUDAH_DITUGASKAN, 'reason' => 'DITERUSKAN_BELUM_SELESAI'];
+        }
+
+        return $states->first();
+    }
+
+    private static function statusOf(?WorkOrder $workOrder): ?WorkOrderStatus
+    {
+        $status = $workOrder?->status;
+
+        return $status instanceof WorkOrderStatus ? $status : WorkOrderStatus::tryFrom((string) $status);
     }
 
     public static function reasonLabel(?string $reason): ?string

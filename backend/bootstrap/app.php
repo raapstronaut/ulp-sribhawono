@@ -5,6 +5,7 @@ use App\Http\Middleware\EnsureFieldAccount;
 use App\Http\Middleware\TrustConfiguredProxies;
 use App\Services\Pasila\FieldP0AccessDenied;
 use App\Services\Work\WorkflowConflictException;
+use App\Support\FeatureSchemaUnavailable;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -53,6 +54,19 @@ return Application::configure(basePath: dirname(__DIR__))
                     // WP-04: keadaan WO terbaru agar klien offline dapat memuat ulang dengan benar.
                     'current' => $e->context === [] ? null : $e->context,
                 ], fn ($value) => $value !== null), 409);
+            }
+
+            return back()->withInput()->withErrors(['workflow' => $e->getMessage()]);
+        });
+
+        // Skema fitur belum dipasang tetapi klien mengirim datanya → 503 yang dapat dipulihkan (bukan dibuang).
+        $exceptions->dontReport(FeatureSchemaUnavailable::class);
+        $exceptions->render(function (FeatureSchemaUnavailable $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['code' => [$e->errorCode]],
+                ], 503, ['Retry-After' => '3600']);
             }
 
             return back()->withInput()->withErrors(['workflow' => $e->getMessage()]);

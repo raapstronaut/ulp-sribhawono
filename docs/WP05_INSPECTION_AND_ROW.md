@@ -1,8 +1,8 @@
 # WP-05 — INSPEKSI, Kolam Kandidat, Generator ROW, dan Observasi Vegetasi
 
-Tanggal: 14 Desember 2026. Status: **implementasi lokal di `main`, belum di-push.**
+Tanggal: 14 Desember 2026. Status: **final lokal di `main` (checkpoint WP-05), belum di-push.**
 
-Migrasi WP-05 `2026_12_16_000001_add_inspection_row_vegetation_wp05` **belum diterapkan** ke DB mana pun selain DB uji terisolasi. Penerapannya menunggu persetujuan terpisah dari Rafi. Tanpa migrasi, kode berjalan aman; lihat §8.
+Migrasi WP-05 `2026_12_16_000001_add_inspection_row_vegetation_wp05` **sudah diterapkan ke DB dev lokal** (`ulp_sribhawono_dev`, batch 15) atas persetujuan Rafi; DB lain (bersama/Neon/produksi) **belum**. Lihat §6.1. Tanpa migrasi, kode tetap aman; lihat §8.
 
 Dokumen ini mencatat keputusan development, **bukan pengesahan PLN**.
 
@@ -15,7 +15,8 @@ Dokumen ini mencatat keputusan development, **bukan pengesahan PLN**.
 | Integrasi temuan POSKO ke generator APKUK per shift | Implemented, Tested. Generator POSKO tetap mati (`APKUK_GENERATOR_ENABLED=false`). |
 | Generator ROW harian (pukul 08:15, 10 WO SYSTEM per tim) | Implemented, Tested. **Not activated.** Ready for activation setelah migrasi WP-05 diterapkan, flag dinyalakan, dan Admin mengisi rencana tim + jenis kerja. |
 | Kandidat ROW dari data vegetasi SPS | **Blocked by PLN decision** (referensi vegetasi belum disahkan) dan **blocked by data** (16.983 baris UNKNOWN). Tidak ada kandidat yang dibuat. |
-| Observasi vegetasi append-only (laporan ROW dan temuan INSPEKSI) | Implemented, Tested. Butuh migrasi WP-05; tanpa migrasi, field vegetasi diabaikan. |
+| Observasi vegetasi append-only (laporan ROW dan temuan INSPEKSI) | Implemented, Tested, migrasi diterapkan di DB dev lokal. Tanpa migrasi, kiriman yang membawa field vegetasi ditolak 503 `VEGETATION_SCHEMA_UNAVAILABLE` (tidak dibuang). |
+| Kontrak laporan ROW build baru (kondisi + jarak wajib) | Implemented, Tested. Rollout dua fase (§5.1). |
 | Penilaian risiko vegetasi (ambang aman, satuan legacy, DT8, laju tumbuh, tanggal bahaya) | **Blocked by PLN decision.** Tidak diimplementasikan. |
 | Aturan limpahan/susulan ROW | **Blocked by PLN decision.** Default konservatif berlaku (§4.4). |
 | Web Admin: kolam kandidat, minta koreksi, pratinjau generator ROW, riwayat observasi | Implemented, Tested, smoke read-only HTTP 200. |
@@ -44,9 +45,9 @@ Rute bebas dan laporan nihil tetap seperti sebelumnya. Kunjungan tanpa temuan wa
 | Menunggu validasi / Perlu koreksi / Ditolak | Belum atau tidak boleh dipakai. |
 | Disetujui (terbit manual) | HARSUS dengan keypoint. Tidak ada generator HARSUS, jadi penerbitan dilakukan manual. |
 | Kandidat tersedia | POSKO dengan tiang dan kebutuhan sah serta penyulang aktif, **atau** ROW yang sudah punya rencana tim + jenis kerja dari Admin. |
-| Sudah mendapat penugasan | WO tindak lanjut belum selesai. |
-| Sudah ditangani | WO tindak lanjut `SELESAI` atau `SELESAI_DITERUSKAN`. |
-| Tertahan (alasan) | Tim tujuan kosong, tiang/kebutuhan tidak sah, penyulang tidak aktif, klasifikasi ROW belum dipilih, lokasi tidak ada, HARSUS tanpa keypoint, atau WO tindak lanjut dibatalkan. |
+| Sudah mendapat penugasan | WO tindak lanjut belum selesai, **atau** WO `SELESAI_DITERUSKAN` yang WO lanjutannya belum selesai (alasan `DITERUSKAN_BELUM_SELESAI`). |
+| Sudah ditangani | WO tindak lanjut `SELESAI`, atau rantai `SELESAI_DITERUSKAN` yang WO lanjutannya (`parent_work_order_id`) sudah `SELESAI`. `SELESAI_DITERUSKAN` sendiri **bukan** bukti penyelesaian fisik. |
+| Tertahan (alasan) | Tim tujuan kosong, tiang/kebutuhan tidak sah, penyulang tidak aktif, klasifikasi ROW belum dipilih, lokasi tidak ada, HARSUS tanpa keypoint, WO tindak lanjut dibatalkan, atau WO lanjutan hasil penerusan dibatalkan (`DITERUSKAN_DIBATALKAN`). |
 
 Pemetaan Section–Posko, konflik target aktif, temuan ganda di satu tiang/titik, dan kuota tetap dinilai generator saat berjalan. Status "kandidat tersedia" bukan janji WO.
 
@@ -109,7 +110,21 @@ Tabel `vegetation_observations` bersifat append-only. Model menolak update dan d
 - **Kondisi:** catatan teks petugas. Tidak ada kode risiko yang dikarang.
 - **Halaman:** ROW → Observasi vegetasi (`/admin/vegetasi/observasi?id_pohon=`). Data internal dan data SPS legacy (mentah) ditampilkan terpisah, dengan peringatan bahwa halaman ini bukan penilaian risiko.
 
+- **Status keabsahan (turunan, tidak disimpan)** — `validation_state` di API dan label di Admin:
+  - INSPEKSI: `BELUM_TERVALIDASI` (temuan `MENUNGGU`), `TERVALIDASI` (`DISETUJUI`), `TIDAK_SAH` (`DITOLAK`/`PERLU_KOREKSI`);
+  - laporan ROW: `TERVALIDASI` (verifikasi `TIDAK_PERLU`/`DISETUJUI`), `BELUM_TERVALIDASI` (`MENUNGGU_VERIFIKASI`), `TIDAK_SAH` (`DITOLAK`), `DIGANTI` (laporan digantikan).
+  - Hanya `TERVALIDASI` boleh menjadi acuan operasional (`isOperationalReference()`).
+
 Pencatatan kondisi aktual (WP-05) dipisahkan dari penetapan risiko menurut standar PLN, yang belum ada.
+
+### 5.1 Kontrak laporan ROW (rollout)
+
+- **Fase 1 (sekarang):** build yang mengirim `vegetation_contract=1` wajib mengisi `vegetation_condition_note`, `vegetation_distance_value`, dan `vegetation_distance_unit` pada `PEKERJAAN_SELESAI` ROW (ID POHON wajib bila target bukan pohon). Kosong → 422. Klien lama tanpa field ini tetap diterima.
+- **Fase 2:** setelah seluruh perangkat ROW memakai build baru, Rafi menyalakan `ROW_REPORT_VEGETATION_REQUIRED=true`; semua laporan ROW selesai wajib membawa kondisi + jarak. Default `false`.
+
+### 5.2 Skema belum ada → 503 yang dapat dipulihkan
+
+Bila klien mengirim field vegetasi tetapi tabel WP-05 belum ada, server membalas **503** `errors.code=["VEGETATION_SCHEMA_UNAVAILABLE"]` dengan `Retry-After: 3600` **sebelum** foto disimpan. Laporan/kunjungan tidak tersimpan; klien menyimpan kiriman dan mengulang dengan `client_request_id` yang sama. Kiriman tanpa field vegetasi tetap 201.
 
 ## 6. Skema (aditif, tanpa backfill)
 
@@ -125,11 +140,23 @@ Pencatatan kondisi aktual (WP-05) dipisahkan dari penetapan risiko menurut stand
 - `up/down/up` lulus pada SQLite `:memory:`.
 - Pretend di `ulp_sribhawono_dev`: 19 statement, seluruhnya `create table`, `create index`, `add constraint`, atau `add primary key`.
 - Pretend pertama menemukan cacat nyata, yaitu FK ke tabel sendiri dibuat sebelum PK (ditolak PostgreSQL). Cacat ini sudah diperbaiki sebelum dokumen ini ditulis.
-- Status: **pending, tidak diterapkan.**
+- Status: **diterapkan di DB dev lokal** (lihat §6.1).
+
+### 6.1 Penerapan di DB dev lokal (14 Desember 2026)
+
+Dijalankan bertahap dan terpisah, atas persetujuan Rafi khusus untuk migrasi ini:
+
+1. Verifikasi target: `ulp_sribhawono_dev`, skema `public`, PostgreSQL 18.7, `APP_ENV=local`; satu-satunya migrasi tertunda adalah WP-05.
+2. Snapshot read-only sebelum migrasi (semantik + lengkap).
+3. Pretend: 19 statement (3 `create table`, 2 `create index`, 14 `alter table … add constraint/primary key`), tidak ada statement non-aditif dan tidak ada tabel lama yang disentuh.
+4. Apply dengan `--path` spesifik, dijaga kondisi terpisah: selesai ±99 ms, **batch 15**, tidak ada migrasi tertunda.
+5. Verifikasi: semua FK (termasuk FK diri `previous_observation_id`), PK, unik (`operational_date, field_team_id`; `work_order_report_id`; `inspection_finding_id`), dan index ada. Tiga tabel baru kosong (0 baris). Diff snapshot hanya `migrations` 43→44 + tiga tabel baru.
+6. Smoke read-only (skema siap): 17 halaman Admin HTTP 200 (INSPEKSI, antrean, kolam kandidat, ROW, perencanaan, generator, pratinjau, observasi vegetasi, kuota shift, daftar WO, detail empat WO); API mobile POSKO/ROW/INSPEKSI/HARSUS sesuai peran (riwayat vegetasi ROW/INSPEKSI 200, POSKO/HARSUS 403). Snapshot sesudah smoke identik dengan sesudah migrasi.
+7. Data bisnis: empat WO dan enam sesi PASILA historis utuh; flag generator APKUK/ROW dan PASILA otomatis tetap mati. Generator aktual tidak dijalankan.
 
 ## 7. Pengujian
 
-- `tests/Feature/Operations/InspectionRowWp05Test.php`: 10 tes, SQLite `:memory:`.
+- `tests/Feature/Operations/InspectionRowWp05Test.php`: 13 tes, SQLite `:memory:`.
 - Cakupan:
   - status kolam;
   - minta koreksi dan koreksi;
@@ -144,22 +171,34 @@ Pencatatan kondisi aktual (WP-05) dipisahkan dari penetapan risiko menurut stand
   - retry/replay dan payload berbeda (422);
   - isolasi peran;
   - klien lama tanpa field vegetasi;
-  - skema tidak ada.
+  - skema tidak ada → 503 `VEGETATION_SCHEMA_UNAVAILABLE`, laporan dan foto tidak tersimpan, klien lama tetap 201;
+  - kontrak `vegetation_contract=1` dan flag fase 2 → 422 bila kondisi/jarak kosong;
+  - `validation_state` mengikuti validasi temuan dan supersesi laporan;
+  - `SELESAI_DITERUSKAN` baru dianggap ditangani setelah WO lanjutan selesai.
 - Konkurensi PostgreSQL **tidak** diuji. Klaim unik dan kunci advisory dirancang untuk itu, tetapi belum dibuktikan pada PostgreSQL.
 
 ## 8. Tanpa migrasi WP-05
 
 - Kolam kandidat, minta koreksi, dan integrasi POSKO bekerja.
 - Pratinjau generator ROW bekerja, tetapi `--generate` gagal dengan pesan bahwa skema belum dipasang.
-- Field vegetasi pada laporan dan temuan diterima tetapi diabaikan; laporan tetap tersimpan.
+- Kiriman yang membawa field vegetasi ditolak 503 `VEGETATION_SCHEMA_UNAVAILABLE` sebelum foto disimpan (dapat diulang dengan kunci sama). Kiriman tanpa field vegetasi tetap diterima.
 - Halaman riwayat vegetasi menampilkan "skema belum dipasang".
 - Smoke read-only di DB dev (skema WP-05 belum ada): 15 halaman Admin HTTP 200 tanpa galat SQL. Snapshot semantik data bisnis identik sebelum dan sesudah smoke, sama dengan snapshot pasca-WP-04.
 
-## 9. Keputusan terbuka
+## 9. Default development (bukan pengesahan PLN)
 
-- Penerapan migrasi WP-05 ke DB dev lokal, lalu ke DB bersama: **Rafi**.
+1. WO ROW lama yang belum selesai tetap dipantau sebagai pekerjaan tertunda dan tidak digenerate ulang.
+2. Maksimal 10 WO ROW `SYSTEM` baru per tim per hari; WO manual Admin di luar kuota.
+3. Temuan INSPEKSI internal tervalidasi diprioritaskan di atas SPS legacy yang sah.
+4. Observasi INSPEKSI disimpan segera untuk menjaga bukti, tetapi `BELUM_TERVALIDASI` sampai temuan di-ACC TL Teknik.
+5. Observasi dari temuan ditolak/perlu koreksi `TIDAK_SAH` dan tidak dipakai sebagai acuan operasional.
+6. Data `UNKNOWN` tidak pernah menghasilkan klasifikasi risiko otomatis.
+
+## 10. Keputusan terbuka
+
+- Penerapan migrasi WP-05 ke DB bersama/shared dev: **Rafi**.
 - Aktivasi `ROW_GENERATOR_ENABLED` dan scheduler: **Rafi**, setelah rencana ROW diisi dan joint test Android.
 - Aturan limpahan/susulan ROW: **Rafi/PLN** (default §4.4).
 - Urutan temuan internal vs SPS pada generator POSKO (default: internal dahulu): **Rafi**.
 - Standar risiko vegetasi (ambang, satuan legacy, DT8, laju tumbuh, tanggal bahaya) dan pengesahan referensi vegetasi: **PLN**.
-- Apakah observasi dari temuan INSPEKSI baru dianggap sah setelah ACC (saat ini tercatat saat diterima, dengan status validasi terlihat): **Rafi**.
+- Kapan fase 2 kontrak laporan ROW (`ROW_REPORT_VEGETATION_REQUIRED`) diaktifkan: **Rafi**, setelah build Android baru terpasang di semua perangkat ROW.

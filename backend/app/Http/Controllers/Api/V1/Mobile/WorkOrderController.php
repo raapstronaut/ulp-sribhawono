@@ -220,6 +220,8 @@ class WorkOrderController extends Controller
             'vegetation_condition_note' => ['nullable', 'string', 'max:2000'],
             'vegetation_distance_value' => ['nullable', 'string', 'max:32'],
             'vegetation_distance_unit' => ['nullable', 'string', Rule::in(['M', 'CM', 'm', 'cm'])],
+            // Kontrak rollout: build yang mengirim 1 wajib menyertakan kondisi + jarak pada laporan ROW.
+            'vegetation_contract' => ['nullable', 'integer', 'min:0', 'max:9'],
         ] + self::revisionRules());
 
         $report = $this->execution->submitReport($wo, FieldActor::mobile($request->user()), $data, [

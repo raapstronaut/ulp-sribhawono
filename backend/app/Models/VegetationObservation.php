@@ -35,6 +35,22 @@ class VegetationObservation extends Model
 
     public const UNITS = [self::UNIT_METER, self::UNIT_CENTIMETER];
 
+    /** Status keabsahan observasi (turunan, tidak disimpan). */
+    public const VALIDATION_BELUM = 'BELUM_TERVALIDASI';
+
+    public const VALIDATION_TERVALIDASI = 'TERVALIDASI';
+
+    public const VALIDATION_TIDAK_SAH = 'TIDAK_SAH';
+
+    public const VALIDATION_DIGANTI = 'DIGANTI';
+
+    public const VALIDATION_LABELS = [
+        self::VALIDATION_BELUM => 'Belum tervalidasi',
+        self::VALIDATION_TERVALIDASI => 'Tervalidasi',
+        self::VALIDATION_TIDAK_SAH => 'Tidak sah (ditolak/perlu koreksi)',
+        self::VALIDATION_DIGANTI => 'Diganti laporan lain',
+    ];
+
     protected $fillable = [
         'id_pohon', 'source', 'work_order_id', 'work_order_report_id', 'inspection_id', 'inspection_finding_id',
         'field_team_id', 'recorded_by_user_id', 'observed_at', 'action_type', 'condition_note',
@@ -92,6 +108,45 @@ class VegetationObservation extends Model
     public function previous(): BelongsTo
     {
         return $this->belongsTo(self::class, 'previous_observation_id');
+    }
+
+    /**
+     * INSPEKSI: mengikuti validasi temuan oleh TL Teknik (MENUNGGU = belum, DISETUJUI = sah,
+     * DITOLAK/PERLU_KOREKSI = tidak sah). ROW: mengikuti verifikasi laporan WO; laporan yang
+     * digantikan tidak dipakai lagi. Hanya TERVALIDASI yang boleh jadi acuan operasional.
+     */
+    public function validationState(): string
+    {
+        if ($this->source === self::SOURCE_INSPEKSI) {
+            return match ($this->finding?->validation_status) {
+                InspectionFinding::VALIDATION_DISETUJUI => self::VALIDATION_TERVALIDASI,
+                InspectionFinding::VALIDATION_MENUNGGU => self::VALIDATION_BELUM,
+                default => self::VALIDATION_TIDAK_SAH,
+            };
+        }
+        $report = $this->report;
+        if ($report === null) {
+            return self::VALIDATION_TIDAK_SAH;
+        }
+        if ($report->superseded_at !== null || $report->superseded_by_report_id !== null) {
+            return self::VALIDATION_DIGANTI;
+        }
+
+        return match ($report->verification_status) {
+            WorkOrderReport::VERIFICATION_MENUNGGU => self::VALIDATION_BELUM,
+            WorkOrderReport::VERIFICATION_DITOLAK => self::VALIDATION_TIDAK_SAH,
+            default => self::VALIDATION_TERVALIDASI,
+        };
+    }
+
+    public function validationLabel(): string
+    {
+        return self::VALIDATION_LABELS[$this->validationState()];
+    }
+
+    public function isOperationalReference(): bool
+    {
+        return $this->validationState() === self::VALIDATION_TERVALIDASI;
     }
 
     public function sourceLabel(): string
