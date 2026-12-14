@@ -43,6 +43,17 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
         Route::get('/work-orders/{workOrder}/escalations/by-client-request-id/{clientRequestId}', [WorkOrderController::class, 'escalationByClientRequestId'])
             ->name('work-orders.escalations.by-client-request-id');
 
+        // WP-06: laporan gangguan internal POSKO (flag INCIDENT_REPORTING_ENABLED untuk tulis).
+        Route::get('/incidents', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'index'])->name('incidents.index');
+        Route::post('/incidents', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'store'])->name('incidents.store');
+        Route::get('/incidents/by-client-request-id/{clientRequestId}', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'showByClientRequestId'])
+            ->name('incidents.by-client-request-id');
+        Route::get('/incidents/{incident}', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'show'])->whereUuid('incident')->name('incidents.show');
+        Route::post('/incidents/{incident}/recovery', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'recovery'])->whereUuid('incident')->name('incidents.recovery');
+        Route::post('/incidents/{incident}/corrections', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'correction'])->whereUuid('incident')->name('incidents.corrections');
+        Route::get('/incidents/{incident}/media/{media}', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'media'])
+            ->whereUuid('incident')->whereUuid('media')->name('incidents.media');
+
         // WP-05: riwayat observasi vegetasi per ID POHON (ROW/INSPEKSI, baca saja).
         Route::get('/vegetation/{idPohon}/observations', [\App\Http\Controllers\Api\V1\Mobile\VegetationObservationController::class, 'index'])
             ->where('idPohon', '[^/]{1,64}')

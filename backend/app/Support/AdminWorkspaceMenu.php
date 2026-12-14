@@ -38,6 +38,7 @@ final class AdminWorkspaceMenu
                     $item('admin.row.index'),
                     $item('admin.harsus.index'),
                     $sub('INSPEKSI', ['admin.inspeksi.index', 'admin.inspeksi.queue']),
+                    $item('admin.incidents.index'),
                 ],
             ],
             [

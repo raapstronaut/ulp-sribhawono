@@ -23,12 +23,17 @@ class ReferenceCode extends Model
     // Jenis temuan PASILA POSKO. Isi kode belum resmi (TBD-16); dikelola Admin di Master Data.
     public const CATEGORY_PASILA_FINDING = 'PASILA_FINDING';
 
+    // Penyebab gangguan untuk laporan internal (WP-06). Tidak di-seed: daftar resmi dikelola TL;
+    // penyebab tetap opsional dan tidak pernah dipaksakan.
+    public const CATEGORY_INCIDENT_CAUSE = 'INCIDENT_CAUSE';
+
     // Kategori yang dipakai alur aplikasi. Kategori lain boleh ada (mis. hasil sinkron lama).
     public const CATEGORIES = [
         self::CATEGORY_RESCHEDULE_REASON => 'Alasan reschedule',
         self::CATEGORY_ESCALATION_REASON => 'Alasan limpahan',
         self::CATEGORY_INSPECTION_FINDING => 'Jenis temuan inspeksi',
         self::CATEGORY_PASILA_FINDING => 'Jenis temuan PASILA',
+        self::CATEGORY_INCIDENT_CAUSE => 'Penyebab gangguan (laporan internal)',
     ];
 
     public const ROLE_SCOPES = ['POSKO', 'HARSUS', 'INSPEKSI', 'ROW'];

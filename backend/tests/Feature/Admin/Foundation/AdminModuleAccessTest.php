@@ -113,7 +113,9 @@ class AdminModuleAccessTest extends FoundationTestCase
         // Dua halaman baca-saja V1 ditambahkan; tiga tujuan lainnya tetap subtab POSKO.
         // Sprint 05: Rekonsiliasi Kiriman (baca saja) ditambahkan di Pengaturan & Admin.
         // Sprint 08: Kualitas Data (baca saja) ditambahkan di grup Data.
-        $this->assertCount(22, AdminNavigation::routeNames());
+        // WP-06: Laporan Gangguan (internal + riwayat SPS) di grup Pekerjaan.
+        $this->assertCount(23, AdminNavigation::routeNames());
+        $this->assertContains('admin.incidents.index', AdminNavigation::routeNames());
         $this->assertContains('admin.submission-reconciliation.index', AdminNavigation::routeNames());
         $this->assertContains('admin.data-quality.index', AdminNavigation::routeNames());
         $this->assertContains('admin.inspeksi.queue', AdminNavigation::routeNames());

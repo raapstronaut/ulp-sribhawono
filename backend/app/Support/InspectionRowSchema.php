@@ -8,8 +8,8 @@ use Throwable;
 /**
  * Ketersediaan skema WP-05 (migration 2026_12_16_000001): run generator ROW, alokasi kuota ROW
  * harian, dan observasi vegetasi internal. Tanpa migration: generator ROW menolak GENERATE
- * (REFUSED), pratinjau tetap jalan tanpa alokasi, dan field vegetasi pada laporan diabaikan
- * tanpa galat SQL.
+ * (REFUSED), pratinjau tetap jalan tanpa alokasi, dan kiriman yang membawa field vegetasi
+ * ditolak 503 VEGETATION_SCHEMA_UNAVAILABLE (tidak dibuang), tanpa galat SQL.
  */
 final class InspectionRowSchema
 {

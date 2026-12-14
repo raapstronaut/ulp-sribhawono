@@ -299,3 +299,14 @@ Prasyarat aktivasi:
 - keputusan aturan limpahan ROW.
 
 Handover: `docs/WP05_INSPECTION_AND_ROW.md` dan `docs/MOBILE_HANDOVER_WP05.md`.
+
+## WP-06 checkpoint lokal (14 Desember 2026)
+
+Laporan gangguan internal POSKO tanpa SPS/AppSheet, di tabel terpisah (`incident_reports` + riwayat + foto) dengan pembaca gabungan tanpa hitung ganda. `gangguans` (534 riwayat SPS), sinkronisasi, analitik lama, dan dataset ML tidak diubah.
+
+- Validasi TL (setujui / minta koreksi / tolak) terpisah dari status pemulihan; riwayat append-only + audit; tidak ada WO otomatis.
+- Idempotensi `client_request_id` (laporan, pemulihan, koreksi) dan rekonsiliasi read-only.
+- Web Admin **Laporan Gangguan**: ringkasan, tab, filter, detail, duplikat, foto, riwayat, koreksi, tindak lanjut, sebaran koordinat, ekspor CSV.
+- Migration `2026_12_17_000001` **belum diterapkan** (pretend 30 statement aditif; SQLite up/down/up lulus). Flag `INCIDENT_REPORTING_ENABLED` mati.
+
+Handover: `docs/WP06_INCIDENT_REPORTING.md` dan `docs/MOBILE_HANDOVER_WP06.md`.

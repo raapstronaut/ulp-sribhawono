@@ -190,6 +190,19 @@ Route::prefix('admin')
         Route::post('/row/perencanaan/{finding}', [RowPlanController::class, 'store'])->whereUuid('finding')->name('row.plan.store');
         // WP-05: pratinjau generator ROW harian (tanpa tulis) dan riwayat observasi vegetasi internal.
         Route::get('/row/generator', [RowPlanController::class, 'generator'])->name('row.generator');
+        // WP-06: laporan gangguan internal + riwayat SPS (baca), validasi TL, ekspor.
+        Route::get('/gangguan', [\App\Http\Controllers\Admin\IncidentReportController::class, 'index'])->name('incidents.index');
+        Route::get('/gangguan/create', [\App\Http\Controllers\Admin\IncidentReportController::class, 'create'])->name('incidents.create');
+        Route::post('/gangguan', [\App\Http\Controllers\Admin\IncidentReportController::class, 'store'])->name('incidents.store');
+        Route::get('/gangguan/ekspor', [\App\Http\Controllers\Admin\IncidentReportController::class, 'export'])->name('incidents.export');
+        Route::get('/gangguan/media/{media}', [\App\Http\Controllers\Admin\IncidentReportController::class, 'media'])->whereUuid('media')->name('incidents.media');
+        Route::get('/gangguan/{incident}', [\App\Http\Controllers\Admin\IncidentReportController::class, 'show'])->whereUuid('incident')->name('incidents.show');
+        Route::post('/gangguan/{incident}/setujui', [\App\Http\Controllers\Admin\IncidentReportController::class, 'approve'])->whereUuid('incident')->name('incidents.approve');
+        Route::post('/gangguan/{incident}/minta-koreksi', [\App\Http\Controllers\Admin\IncidentReportController::class, 'requestCorrection'])->whereUuid('incident')->name('incidents.request-correction');
+        Route::post('/gangguan/{incident}/tolak', [\App\Http\Controllers\Admin\IncidentReportController::class, 'reject'])->whereUuid('incident')->name('incidents.reject');
+        Route::post('/gangguan/{incident}/koreksi', [\App\Http\Controllers\Admin\IncidentReportController::class, 'correct'])->whereUuid('incident')->name('incidents.correct');
+        Route::post('/gangguan/{incident}/tautan-sps', [\App\Http\Controllers\Admin\IncidentReportController::class, 'linkLegacy'])->whereUuid('incident')->name('incidents.link-legacy');
+        Route::post('/gangguan/{incident}/tindak-lanjut', [\App\Http\Controllers\Admin\IncidentReportController::class, 'linkFollowUp'])->whereUuid('incident')->name('incidents.follow-up');
         Route::get('/vegetasi/observasi', [\App\Http\Controllers\Admin\VegetationObservationController::class, 'index'])->name('vegetation-observations.index');
         Route::get('/harsus', [HarsusController::class, 'index'])->name('harsus.index');
         Route::get('/{team}/create', [TeamWorkOrderController::class, 'create'])->whereIn('team', ['row', 'harsus'])->name('team-work-orders.create');

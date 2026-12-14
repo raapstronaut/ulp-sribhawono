@@ -5,6 +5,7 @@ use App\Http\Middleware\EnsureFieldAccount;
 use App\Http\Middleware\TrustConfiguredProxies;
 use App\Services\Pasila\FieldP0AccessDenied;
 use App\Services\Work\WorkflowConflictException;
+use App\Support\FeatureAccessDenied;
 use App\Support\FeatureSchemaUnavailable;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -67,6 +68,19 @@ return Application::configure(basePath: dirname(__DIR__))
                     'message' => $e->getMessage(),
                     'errors' => ['code' => [$e->errorCode]],
                 ], 503, ['Retry-After' => '3600']);
+            }
+
+            return back()->withInput()->withErrors(['workflow' => $e->getMessage()]);
+        });
+
+        // Fitur belum aktif / akun tidak berwenang (WP-06+) → 403 dengan kode mesin.
+        $exceptions->dontReport(FeatureAccessDenied::class);
+        $exceptions->render(function (FeatureAccessDenied $e, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'message' => $e->getMessage(),
+                    'errors' => ['code' => [$e->errorCode]],
+                ], 403);
             }
 
             return back()->withInput()->withErrors(['workflow' => $e->getMessage()]);

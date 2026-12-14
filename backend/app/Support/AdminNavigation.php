@@ -40,6 +40,7 @@ final class AdminNavigation
                     ['label' => 'HARSUS', 'route' => 'admin.harsus.index', 'active' => self::workOrderActiveRoutes(WorkOrder::TEAM_HARSUS, 'admin.harsus.*'), 'icon' => 'HS'],
                     ['label' => 'INSPEKSI', 'route' => 'admin.inspeksi.index', 'active' => ['admin.inspeksi.index', 'admin.inspeksi.create', 'admin.inspeksi.show', 'admin.inspeksi.findings.*'], 'icon' => 'IN'],
                     ['label' => 'Antrean Temuan ACC', 'route' => 'admin.inspeksi.queue', 'active' => 'admin.inspeksi.queue', 'icon' => 'AT'],
+                    ['label' => 'Laporan Gangguan', 'route' => 'admin.incidents.index', 'active' => 'admin.incidents.*', 'icon' => 'GG'],
                 ],
             ],
             [
