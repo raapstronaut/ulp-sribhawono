@@ -644,11 +644,14 @@ class WorkOrderExecutionService
         $sentCycle = filled($data['work_cycle'] ?? null) ? (int) $data['work_cycle'] : null;
         $occurredAt = $checkOccurredAt && filled($data['occurred_at'] ?? null) ? self::occurredAt($data['occurred_at']) : null;
 
-        $targetChanged = $sentRevision !== null
-            ? $sentRevision !== $current['target_revision']
-            : ($occurredAt !== null && $current['target_revision'] > 1 && $workOrder->priority_requeued_at !== null && $occurredAt->lt($workOrder->priority_requeued_at));
-        if ($targetChanged) {
+        if ($sentRevision !== null && $sentRevision !== $current['target_revision']) {
             throw new WorkflowConflictException('Target WO sudah diganti TL Teknik sejak data WO diunduh. Muat ulang WO dan kerjakan target yang baru; kiriman untuk target lama tidak diterima.', 'WO_TARGET_CHANGED', $current);
+        }
+        // Klien lama tanpa revisi dapat memulai/melapor offline SETELAH penggantian dengan data target lama
+        // (start dan laporan diantrekan, occurred_at = waktu kerja). Waktu tidak cukup membedakannya, jadi WO
+        // yang targetnya pernah diganti hanya menerima kiriman yang menyebut revisi target.
+        if ($sentRevision === null && $current['target_revision'] > 1) {
+            throw new WorkflowConflictException('Target WO ini pernah diganti TL Teknik. Kiriman tanpa revisi target tidak dapat dipastikan untuk target yang baru; muat ulang WO dengan aplikasi versi terbaru.', 'WO_TARGET_REVISION_REQUIRED', $current);
         }
 
         $cycleChanged = $sentCycle !== null

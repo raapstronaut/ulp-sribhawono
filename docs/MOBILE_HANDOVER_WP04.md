@@ -2,7 +2,7 @@
 
 Dokumen ini untuk koordinasi backend dengan pemilik Android. Status: **draf, belum dikirim ke Radit.** WP-04 tidak mengubah Flutter/Android. Semua perubahan API bersifat **aditif**: client lama tetap berjalan.
 
-Prasyarat: migrasi WP-04 (`2026_12_15_000001`) **belum diterapkan** di DB mana pun selain DB uji terisolasi. Sebelum migrasi, server selalu mengirim `target_revision = 1` dan `work_cycle = 1`, dan mengabaikan nilai revisi dari client.
+Migrasi WP-04 (`2026_12_15_000001`) sudah diterapkan di DB dev lokal (batch 14), tetapi belum di DB bersama atau produksi. WP-04 **tidak memiliki feature flag**: begitu skema ada, fitur aktif. Di server tanpa migrasi, server selalu mengirim `target_revision = 1` dan `work_cycle = 1`, dan mengabaikan nilai revisi dari client.
 
 ## Apa yang berubah di sisi operasi
 
@@ -73,9 +73,14 @@ Simpan kedua nilai bersama payload di outbox, dan bekukan seperti `client_reques
 |---|---|---|
 | `WO_TARGET_CHANGED` | Target WO diganti setelah data diunduh | **Jangan retry.** Tandai kiriman outbox "Ditolak: target berubah", unduh ulang WO, tunjukkan target baru. Petugas harus bekerja di target baru dengan `client_request_id` **baru**. |
 | `WO_CYCLE_CHANGED` | WO dibuka kembali (siklus baru) setelah data diunduh | **Jangan retry.** Unduh ulang WO. Kiriman siklus lama tidak diterima; pekerjaan siklus baru memakai kunci baru. |
+| `WO_TARGET_REVISION_REQUIRED` | WO pernah diganti targetnya, tetapi kiriman tidak menyebut `target_revision` (build lama) | **Jangan retry.** Build baru wajib mengirim revisi. Build lama: tampilkan pesan; pekerjaan dicatat lewat Web Admin atau build baru. |
 | (tanpa `code`) | Konflik status lama (mis. WO sudah selesai/dibatalkan) | Perilaku lama: muat ulang WO. |
 
-Klien lama yang tidak mengirim revisi tetap terlindungi sebagian: laporan dengan `occurred_at` sebelum penggantian atau buka kembali ditolak dengan kode yang sama. Laporan tanpa `occurred_at` dari klien lama tidak dapat dibedakan. Karena itu, pengiriman revisi diperlukan agar perlindungan penuh.
+Dampak ke build lama (Flutter saat ini tidak mengirim revisi; `start` diantrekan offline; laporan membawa `occurred_at` waktu kerja):
+
+- WO yang **tidak pernah** diganti targetnya: tidak ada perubahan perilaku.
+- WO yang **pernah** diganti targetnya: semua mutasi tanpa `target_revision` ditolak `409 WO_TARGET_REVISION_REQUIRED`. Ini mencegah pekerjaan di tiang lama yang dikerjakan offline setelah penggantian tercatat sebagai pekerjaan tiang baru. Akibatnya, WO itu tidak dapat dikerjakan dari build lama.
+- WO yang dibuka kembali: laporan dengan `occurred_at` sebelum buka kembali ditolak `409 WO_CYCLE_CHANGED`. Laporan siklus baru dari build lama tetap diterima.
 
 ## Idempotensi dan rekonsiliasi (tetap)
 
@@ -95,4 +100,4 @@ Klien lama yang tidak mengirim revisi tetap terlindungi sebagian: laporan dengan
 2. WO `SELESAI` → TL buka kembali hari ini → WO muncul di feed → laporan siklus lama ditolak `WO_CYCLE_CHANGED` → laporan siklus baru diterima.
 3. Koreksi laporan oleh TL → detail WO menampilkan versi berlaku dan foto versi asli.
 4. Timeout saat kirim laporan, lalu rekonsiliasi (`200`/`404`), lalu replay.
-5. Build lama tanpa field revisi tetap dapat membuka feed, detail, dan mengirim laporan normal.
+5. Build lama tanpa field revisi tetap dapat membuka feed, detail, dan mengirim laporan normal untuk WO yang tidak pernah diganti; WO yang pernah diganti → `409 WO_TARGET_REVISION_REQUIRED`.

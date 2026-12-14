@@ -1,6 +1,6 @@
 # WP-04 — Admin Work Order Management
 
-Status: **implementasi lokal di `main`, belum di-push.** Migrasi WP-04 `2026_12_15_000001_add_work_order_management_revisions` **belum diterapkan** ke database utama dan menunggu persetujuan terpisah dari Rafi. Selama migrasi belum ada, seluruh perilaku sama dengan sebelum WP-04 (lihat §8).
+Status: **implementasi lokal di `main`, belum di-push.** Migrasi WP-04 `2026_12_15_000001_add_work_order_management_revisions` **diterapkan ke DB dev lokal `ulp_sribhawono_dev` pada 14 Desember 2026 (batch 14)** atas persetujuan Rafi khusus DB dev lokal. Migrasi ini belum diterapkan ke DB bersama atau produksi. WP-04 tidak memiliki feature flag: fitur aktif begitu skema tersedia (lihat §6a untuk dampak ke Android lama). Di DB tanpa migrasi, seluruh perilaku sama dengan sebelum WP-04 (lihat §8).
 
 Dokumen ini mencatat keputusan Rafi dan keputusan teknis pengembang. Dokumen ini **bukan** pengesahan PLN.
 
@@ -20,6 +20,16 @@ Dokumen ini mencatat keputusan Rafi dan keputusan teknis pengembang. Dokumen ini
 12. Buka kembali tidak boleh menghitung realisasi dua kali.
 
 "TL Teknik" = akun role `ADMIN` Web Admin (satu-satunya role Web Admin). Akun lapangan mendapat `403`.
+
+## 1a. Default development (bukan pengesahan PLN)
+
+Ditetapkan Rafi untuk development. Semua butir ini adalah keputusan development, **bukan** pengesahan PLN:
+
+- `installed_quantity` pada siklus buka kembali = jumlah yang benar-benar dipasang pada kunjungan itu.
+- Buka kembali hanya untuk WO `SELESAI` non-P0. `DIBATALKAN` dan `SELESAI_DITERUSKAN` tidak dapat dibuka kembali.
+- P0 memakai mekanisme tindak lanjut WP-03 (temuan → WO/P0 tindak lanjut), bukan buka kembali.
+- Koreksi laporan mempertahankan bukti dan personel asli. Koreksi dengan foto tambahan belum menjadi scope.
+- Ganti target ditolak bila pekerjaan pernah dimulai, sudah ada laporan, atau ada dependensi operasional (limpahan, kendala, sumber temuan/P0/WO asal) yang tidak aman dipindahkan.
 
 ## 2. Ganti target
 
@@ -97,7 +107,7 @@ Realisasi APKUK per WO (`work_order_apkuk_targets.installed_quantity`) = jumlah 
 - `TEMUAN_SUDAH_LENGKAP` yang disetujui di siklus > 1 mempertahankan realisasi sebelumnya dan menetapkan sisa 0. Di siklus 1 perilakunya tetap seperti sebelumnya (0/0).
 - Jumlah WO selesai dihitung per WO, sehingga identitas tunggal tidak terhitung ganda. `completed_at` berpindah ke penyelesaian terakhir; nilai lama ada di `work_order_reopens`.
 
-**Asumsi teknis yang perlu dikonfirmasi Rafi:** `installed_quantity` pada laporan siklus buka kembali berarti jumlah yang dipasang **pada kunjungan itu**, bukan total di tiang. Android perlu menampilkan label yang sesuai.
+**Default development (Rafi):** `installed_quantity` pada laporan siklus buka kembali berarti jumlah yang dipasang **pada kunjungan itu**, bukan total di tiang. Android perlu menampilkan label yang sesuai.
 
 ## 6. Perlindungan kiriman offline (API mobile)
 
@@ -105,11 +115,33 @@ Bagian ini ditujukan untuk tim Android; rinciannya ada di `docs/MOBILE_HANDOVER_
 
 - `GET /work-feed` dan `GET /work-orders/{id}` menambah field `target_revision`, `work_cycle`, dan `priority_requeued`.
 - `start`, `reports`, `reschedules`, `escalations`, dan `issues` menerima `target_revision` dan `work_cycle` opsional. Bila nilai yang dikirim tidak lagi berlaku, server menjawab `409` dengan `errors.code[0]` = `WO_TARGET_CHANGED` atau `WO_CYCLE_CHANGED`, serta `current` berisi `{work_order_id, code, status, target_revision, work_cycle}`.
-- Klien lama tanpa revisi: laporan dengan `occurred_at` sebelum penggantian target atau buka kembali juga ditolak dengan kode yang sama.
+- Klien tanpa revisi pada WO yang **pernah diganti targetnya** (`target_revision > 1`) ditolak `409 WO_TARGET_REVISION_REQUIRED` untuk semua mutasi. Lihat §6a.
+- Klien tanpa revisi pada WO yang dibuka kembali: laporan dengan `occurred_at` sebelum `reopened_at` ditolak `409 WO_CYCLE_CHANGED`.
 - Pemeriksaan diulang di bawah kunci baris WO setelah foto diunggah, sehingga penggantian yang terjadi bersamaan tidak lolos.
 - Laporan baru menyimpan `work_cycle` dan `target_revision`.
 - Idempotensi tetap. Retry identik dengan kunci yang sama menghasilkan replay, termasuk sesudah target diganti atau WO dibuka kembali, karena itu kiriman yang sama. Kunci sama dengan revisi berbeda menghasilkan `422`.
 - Kiriman target atau siklus lama **tidak pernah** dicatat sebagai kiriman target atau siklus baru.
+
+## 6a. Dampak ke Android lama (build tanpa `target_revision`)
+
+Hasil pemeriksaan kode Flutter yang ada (read-only, tidak diubah):
+
+- `start` diantrekan di outbox saat offline atau timeout.
+- Laporan dibekukan dengan `occurred_at` = waktu kerja di lapangan.
+- Klien tidak mengirim revisi.
+
+Skenario berbahaya: WO diunduh dengan target A, lalu TL mengganti target menjadi B. Petugas yang masih offline bekerja di tiang A **setelah** penggantian, lalu start dan laporan terkirim saat online. Pemeriksaan berbasis `occurred_at` tidak dapat menangkap ini, karena waktunya memang lebih baru.
+
+Perbaikan: WO dengan `target_revision > 1` hanya menerima mutasi yang menyebut `target_revision` (start, laporan, reschedule, limpahan, kendala). Tanpa revisi, server menjawab `409 WO_TARGET_REVISION_REQUIRED` beserta `current`. Build lama menampilkan pesan server sebagai konflik.
+
+Konsekuensi operasional:
+
+- Selama build Android belum mengirim revisi, WO yang targetnya pernah diganti **tidak dapat dikerjakan dari aplikasi lama**. Kiriman tidak hilang dan tidak tercatat salah.
+- Selama masa itu, sebaiknya TL tidak memakai ganti target untuk tim yang memakai build lama. Alternatifnya, pencatatan dilakukan lewat Web Admin "Catat atas nama tim".
+- WO yang tidak pernah diganti tetap menerima klien lama seperti biasa.
+- Buka kembali tetap kompatibel dengan klien lama. Kiriman siklus lama sudah terkirim sebelum WO selesai, dan sisa antrean dengan `occurred_at` sebelum buka kembali ditolak.
+
+Form Web Admin (mulai, laporan, limpahan, kendala) membawa revisi sebagai field tersembunyi, sehingga halaman yang dibuka sebelum penggantian juga ditolak.
 
 ## 7. Skema (aditif, tanpa backfill)
 
@@ -125,7 +157,25 @@ Bagian ini ditujukan untuk tim Android; rinciannya ada di `docs/MOBILE_HANDOVER_
 
 Baris lama otomatis bernilai revisi 1 dan siklus 1 lewat default kolom. Di PostgreSQL ≥ 11, penambahan kolom `NOT NULL DEFAULT` konstan hanya mengubah metadata, tanpa rewrite tabel.
 
-**SQL pretend** (`ulp_sribhawono_dev`, tidak dieksekusi): seluruhnya `alter table … add column`, `create table`, `add constraint` (FK/unik/PK), dan satu `create index`. Tidak ada `drop`, `update`, atau `delete`.
+**Penerapan DB dev lokal (14 Desember 2026, batch 14):**
+
+- Pemeriksaan sebelum apply:
+  - hanya migrasi ini yang pending;
+  - pretend 27 statement, seluruhnya aditif (7 kecocokan kata "delete" adalah klausa FK `on delete restrict`);
+  - `work_order_reports` kosong.
+- Hasil sesudah apply:
+  - kolom, 2 tabel baru, FK, unique, dan index `(work_order_id, work_cycle)` sesuai;
+  - empat WO legacy bernilai `target_revision = 1`, `work_cycle = 1`, `priority_requeued_at`/`reopened_at` `NULL`;
+  - snapshot semantik 64 tabel (kolom baru dikecualikan) identik, ditambah 2 tabel baru kosong dan 1 baris `migrations`;
+  - tidak ada migrasi pending.
+- Smoke read-only:
+  - 14 halaman Admin HTTP 200 tanpa galat SQL;
+  - tab "Kelola WO", "Ganti target", "Buka kembali WO", dan "Riwayat target" tampil di keempat detail WO;
+  - endpoint GET mobile normal;
+  - `work-feed` HARSUS/ROW memuat `target_revision = 1`, `work_cycle = 1`, `priority_requeued = false`.
+- Tidak ada transaksi bisnis uji di DB utama.
+
+**SQL pretend** (`ulp_sribhawono_dev`, ditinjau sebelum apply): seluruhnya `alter table … add column`, `create table`, `add constraint` (FK/unik/PK), dan satu `create index`. Tidak ada `drop`, `update`, atau `delete`.
 
 **Uji isolasi:** `migrate` → `migrate:rollback --step=1` → `migrate` pada SQLite `:memory:` lulus. `down()` sempat gagal di SQLite karena indeks unik belum di-drop sebelum kolomnya; ini sudah diperbaiki.
 
@@ -158,10 +208,11 @@ Baris lama otomatis bernilai revisi 1 dan siklus 1 lewat default kolom. Di Postg
 
 ## 10. Keputusan terbuka / ditahan
 
-- Makna `installed_quantity` pada siklus buka kembali (per kunjungan vs total di tiang): **Rafi** (§5).
+- Makna `installed_quantity` pada siklus buka kembali: default development = per kunjungan (§1a). Pengesahan PLN belum ada.
 - Buka kembali WO P0, `SELESAI_DITERUSKAN`, dan `DIBATALKAN`: **ditahan** sampai ada aturan.
 - Koreksi laporan dengan foto tambahan: belum didukung; perlu keputusan bila dibutuhkan.
 - Ganti target WO yang sudah memiliki kendala, laporan, atau limpahan: ditolak (konservatif).
 - Pemilih target di Web Admin masih berupa input ID dengan tautan ke daftar kandidat, tanpa redesign.
-- Penerapan migrasi WP-04 ke DB utama, DB bersama, atau produksi: **butuh persetujuan terpisah Rafi**.
+- Penerapan migrasi WP-04 ke DB bersama atau produksi: **butuh persetujuan terpisah Rafi**. DB dev lokal sudah.
+- Build Android yang mengirim `target_revision`: diperlukan sebelum ganti target dipakai untuk tim lapangan (§6a).
 - Pengesahan PLN atas keputusan [RAFI]: belum ada.

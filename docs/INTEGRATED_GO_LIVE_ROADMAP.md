@@ -256,8 +256,15 @@ WP-04 diimplementasikan pada `main` (lokal, belum di-push). Cakupannya:
 - perlindungan kiriman offline lewat `target_revision`/`work_cycle` (`409 WO_TARGET_CHANGED`/`WO_CYCLE_CHANGED`);
 - tab "Kelola WO" di detail WO Web Admin.
 
-`SELESAI_DITERUSKAN`, `DIBATALKAN`, dan WO P0 tidak dapat dibuka kembali (ditahan sampai ada aturan).
+- WO yang pernah diganti targetnya hanya menerima kiriman yang menyebut `target_revision` (`409 WO_TARGET_REVISION_REQUIRED`). Aturan ini menutup celah build Android lama yang mengantrekan `start` atau laporan offline untuk tiang lama.
 
-Migration `2026_12_15_000001` **belum** diterapkan ke DB mana pun selain DB uji terisolasi dan menunggu persetujuan terpisah Rafi. SQL pretend seluruhnya aditif, dan `up/down/up` lulus pada SQLite `:memory:`.
+`SELESAI_DITERUSKAN`, `DIBATALKAN`, dan WO P0 tidak dapat dibuka kembali. Batasan ini, makna `installed_quantity` per kunjungan, dan koreksi tanpa foto tambahan adalah default development, bukan pengesahan PLN.
+
+Migration `2026_12_15_000001` diterapkan ke `ulp_sribhawono_dev` pada 14 Desember 2026 (batch 14) atas persetujuan Rafi khusus DB dev lokal.
+
+- SQL pretend seluruhnya aditif, dan `up/down/up` lulus pada SQLite `:memory:`.
+- Snapshot data bisnis identik secara semantik. Empat WO legacy bernilai revisi 1 dan siklus 1.
+- Smoke read-only: 14 halaman Admin HTTP 200 dan tab "Kelola WO" tampil. Field `target_revision`/`work_cycle` ada di `work-feed`.
+- Belum diterapkan ke DB bersama. WP-04 tidak memiliki flag, sehingga ganti target perlu build Android yang mengirim revisi sebelum dipakai untuk tim lapangan.
 
 Handover: `docs/WP04_WORK_ORDER_MANAGEMENT.md`, `docs/MOBILE_HANDOVER_WP04.md`, dan `docs/MOBILE_HANDOVER_CONSOLIDATED_WP02_WP04.md`.

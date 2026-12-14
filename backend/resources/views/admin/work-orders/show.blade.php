@@ -296,6 +296,7 @@
                     @if ($startable)
                         <form method="POST" action="{{ route('admin.work-orders.start', $wo) }}" class="flex flex-col gap-3 rounded-lg border border-slate-200 p-4 sm:flex-row sm:items-end">
                             @csrf
+                            <input type="hidden" name="target_revision" value="{{ $wo->currentTargetRevision() }}"><input type="hidden" name="work_cycle" value="{{ $wo->currentWorkCycle() }}">
                             <x-admin.select name="field_team_id" label="Tim pelaksana" :options="$teams->pluck('name', 'id')->all()" :value="$wo->field_team_id" placeholder="(sesuai WO)" class="sm:w-64" />
                             <x-admin.button>Tandai mulai dikerjakan</x-admin.button>
                         </form>
@@ -304,6 +305,7 @@
                     @if ($workable)
                         <form method="POST" action="{{ route('admin.work-orders.reports', $wo) }}" enctype="multipart/form-data" class="space-y-3 rounded-lg border border-slate-200 p-4" data-confirm="Simpan laporan pelaksanaan ini? Status WO akan berubah sesuai jenis laporan.">
                             @csrf
+                            <input type="hidden" name="target_revision" value="{{ $wo->currentTargetRevision() }}"><input type="hidden" name="work_cycle" value="{{ $wo->currentWorkCycle() }}">
                             <h3 class="text-sm font-bold text-slate-900">Laporan pelaksanaan</h3>
                             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                                 <x-admin.select name="report_type" label="Jenis laporan" :options="$reportTypes" required />
@@ -339,6 +341,7 @@
                     @if ($workable && $escalationTargets !== [])
                         <form method="POST" action="{{ route('admin.work-orders.escalations', $wo) }}" class="space-y-3 rounded-lg border border-slate-200 p-4">
                             @csrf
+                            <input type="hidden" name="target_revision" value="{{ $wo->currentTargetRevision() }}"><input type="hidden" name="work_cycle" value="{{ $wo->currentWorkCycle() }}">
                             <h3 class="text-sm font-bold text-slate-900">Ajukan limpahan ke tim lain</h3>
                             <p class="text-[11px] text-slate-500">Untuk kebutuhan pemadaman, peralatan khusus, atau kompetensi teknis. Hujan/akses sementara gunakan reschedule. WO sumber tidak dihapus; ACC di Review & Validasi.</p>
                             @if ($escalationReasons === [])
@@ -357,6 +360,7 @@
 
                     <form method="POST" action="{{ route('admin.work-orders.issues', $wo) }}" class="space-y-3 rounded-lg border border-slate-200 p-4">
                         @csrf
+                        <input type="hidden" name="target_revision" value="{{ $wo->currentTargetRevision() }}"><input type="hidden" name="work_cycle" value="{{ $wo->currentWorkCycle() }}">
                         <h3 class="text-sm font-bold text-slate-900">Catat kendala / special case</h3>
                         <x-admin.select name="issue_type" label="Jenis kendala" :options="$issueTypes" placeholder="Pilih jenis" required />
                         <x-admin.textarea name="description" label="Uraian" rows="2" required />

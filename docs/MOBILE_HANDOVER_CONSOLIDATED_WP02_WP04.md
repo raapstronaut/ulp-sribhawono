@@ -8,7 +8,7 @@ Status aktivasi per 14 Desember 2026:
 |---|---|---|---|---|
 | WP-02 siklus POSKO, reschedule efektif, readiness PASILA | di `main` | sudah | generator, opener otomatis, scheduler **mati** | belum |
 | WP-03 P0 lapangan, temuan, limpahan UTAMA/INDEPENDEN | di `main` | sudah (batch 13) | `P0_FIELD_WORKFLOW_ENABLED` **mati** | belum |
-| WP-04 ganti target, buka kembali, koreksi laporan | di `main` | **belum** (menunggu persetujuan) | tanpa flag; aktif bila migrasi ada | belum |
+| WP-04 ganti target, buka kembali, koreksi laporan | di `main` | sudah (batch 14) | **tanpa flag**; aktif karena migrasi ada | belum |
 
 Belum ada yang dinyatakan siap produksi. DB bersama dan produksi belum menerima migrasi WP-03 maupun WP-04.
 
@@ -137,6 +137,7 @@ Respons `201`: `{ "data": { "report_id", "verification_status", "work_order": {â
 | `404` | â€” | di luar cakupan, atau rekonsiliasi: belum ter-commit | untuk rekonsiliasi: kirim ulang payload yang sama |
 | `409` | `WO_TARGET_CHANGED` | target diganti TL | **jangan retry**; unduh ulang WO; kerjakan target baru dengan kunci baru |
 | `409` | `WO_CYCLE_CHANGED` | WO dibuka kembali | **jangan retry**; unduh ulang WO |
+| `409` | `WO_TARGET_REVISION_REQUIRED` | WO pernah diganti targetnya; kiriman tanpa `target_revision` | **jangan retry**; build baru wajib kirim revisi |
 | `409` | (tanpa kode) | konflik status (WO selesai/batal, P0 sudah temuan, dll.) | muat ulang WO; jangan retry otomatis |
 | `413` | â€” | payload terlalu besar | kompres/pecah foto |
 | `422` | `errors.client_request_id` | kunci sama, isi berbeda | **jangan** retry dengan kunci itu; buat kunci baru hanya untuk kiriman yang memang baru |
@@ -160,7 +161,7 @@ Respons `201`: `{ "data": { "report_id", "verification_status", "work_order": {â
 - Semua perubahan respons WP-02 s.d. WP-04 bersifat aditif. Ada dua titik **berpotensi breaking** yang harus dicek di build saat ini (WP-03):
   - `pasila_session` di `GET /p0` dan `p0.pasila_session_code` di work-feed dapat `null`, tetapi hanya setelah flag P0 lapangan aktif;
   - enum tahap atau filter yang di-hardcode.
-- Build lama tanpa `target_revision` tetap berfungsi. Perlindungan data basi hanya sebagian, berdasarkan `occurred_at`; build baru wajib mengirim revisi.
+- Build lama tanpa `target_revision` tetap berfungsi untuk WO yang tidak pernah diganti targetnya. Untuk WO yang **pernah** diganti, semua mutasi build lama ditolak `409 WO_TARGET_REVISION_REQUIRED`. Ini disengaja: build lama dapat memulai dan melapor offline untuk tiang lama setelah penggantian, dan server tidak boleh mencatatnya sebagai pekerjaan tiang baru. Build baru wajib mengirim revisi.
 - WO yang dibuka kembali muncul lagi di feed aktif. Build lama yang menyembunyikan WO karena pernah `SELESAI` di cache lokal perlu diperbaiki.
 
 ## 8. Kriteria penerimaan Android (untuk joint test)

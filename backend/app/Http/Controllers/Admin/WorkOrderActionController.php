@@ -60,7 +60,7 @@ class WorkOrderActionController extends Controller
     public function start(Request $request, WorkOrder $workOrder, WorkOrderExecutionService $execution): RedirectResponse
     {
         $data = $request->validate(['field_team_id' => ['nullable', 'uuid']]);
-        $execution->start($workOrder, FieldActor::admin($request->user(), $this->team($data['field_team_id'] ?? null, $workOrder)));
+        $execution->start($workOrder, FieldActor::admin($request->user(), $this->team($data['field_team_id'] ?? null, $workOrder)), $this->revision($request, $workOrder));
 
         return redirect()->route('admin.work-orders.show', $workOrder)->with('flash', 'WO ditandai sedang dikerjakan.');
     }
@@ -90,7 +90,7 @@ class WorkOrderActionController extends Controller
         $data['personnel_names'] = array_map('trim', explode(',', (string) ($data['personnel_names'] ?? '')));
         $data['occurred_at'] = CarbonImmutable::parse($data['occurred_at'], ShiftService::TIMEZONE)->utc()->toIso8601String();
 
-        $report = $execution->submitReport($workOrder, FieldActor::admin($request->user(), $team), $data, [
+        $report = $execution->submitReport($workOrder, FieldActor::admin($request->user(), $team), $data + $this->revision($request, $workOrder), [
             'before' => $request->file('photos_before', []),
             'after' => $request->file('photos_after', []),
         ], WorkOrderMedia::SOURCE_GALLERY);
@@ -117,7 +117,7 @@ class WorkOrderActionController extends Controller
             'reason_code' => $data['reason_code'],
             'note' => $data['note'],
             'escalation_kind' => $data['escalation_kind'] ?? null,
-        ]);
+        ] + $this->revision($request, $workOrder));
 
         return redirect()->route('admin.work-orders.show', $workOrder)->with('flash', 'Permintaan limpahan dibuat dan menunggu ACC di Review & Validasi.');
     }
@@ -129,9 +129,29 @@ class WorkOrderActionController extends Controller
             'description' => ['required', 'string', 'min:10', 'max:2000'],
         ]);
 
-        $execution->reportIssue($workOrder, FieldActor::admin($request->user()), $data);
+        $execution->reportIssue($workOrder, FieldActor::admin($request->user()), $data + $this->revision($request, $workOrder));
 
         return redirect()->route('admin.work-orders.show', $workOrder)->with('flash', 'Kendala tercatat dan dipantau di Special Case.');
+    }
+
+    /**
+     * WP-04: revisi target/siklus yang dilihat Admin. Form detail WO mengirimnya sebagai field tersembunyi
+     * sehingga halaman yang basi (dibuka sebelum ganti target/buka kembali) tertolak 409; tanpa field,
+     * Admin dianggap bertindak atas keadaan WO saat ini.
+     *
+     * @return array{target_revision: int, work_cycle: int}
+     */
+    private function revision(Request $request, WorkOrder $workOrder): array
+    {
+        $data = $request->validate([
+            'target_revision' => ['nullable', 'integer', 'min:1'],
+            'work_cycle' => ['nullable', 'integer', 'min:1'],
+        ]);
+
+        return [
+            'target_revision' => (int) ($data['target_revision'] ?? $workOrder->currentTargetRevision()),
+            'work_cycle' => (int) ($data['work_cycle'] ?? $workOrder->currentWorkCycle()),
+        ];
     }
 
     private function team(?string $teamId, WorkOrder $workOrder): ?FieldTeam

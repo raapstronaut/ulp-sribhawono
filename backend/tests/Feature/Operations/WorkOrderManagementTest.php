@@ -138,9 +138,15 @@ class WorkOrderManagementTest extends OperationsTestCase
             ->assertStatus(409)->assertJsonPath('errors.code.0', 'WO_TARGET_CHANGED')->assertJsonPath('current.target_revision', 2);
         $this->report($wo, 'offline-lama', ['target_revision' => 1])
             ->assertStatus(409)->assertJsonPath('errors.code.0', 'WO_TARGET_CHANGED')->assertJsonPath('errors.workflow.0', fn ($m) => str_contains($m, 'Target WO sudah diganti'));
-        // Klien lama tanpa revisi, tetapi waktu pelaksanaan sebelum penggantian.
-        $this->report($wo, 'offline-legacy', ['occurred_at' => now()->subMinutes(3)->toIso8601String()])
-            ->assertStatus(409)->assertJsonPath('errors.code.0', 'WO_TARGET_CHANGED');
+        // Android lama (tanpa revisi): start diantrekan offline dan laporan untuk tiang lama dikerjakan SETELAH
+        // penggantian (occurred_at lebih baru). Waktu tidak cukup → WO yang pernah diganti mewajibkan revisi.
+        $this->api($this->poskoAccount)->postJson("/api/v1/mobile/work-orders/{$wo->id}/start")
+            ->assertStatus(409)->assertJsonPath('errors.code.0', 'WO_TARGET_REVISION_REQUIRED')->assertJsonPath('current.target_revision', 2);
+        $this->report($wo, 'offline-legacy-sebelum', ['occurred_at' => now()->subMinutes(3)->toIso8601String()])
+            ->assertStatus(409)->assertJsonPath('errors.code.0', 'WO_TARGET_REVISION_REQUIRED');
+        $this->report($wo, 'offline-legacy-sesudah', ['occurred_at' => now()->addMinute()->toIso8601String()])
+            ->assertStatus(409)->assertJsonPath('errors.code.0', 'WO_TARGET_REVISION_REQUIRED');
+        $this->assertNull($wo->refresh()->started_at);
         $this->assertSame([0, 0, WorkOrderStatus::Ditugaskan], [WorkOrderReport::query()->count(), WorkOrderMedia::query()->count(), $wo->refresh()->status]);
 
         $this->report($wo, 'baru-1', ['target_revision' => 2, 'work_cycle' => 1])->assertCreated()->assertJsonPath('meta.idempotent_replay', false);
@@ -154,6 +160,27 @@ class WorkOrderManagementTest extends OperationsTestCase
             ->assertJsonPath('data.report_id', $report->id)->assertJsonMissingPath('data.target_revision');
         $this->api($this->poskoAccount)->getJson("/api/v1/mobile/work-orders/{$wo->id}")->assertOk()
             ->assertJsonPath('data.target_revision', 2)->assertJsonPath('data.reports.0.target_revision', 2);
+    }
+
+    public function test_admin_forms_carry_the_revision_so_a_stale_page_is_rejected(): void
+    {
+        $wo = $this->createApkukWorkOrder($this->apkuk());
+        $this->replaceTarget($wo, ['apkuk_id' => $this->apkuk(), 'reason' => 'Ganti tiang'])->assertSessionHasNoErrors();
+
+        // Halaman dibuka sebelum penggantian (revisi 1) → ditolak; halaman terbaru → diterima.
+        $this->web()->from(route('admin.work-orders.show', $wo))->post(route('admin.work-orders.start', $wo), ['target_revision' => 1, 'work_cycle' => 1])->assertSessionHasErrors('workflow');
+        $this->assertNull($wo->refresh()->started_at);
+        $this->web()->get(route('admin.work-orders.show', $wo))->assertOk()->assertSee('name="target_revision" value="2"', false);
+        $this->web()->post(route('admin.work-orders.start', $wo), ['target_revision' => 2, 'work_cycle' => 1])->assertSessionHasNoErrors();
+        $this->assertSame(WorkOrderStatus::Dikerjakan, $wo->refresh()->status);
+    }
+
+    public function test_work_orders_whose_target_never_changed_still_accept_legacy_clients(): void
+    {
+        $wo = $this->createApkukWorkOrder($this->apkuk());
+        $this->api($this->poskoAccount)->postJson("/api/v1/mobile/work-orders/{$wo->id}/start")->assertOk();
+        $this->report($wo, 'legacy-normal', ['installed_quantity' => 3])->assertCreated();
+        $this->assertSame([WorkOrderStatus::Selesai, 1, 1], [$wo->refresh()->status, WorkOrderReport::query()->sole()->target_revision, WorkOrderReport::query()->sole()->work_cycle]);
     }
 
     // ------------------------------------------------------------ B. koreksi laporan
