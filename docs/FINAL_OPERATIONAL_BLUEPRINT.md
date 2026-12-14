@@ -332,3 +332,16 @@ Untuk paket kerja WP-02, keputusan pengembangan Rafi yang menggantikan status te
 - `SELESAI_DITERUSKAN` dipertahankan untuk limpahan utama, bukan eskalasi independen.
 
 Implementasi lokal dan handover rinci dicatat dalam `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` serta `docs/MOBILE_HANDOVER_WP02.md`. Catatan ini tidak mengubah keputusan PLN yang belum disahkan dan tidak menyatakan lingkungan produksi telah diaktifkan.
+
+## 20. Addendum implementasi WP-03 (14 Desember 2026)
+
+WP-03 diimplementasikan secara lokal di balik flag `P0_FIELD_WORKFLOW_ENABLED`, yang secara bawaan mati. Migrasi aditifnya belum diterapkan ke database utama sampai disetujui Rafi.
+
+Keputusan teknis:
+
+- **D-09**: P0 dari WO harian tertaut ke WO asal (`p0_items.source_work_order_id`) tanpa sesi PASILA fiktif. P0 dari PASILA tetap tertaut ke sesi.
+- **D-10**: `SELESAI_DITERUSKAN` dipakai untuk limpahan UTAMA dan konversi P0 menjadi temuan. Keduanya bukan penyelesaian fisik. Limpahan INDEPENDEN tidak mengubah WO induk.
+
+Aturan lama §17 tentang "P0 SYSTEM menunggu ACC, pengganti wajib, P0 terikat sesi" dan "ACC limpahan menutup WO asal" tergantikan pada jalur baru. Data lama tetap dibaca apa adanya.
+
+Rincian ada di `docs/WP03_FIELD_P0_AND_ESCALATION.md` dan `docs/MOBILE_HANDOVER_WP03.md`. Catatan ini bukan pengesahan PLN. Kebijakan K3 tentang jenis pekerjaan yang layak bagi POSKO tidak ditetapkan sistem.

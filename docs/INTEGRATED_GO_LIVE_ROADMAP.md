@@ -226,3 +226,22 @@ WP-02 telah diimplementasikan pada `main` dan migration ledger telah diterapkan 
 Post-check: migration tidak memiliki pending lain, ledger kosong, dan checksum/jumlah tabel bisnis tidak berubah. Smoke/render contract terisolasi lulus 103/103 test dengan 1.381 assertion. Smoke render langsung pada PostgreSQL kemudian dijalankan in-process pada 14 Desember 2026, tanpa port baru, dengan transaksi `READ ONLY` dan tanpa membuat token. Hasilnya: 9 halaman Admin HTTP 200 tanpa SQL error; API mobile dashboard, work-feed, dan PASILA sesuai kontrak; snapshot data tidak berubah. Rincian ada di `docs/WP02_POSKO_OPERATIONAL_CYCLE.md`. Tidak ada klaim concurrency PostgreSQL penuh.
 
 Implementasi dan migration development tidak berarti paket siap produksi. Aktivasi flag, scheduler, snapshot/restore test, keputusan data historis, smoke test environment target, dan joint test Android tetap menjadi prasyarat GO LIVE. Handover: `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` dan `docs/MOBILE_HANDOVER_WP02.md`.
+
+## WP-03 checkpoint lokal (14 Desember 2026)
+
+WP-03 diimplementasikan pada `main` (lokal, belum di-push). Cakupannya:
+
+- P0 lapangan POSKO dari WO harian atau PASILA tanpa ACC awal, di luar kuota;
+- verifikasi TL Teknik dengan BEFORE/AFTER;
+- penolakan tanpa pengganti wajib;
+- konversi P0 tidak tuntas menjadi temuan yang atomik dan idempoten;
+- validasi temuan ke POSKO, ROW, atau HARSUS;
+- limpahan UTAMA/INDEPENDEN;
+- rekonsiliasi `client_request_id`;
+- pembaruan Web Admin.
+
+Flag `P0_FIELD_WORKFLOW_ENABLED` mati secara bawaan. Kriteria penerimaan (a)–(f) di atas diuji pada SQLite terisolasi. Konkurensi PostgreSQL penuh belum diuji.
+
+Migration `2026_12_14_000001` **belum** diterapkan ke `ulp_sribhawono_dev` dan menunggu review Rafi. Smoke render read-only pada DB utama tanpa migrasi menghasilkan HTTP 200 tanpa SQL error (mode legacy), dan snapshot data identik.
+
+Prasyarat aktivasi: persetujuan migrasi, backup, joint test Android, dan aktivasi flag. Handover: `docs/WP03_FIELD_P0_AND_ESCALATION.md` dan `docs/MOBILE_HANDOVER_WP03.md`. WP-04 belum dimulai.

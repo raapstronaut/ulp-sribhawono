@@ -354,3 +354,28 @@ Audit baseline di atas tetap dipertahankan sebagai histori. Implementasi lokal W
 Gap berikut **belum** boleh dianggap tertutup untuk GO LIVE: migrasi ledger belum dijalankan pada DB bersama, joint test Android belum dilakukan, backup/restore belum dibuktikan pada run ini, keputusan tiga WO uji dan enam sesi PASILA historis belum diambil, dan flag produksi belum diaktifkan. Tidak ada data bisnis yang diubah untuk WP-02.
 
 Bukti teknis dan kontrak mobile ada di `docs/WP02_POSKO_OPERATIONAL_CYCLE.md` dan `docs/MOBILE_HANDOVER_WP02.md`. Snapshot read-only tetap menunjukkan 3 WO uji `DITUGASKAN` dan 6 sesi PASILA historis `DIBUKA`; keduanya sengaja tidak disentuh.
+
+## WP-03 update (14 Desember 2026)
+
+Implementasi lokal WP-03 menutup gap berikut pada kode, di balik flag dan migrasi yang belum diterapkan:
+
+- H1: P0 lapangan tanpa ACC awal.
+- H3: tanpa batas per shift.
+- H4: penolakan tanpa pengganti wajib.
+- H5: P0 tidak tuntas menjadi temuan.
+- H6: P0 dari WO harian tanpa sesi.
+- H7: `POST p0` dari mobile.
+- I2–I4: limpahan UTAMA/INDEPENDEN dengan WO tindak lanjut tertaut.
+- E4: rantai temuan → WO asal → WO tindak lanjut.
+- U4: teks pengganti wajib dihapus.
+- W3, W4.
+- W10: rekonsiliasi P0 lapangan, temuan, dan limpahan.
+
+Gap ini **belum** tertutup untuk GO LIVE:
+
+- migrasi WP-03 belum diterapkan pada DB utama atau DB bersama;
+- flag belum aktif;
+- joint test Android belum dilakukan;
+- client lama perlu null-check pada `pasila_session`.
+
+Tidak ada data bisnis yang diubah. Snapshot read-only sebelum dan sesudah identik. Bukti ada di `docs/WP03_FIELD_P0_AND_ESCALATION.md`.
