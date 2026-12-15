@@ -57,7 +57,9 @@ Urutannya dari risiko rendah ke tinggi. Setiap langkah butuh persetujuan.
 
 ## 4. Checklist walkthrough browser untuk Rafi
 
-Login sebagai Admin di `http://127.0.0.1:8000/admin`. Semua langkah membaca saja kecuali ditandai.
+Jalankan server dengan `powershell -ExecutionPolicy Bypass -File backend\scripts\serve-lan.ps1 -BindHost 127.0.0.1`. Jangan pakai `php artisan serve`, karena unggahan foto gagal di Windows.
+
+Login sebagai Admin di `http://127.0.0.1:8000/login`. Dashboard ada di `/admin/dashboard`. Semua langkah membaca saja kecuali ditandai.
 
 1. **Navigasi.**
    - Grup sidebar: Beranda, Pekerjaan Lapangan, Data & Jaringan, Monitoring & Validasi, Analitik & Intelligence, Pengaturan & Admin.
