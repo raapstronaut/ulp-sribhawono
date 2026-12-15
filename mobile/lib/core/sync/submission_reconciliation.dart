@@ -20,12 +20,32 @@ class SubmissionReconciliation {
         path =
             'work-orders/${Uri.encodeComponent(match.group(1)!)}'
             '/reports/by-client-request-id/$key';
+      case 'WO_ESCALATION':
+        final match = RegExp(r'^work-orders/([^/]+)/escalations$')
+            .firstMatch(entry.path);
+        if (match == null) return null;
+        path =
+            'work-orders/${Uri.encodeComponent(match.group(1)!)}'
+            '/escalations/by-client-request-id/$key';
       case 'PASILA_FINDING':
         final match = RegExp(r'^pasila/([^/]+)/findings$')
             .firstMatch(entry.path);
         if (match == null) return null;
         path =
             'pasila/${Uri.encodeComponent(match.group(1)!)}'
+            '/findings/by-client-request-id/$key';
+      case 'INCIDENT_CREATE':
+      case 'INCIDENT_RECOVERY':
+      case 'INCIDENT_CORRECTION':
+        // Satu endpoint menerima kunci laporan maupun kunci pembaruan.
+        path = 'incidents/by-client-request-id/$key';
+      case 'P0_CREATE':
+        path = 'p0/by-client-request-id/$key';
+      case 'P0_TO_FINDING':
+        final match = RegExp(r'^p0/([^/]+)/to-finding$').firstMatch(entry.path);
+        if (match == null) return null;
+        path =
+            'p0/${Uri.encodeComponent(match.group(1)!)}'
             '/findings/by-client-request-id/$key';
       default:
         return null;
@@ -39,6 +59,9 @@ class SubmissionReconciliation {
         return null;
       }
       final data = response.data;
+      if (entry.kind.startsWith('INCIDENT_')) {
+        return _validIncident(entry, data) ? data : null;
+      }
       if (data['client_request_id'] != entry.clientRequestId ||
           data['submission_status'] != 'DITERIMA') {
         return null;
@@ -71,6 +94,23 @@ class SubmissionReconciliation {
               data['follow_ups'] is! List) {
             return null;
           }
+        case 'WO_ESCALATION':
+          if (!_nonEmpty(data['escalation_id']) ||
+              !_nonEmpty(data['status']) ||
+              !_nonEmpty(data['target_team_type'])) {
+            return null;
+          }
+        case 'P0_CREATE':
+          if (!_nonEmpty(data['id']) ||
+              !_nonEmpty(data['code']) ||
+              data['work_order'] is! Map) {
+            return null;
+          }
+        case 'P0_TO_FINDING':
+          if (!_nonEmpty(data['id']) ||
+              data['p0_item_id']?.toString() != entry.path.split('/')[1]) {
+            return null;
+          }
       }
       return data;
     } on ApiHttpException {
@@ -80,6 +120,22 @@ class SubmissionReconciliation {
     } on FormatException {
       return null;
     }
+  }
+
+  /// Rekonsiliasi gangguan tidak memuat `submission_status`. Laporan baru
+  /// dikenali dari `client_request_id` laporan; pemulihan/koreksi dari
+  /// `matched_event` pada laporan yang sama.
+  static bool _validIncident(OutboxEntry entry, Map<String, dynamic> data) {
+    if (!_nonEmpty(data['id']) ||
+        !_nonEmpty(data['code']) ||
+        data['validation_status'] == null) {
+      return false;
+    }
+    if (entry.kind == 'INCIDENT_CREATE') {
+      return data['client_request_id'] == entry.clientRequestId;
+    }
+    final matched = data['matched_event'];
+    return matched is Map && data['id']?.toString() == entry.path.split('/')[1];
   }
 
   static bool _nonEmpty(Object? value) =>

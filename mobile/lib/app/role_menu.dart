@@ -8,6 +8,7 @@ enum RoleTab {
   workOrder('Work Order', Icons.format_list_bulleted_rounded),
   pasila('PASILA', Icons.travel_explore_rounded),
   p0('P0', Icons.priority_high_rounded),
+  gangguan('Gangguan', Icons.bolt_rounded),
   pekerjaan('Pekerjaan', Icons.format_list_bulleted_rounded),
   histori('Histori', Icons.history_rounded),
   inspeksi('Inspeksi', Icons.fact_check_outlined),
@@ -28,7 +29,7 @@ enum RoleTab {
 /// dari server (`FieldSession.role`), tidak pernah dari pilihan pengguna.
 ///
 /// Sesuai kontrak API:
-/// - PASILA dan P0 hanya POSKO (endpoint `pasila`/`p0` menolak role lain 403).
+/// - PASILA, P0, dan Laporan Gangguan hanya POSKO (endpoint `pasila`/`p0` menolak role lain 403).
 /// - INSPEKSI tidak menerima WO (`FieldWorkScope`), jadi tanpa tab WO.
 /// - HARSUS dan ROW memakai `work-feed` untuk Pekerjaan dan Histori.
 List<RoleTab> menuFor(FieldRole role) => switch (role) {
@@ -37,6 +38,7 @@ List<RoleTab> menuFor(FieldRole role) => switch (role) {
     RoleTab.workOrder,
     RoleTab.pasila,
     RoleTab.p0,
+    RoleTab.gangguan,
     RoleTab.profil,
   ],
   FieldRole.row || FieldRole.harsus => const [

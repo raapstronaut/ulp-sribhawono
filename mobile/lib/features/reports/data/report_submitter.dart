@@ -5,6 +5,7 @@ import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/sync/outbox_media_store.dart';
 import 'package:mobile/features/reports/data/photo_rules.dart';
+import 'package:mobile/features/reports/data/vegetation_report.dart';
 import 'package:mobile/features/work_orders/data/work_order_actions.dart';
 import 'package:mobile/features/work_orders/models/work_order.dart';
 
@@ -21,6 +22,7 @@ class WorkReportInput {
     required this.occurredAt,
     this.installedQuantity,
     this.notes,
+    this.vegetation,
   });
 
   final String reportType;
@@ -34,6 +36,9 @@ class WorkReportInput {
   final DateTime occurredAt;
   final int? installedQuantity;
   final String? notes;
+
+  /// Observasi vegetasi (hanya laporan ROW `PEKERJAAN_SELESAI`).
+  final VegetationReport? vegetation;
 }
 
 /// SUBMIT laporan WO = simpan aman di HP dulu, kirim belakangan.
@@ -97,6 +102,10 @@ class ReportSubmitter {
       ...input.location.toApiFields(),
       'occurred_at': isoUtc(input.occurredAt),
       'personnel_ids': input.personnelIds,
+      // WP-04: dibekukan dari WO saat laporan disiapkan.
+      ...item.revisionFields,
+      // WP-05: observasi vegetasi dibekukan bersama payload.
+      ...?input.vegetation?.toPayload(),
     };
 
     final int id;

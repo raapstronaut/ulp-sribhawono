@@ -16,7 +16,13 @@ class ActualLocationField extends StatelessWidget {
     required this.controller,
     this.errorText,
     this.openUrl = openExternally,
+    this.title = 'Lokasi pelaksanaan *',
+    this.subtitle = 'Posisi GPS HP saat ini, bukan titik target WO',
   });
+
+  /// Judul dan keterangan kolom (bawaan: lokasi pelaksanaan WO).
+  final String title;
+  final String subtitle;
 
   final LocationCaptureController controller;
   final String? errorText;
@@ -49,11 +55,8 @@ class ActualLocationField extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Lokasi pelaksanaan *', style: AppText.label),
-              Text(
-                'Posisi GPS HP saat ini, bukan titik target WO',
-                style: AppText.caption,
-              ),
+              Text(title, style: AppText.label),
+              Text(subtitle, style: AppText.caption),
               const SizedBox(height: 12),
               if (location != null) ...[
                 Text(

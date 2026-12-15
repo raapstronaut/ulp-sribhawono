@@ -23,7 +23,10 @@ import 'package:mobile/shared/widgets/load_state.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/app/session_gate.dart';
+import 'package:mobile/features/posko/data/p0_field.dart';
+import 'package:mobile/features/posko/home/p0_field_forms.dart';
 import 'package:mobile/features/reports/screens/work_report_screen.dart';
+import 'package:mobile/features/vegetation/vegetation_observations.dart';
 
 /// Artboard desain "4 · Detail WO". Ringkasan langsung dari daftar,
 /// riwayat dimuat dari `GET /work-orders/{id}`.
@@ -193,6 +196,33 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
     if (mounted) await _loadPending();
   }
 
+  /// P0 lapangan dari WO harian: hanya WO APKUK POSKO yang sudah dimulai
+  /// (server memeriksa ulang; fitur dapat belum aktif di server).
+  bool _canCreateP0(WorkOrderItem item) =>
+      _session?.role == FieldRole.posko &&
+      item.isApkuk &&
+      item.teamType == 'POSKO' &&
+      (item.status == WoStatus.dikerjakan || _pending.start != null);
+
+  Future<void> _openCreateP0() async {
+    final session = _session;
+    final item = _item;
+    if (session == null) return;
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => P0CreateScreen(
+          session: session,
+          source: P0OriginType.workOrder,
+          sourceId: item.id,
+          sourceLabel: item.code,
+          groupKey: woGroupKey(item.id),
+          defaultSection: item.section == '-' ? null : item.section,
+        ),
+      ),
+    );
+    if (mounted) await _load();
+  }
+
   void _openQueue() {
     final session = _session;
     if (session == null) return;
@@ -295,6 +325,41 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
               onOpenMaps: _openMaps,
             ),
             const SizedBox(height: 14),
+            if (_canCreateP0(item)) ...[
+              OutlinedButton.icon(
+                onPressed: _openCreateP0,
+                icon: const Icon(Icons.priority_high_rounded, size: 20),
+                label: const Text('Buat P0 dari WO ini'),
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (item.isRow && _session != null) ...[
+              OutlinedButton.icon(
+                key: const ValueKey('open_vegetation_history'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(
+                    builder: (_) =>
+                        VegetationObservationsScreen(session: _session!),
+                  ),
+                ),
+                icon: const Icon(Icons.history_rounded, size: 20),
+                label: const Text('Riwayat vegetasi per ID POHON'),
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (item.priorityRequeued) ...[
+              const _PendingNotice(
+                message:
+                    'Target WO ini diganti TL Teknik sebelum dimulai. WO '
+                    'dipindah ke urutan terakhir jadwalnya. Kerjakan target '
+                    'yang tampil di layar ini.',
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (actions.staleWarning != null) ...[
+              _PendingNotice(message: actions.staleWarning!),
+              const SizedBox(height: 14),
+            ],
             if (actions.notice != null) ...[
               _PendingNotice(message: actions.notice!),
               const SizedBox(height: 14),

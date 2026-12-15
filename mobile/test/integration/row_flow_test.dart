@@ -266,6 +266,23 @@ void main() {
     );
     await tester.pump();
     expect(shows('wajib diisi (minimal 5 karakter)'), isFalse);
+
+    // WP-05: jarak hasil ukur + satuan wajib; tanpa itu ditahan di HP.
+    await tester.ensureVisible(find.text('Kirim laporan'));
+    await tester.tap(find.text('Kirim laporan'));
+    await tester.pump();
+    expect(find.byType(WorkReportScreen), findsOneWidget);
+    expect(shows('Jarak hasil ukur wajib diisi'), isTrue);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('row_distance_value')),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('row_distance_value')),
+      '3,2',
+    );
+    await tester.tap(find.text('M').last);
+    await tester.pump();
+    await tester.ensureVisible(find.text('Kirim laporan'));
     await tester.tap(find.text('Kirim laporan'));
     await settle(
       tester,
@@ -294,6 +311,14 @@ void main() {
       report['notes'],
       'Kondisi sebelum: Pohon bambu condong ke JTM, jarak 0,5 m\n'
       'Kondisi sesudah: Pohon ditebang, jalur jaringan bersih',
+    );
+    // Observasi vegetasi dikirim apa adanya (WP-05).
+    expect(report['vegetation_contract'], '1');
+    expect(report['vegetation_distance_value'], '3,2');
+    expect(report['vegetation_distance_unit'], 'M');
+    expect(
+      report['vegetation_condition_note'],
+      'Pohon ditebang, jalur jaringan bersih',
     );
     expect(find.text('Menunggu verifikasi Admin'), findsWidgets);
     expect(find.text('Laporkan selesai'), findsNothing);

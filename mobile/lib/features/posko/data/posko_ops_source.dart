@@ -112,6 +112,10 @@ class P0Summary {
     this.shiftCode,
     this.workOrderCode = '',
     this.sourceType = '',
+    this.monitoringStage = '',
+    this.origin = '',
+    this.sourceWorkOrderCode = '',
+    this.findingValidation,
     this.raw = const {},
   });
 
@@ -133,6 +137,14 @@ class P0Summary {
       feeder: '${json['penyulang'] ?? ''}',
       description: '${json['description'] ?? ''}',
       sourceType: '${json['source_type'] ?? ''}',
+      monitoringStage: '${json['monitoring_stage'] ?? ''}',
+      origin: '${json['origin'] ?? ''}',
+      sourceWorkOrderCode: json['source_work_order'] is Map
+          ? '${(json['source_work_order'] as Map)['code'] ?? ''}'
+          : '',
+      findingValidation: json['field_finding'] is Map
+          ? (json['field_finding'] as Map)['validation_status']?.toString()
+          : null,
       workDate: woMap['work_date']?.toString(),
       shiftCode: woMap['shift_code']?.toString(),
       raw: json,
@@ -169,6 +181,26 @@ class P0Summary {
   /// `PASILA_FINDING` / `INSPECTION_FINDING`.
   final String sourceType;
 
+  /// WP-03: `monitoring_stage` (memuat `MENJADI_TEMUAN` dan
+  /// `SELESAI_DITERUSKAN`, yang di `stage` lama dikirim sebagai
+  /// `TIDAK_DILANJUTKAN`). Kosong pada server lama.
+  final String monitoringStage;
+
+  /// WP-03: asal P0 (WO harian atau sesi PASILA) dari server.
+  final String origin;
+  final String sourceWorkOrderCode;
+
+  /// `field_finding.validation_status` bila P0 sudah dijadikan temuan.
+  final String? findingValidation;
+
+  /// P0 lahir dari WO harian tanpa sesi PASILA (`pasila_session` null).
+  bool get hasPasilaSession => sessionId.isNotEmpty;
+
+  /// P0 masih dapat dikerjakan atau dijadikan temuan lapangan.
+  bool get isActive => stage == 'AKTIF';
+
+  bool get becameFinding => monitoringStage == 'MENJADI_TEMUAN';
+
   /// JSON respons apa adanya, untuk cache offline.
   final Map<String, dynamic> raw;
 
@@ -177,7 +209,23 @@ class P0Summary {
 
   /// Label tahap (sama dengan `P0Item::STAGE_LABELS`). `/p0` hanya memuat
   /// P0 yang sudah menjadi WO, jadi tahap usulan tidak muncul.
-  String get stageLabel => switch (stage) {
+  String get stageLabel => switch (monitoringStage) {
+    'MENJADI_TEMUAN' =>
+      'Dijadikan temuan lapangan (${_findingLabel(findingValidation)})',
+    'SELESAI_DITERUSKAN' =>
+      'Diteruskan ke tim lain (belum tentu selesai fisik)',
+    _ => _legacyStageLabel,
+  };
+
+  static String _findingLabel(String? status) => switch (status) {
+    'MENUNGGU_VALIDASI' => 'menunggu validasi TL',
+    'DISETUJUI' => 'disetujui TL',
+    'DITOLAK' => 'ditolak TL',
+    null || '' => 'status validasi belum tersedia',
+    _ => status,
+  };
+
+  String get _legacyStageLabel => switch (stage) {
     'AKTIF' => 'Aktif (dikerjakan POSKO)',
     'MENUNGGU_VERIFIKASI' => 'Selesai dilaporkan, menunggu verifikasi Admin',
     'SELESAI' => 'Selesai (diverifikasi Admin)',

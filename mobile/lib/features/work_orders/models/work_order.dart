@@ -36,6 +36,9 @@ class WorkOrderItem {
     this.requestRows = const {},
     this.teamType = '',
     this.source,
+    this.targetRevision,
+    this.workCycle,
+    this.priorityRequeued = false,
   });
 
   factory WorkOrderItem.fromLive(LiveWorkOrder wo, {int? routeOrder}) =>
@@ -64,6 +67,9 @@ class WorkOrderItem {
         p0Code: wo.p0Code,
         p0SessionCode: wo.p0SessionCode,
         p0SourceType: wo.p0SourceType,
+        targetRevision: wo.targetRevision,
+        workCycle: wo.workCycle,
+        priorityRequeued: wo.priorityRequeued,
       );
 
   /// Melengkapi WO dari daftar dengan riwayat dari `GET /work-orders/{id}`.
@@ -101,6 +107,21 @@ class WorkOrderItem {
 
   /// `ADMIN_MANUAL` / `SYSTEM` / `ESCALATION`.
   final String? source;
+
+  /// WP-04. Dibekukan bersama kiriman outbox agar server dapat menolak
+  /// pekerjaan untuk target/siklus lama (409). Null = server lama.
+  final int? targetRevision;
+  final int? workCycle;
+
+  /// Target WO diganti TL; WO berada di urutan terakhir jadwalnya.
+  final bool priorityRequeued;
+
+  /// Field revisi untuk setiap mutasi WO (`start`, `reports`, `reschedules`,
+  /// `escalations`, `issues`). Kosong bila server belum mengirim revisi.
+  Map<String, dynamic> get revisionFields => {
+    'target_revision': ?targetRevision,
+    'work_cycle': ?workCycle,
+  };
   final String targetLabel;
   final String feeder;
   final String section;
@@ -225,6 +246,8 @@ class WorkOrderItem {
     DateTime? cachedAt,
     Map<String, List<Map<String, dynamic>>>? requestRows,
     WoVerification? verification,
+    int? targetRevision,
+    int? workCycle,
   }) => WorkOrderItem(
     id: id,
     code: code,
@@ -255,6 +278,9 @@ class WorkOrderItem {
     requestRows: requestRows ?? this.requestRows,
     teamType: teamType,
     source: source,
+    targetRevision: targetRevision ?? this.targetRevision,
+    workCycle: workCycle ?? this.workCycle,
+    priorityRequeued: priorityRequeued,
   );
 }
 
@@ -347,6 +373,25 @@ const _verificationLabels = {
   'DITOLAK': 'Ditolak Admin',
 };
 
+/// Versi laporan (WP-04): koreksi TL membuat versi baru, versi lama tetap
+/// ada. Hanya `is_current = true` yang berlaku. Null untuk server lama.
+String? _reportVersionLabel(Map<String, dynamic> report) {
+  final revision = report['report_revision'];
+  final isCorrection = report['is_correction'] == true;
+  final isCurrent = report['is_current'];
+  final reason = report['correction_reason']?.toString().trim() ?? '';
+  final parts = [
+    if (isCorrection)
+      'Koreksi TL${revision is num ? ' (versi ${revision.toInt()})' : ''}'
+          '${reason.isEmpty ? '' : ': $reason'}',
+    if (isCurrent == false) 'Digantikan versi koreksi',
+    if (isCurrent == true &&
+        (isCorrection || (revision is num && revision > 1)))
+      'Versi berlaku',
+  ];
+  return parts.isEmpty ? null : parts.join(' · ');
+}
+
 /// Riwayat pelaksanaan dari detail API (laporan lalu penugasan), terbaru di
 /// atas. Reschedule, limpahan, dan kendala tampil di kartu Pengajuan
 /// (`WoRequest`) bersama keputusan Admin.
@@ -380,6 +425,7 @@ List<WoHistoryEntry> buildHistory(
           if (when != null) formatWibDateTime(when),
           if (quantity is num) 'Terpasang ${quantity.toInt()} bh',
           if (people.isNotEmpty) people,
+          ?_reportVersionLabel(report),
           ?_verificationLabels[verification],
           if (note.isNotEmpty) 'Catatan Admin: $note',
         ].join(' · '),

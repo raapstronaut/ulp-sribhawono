@@ -97,6 +97,8 @@ class _WoRequestScreenState extends State<WoRequestScreen> {
     });
   }
 
+  String? _escalationKind;
+
   Map<String, String> _validate() => switch (widget.kind) {
     WoRequestKind.reschedule => WoRequestRules.reschedule(
       _rescheduleInput,
@@ -128,6 +130,7 @@ class _WoRequestScreenState extends State<WoRequestScreen> {
     targetWorkType: _workType,
     reasonCode: _reason,
     note: _text.text,
+    kind: _escalationKind,
   );
 
   IssueInput get _issueInput =>
@@ -217,9 +220,10 @@ class _WoRequestScreenState extends State<WoRequestScreen> {
           const SizedBox(height: 10),
           _Info(switch (kind) {
             WoRequestKind.reschedule =>
-              'Butuh ACC Admin. Setelah diterima server, status WO menjadi '
-                  'Reschedule Diajukan. Bila ditolak, WO kembali Ditugaskan '
-                  'dan tetap wajib dikerjakan.',
+              'Reschedule langsung berlaku setelah diterima server; tidak '
+                  'menunggu ACC. TL Teknik dapat meninjau dan mengoreksi '
+                  'jadwal sesudahnya. Jadwal dan status akhir selalu dibaca '
+                  'dari server.',
             WoRequestKind.escalation =>
               'Butuh ACC Admin. Selama menunggu, WO tetap tugas tim ini '
                   'dan statusnya tidak berubah.',
@@ -276,6 +280,51 @@ class _WoRequestScreenState extends State<WoRequestScreen> {
               ),
               const SizedBox(height: 12),
             ],
+          ],
+          if (kind == WoRequestKind.escalation) ...[
+            _Section(
+              title: 'Jenis limpahan (opsional)',
+              errorText: _errors['escalation_kind'],
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      ChoiceChip(
+                        key: const ValueKey('kind_none'),
+                        label: const Text('TL yang menentukan'),
+                        selected: _escalationKind == null,
+                        onSelected: (_) =>
+                            setState(() => _escalationKind = null),
+                      ),
+                      for (final entry in escalationKinds.entries)
+                        ChoiceChip(
+                          key: ValueKey('kind_${entry.key}'),
+                          label: Text(entry.key),
+                          selected: _escalationKind == entry.key,
+                          onSelected: (_) =>
+                              setState(() => _escalationKind = entry.key),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _escalationKind == null
+                        ? 'Pilihan paling aman. TL Teknik menetapkan jenis '
+                              'limpahan saat meninjau.'
+                        : escalationKinds[_escalationKind]!,
+                    style: AppText.caption,
+                  ),
+                  Text(
+                    'Bila server belum mengaktifkan jenis limpahan, pilihan '
+                    'ini ditolak; kirim ulang tanpa memilih jenis.',
+                    style: AppText.caption,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
           ],
           _Section(
             title: kind == WoRequestKind.issue ? 'Jenis kendala *' : 'Alasan *',

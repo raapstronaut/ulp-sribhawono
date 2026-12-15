@@ -13,6 +13,7 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/reports/data/photo_rules.dart';
 import 'package:mobile/features/reports/data/report_submitter.dart';
 import 'package:mobile/features/reports/data/row_condition.dart';
+import 'package:mobile/features/reports/data/vegetation_report.dart';
 import 'package:mobile/core/storage/draft_repository.dart';
 import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/time/wib_format.dart';
@@ -48,8 +49,16 @@ class WorkReportScreen extends StatefulWidget {
   /// `FieldSession.accountKey`. Null = dibaca dari sesi tersimpan.
   final String? ownerKey;
 
-  static String draftKeyFor(WorkOrderItem item, String reportType) =>
-      'wo-${item.id}-$reportType';
+  /// Kunci draf per WO + jenis laporan. Setelah target diganti atau WO
+  /// dibuka kembali (WP-04), draf memakai kunci baru agar isian dan foto
+  /// target/siklus lama tidak diam-diam menjadi laporan yang baru. Revisi 1
+  /// siklus 1 memakai kunci lama, jadi draf yang sudah ada tetap terbaca.
+  static String draftKeyFor(WorkOrderItem item, String reportType) {
+    final revision = item.targetRevision ?? 1;
+    final cycle = item.workCycle ?? 1;
+    final base = 'wo-${item.id}-$reportType';
+    return revision > 1 || cycle > 1 ? '$base-r${revision}c$cycle' : base;
+  }
 
   @override
   State<WorkReportScreen> createState() => _WorkReportScreenState();
@@ -74,6 +83,15 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
   final _after = TextEditingController();
   String? _beforeError;
   String? _afterError;
+
+  /// ROW (WP-05): jarak hasil ukur, satuan, dan ID POHON opsional.
+  final _distance = TextEditingController();
+  final _idPohon = TextEditingController();
+  String? _unit;
+  Map<String, String> _vegErrors = const {};
+
+  /// Draf versi target/siklus lama untuk WO dan jenis laporan ini (WP-04).
+  List<Draft> _oldDrafts = const [];
 
   /// ROW: galat panjang gabungan kondisi + catatan draf lama.
   String? _legacyNoteError;
@@ -161,7 +179,84 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     _notes.addListener(_scheduleDraftSave);
     _before.addListener(_scheduleDraftSave);
     _after.addListener(_scheduleDraftSave);
+    _distance.addListener(_scheduleDraftSave);
+    _idPohon.addListener(_scheduleDraftSave);
+    await _loadOldDrafts();
     await controller.load();
+  }
+
+  /// Draf WO ini untuk jenis laporan yang sama tetapi bukan kunci sekarang:
+  /// dibuat untuk target/siklus sebelumnya. Tidak dihapus dan tidak dipakai
+  /// otomatis; petugas meninjau lalu memilih.
+  Future<void> _loadOldDrafts() async {
+    try {
+      final all = await _drafts?.list() ?? const <Draft>[];
+      final prefix = 'wo-${widget.item.id}-${widget.reportType}';
+      final old = [
+        for (final d in all)
+          if (d.draftKey != _draftKey &&
+              (d.draftKey == prefix || d.draftKey.startsWith('$prefix-r')))
+            d,
+      ];
+      if (mounted) setState(() => _oldDrafts = old);
+    } on Object {
+      // Informasi tambahan saja.
+    }
+  }
+
+  /// Salin isian teks draf lama ke form. Foto draf lama tidak dipindahkan
+  /// (foto itu milik target/siklus lama dan tetap tersimpan di HP).
+  void _useOldDraft(Draft draft) {
+    final data = draft.payload;
+    _restoring = true;
+    setState(() {
+      _quantity.text = '${data['installed_quantity'] ?? ''}';
+      _notes.text = '${data['notes'] ?? ''}';
+      _before.text = '${data['condition_before'] ?? ''}';
+      _after.text = '${data['condition_after'] ?? ''}';
+      _distance.text = '${data['vegetation_distance_value'] ?? ''}';
+      _idPohon.text = '${data['vegetation_id_pohon'] ?? ''}';
+      final unit = data['vegetation_distance_unit'];
+      _unit = unit is String && VegetationReport.units.contains(unit)
+          ? unit
+          : null;
+    });
+    _restoring = false;
+    _scheduleDraftSave();
+  }
+
+  Future<void> _discardOldDraft(Draft draft) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Buang draf lama?'),
+        content: const Text(
+          'Isian dan foto draf untuk target/siklus sebelumnya akan dihapus '
+          'dari HP. Tindakan ini tidak dapat dibatalkan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Batal'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Buang'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final session = _session;
+    final photos = AppScope.of(context).photos;
+    await _drafts?.delete(draft.draftKey);
+    if (session != null) {
+      await photos.deleteDraft(
+        widget.ownerKey ?? session.accountKey,
+        draft.draftKey,
+      );
+    }
+    await _loadOldDrafts();
   }
 
   /// Pulihkan isian draf. Lokasi tidak dipulihkan: GPS wajib diambil
@@ -189,6 +284,12 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       _notes.text = '${data['notes'] ?? ''}';
       _before.text = '${data['condition_before'] ?? ''}';
       _after.text = '${data['condition_after'] ?? ''}';
+      _distance.text = '${data['vegetation_distance_value'] ?? ''}';
+      _idPohon.text = '${data['vegetation_id_pohon'] ?? ''}';
+      final unit = data['vegetation_distance_unit'];
+      _unit = unit is String && VegetationReport.units.contains(unit)
+          ? unit
+          : null;
       _occurredAt = parseIso(data['occurred_at']);
     });
     _restoring = false;
@@ -237,6 +338,13 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
             if (_before.text.trim().isNotEmpty)
               'condition_before': _before.text,
             if (_after.text.trim().isNotEmpty) 'condition_after': _after.text,
+            if (_distance.text.trim().isNotEmpty)
+              'vegetation_distance_value': _distance.text.trim(),
+            'vegetation_distance_unit': ?_unit,
+            if (_idPohon.text.trim().isNotEmpty)
+              'vegetation_id_pohon': _idPohon.text.trim(),
+            // WP-04: draf mengingat target/siklus saat dibuat.
+            ...widget.item.revisionFields,
             if (_occurredAt != null) 'occurred_at': isoUtc(_occurredAt!),
           },
         ),
@@ -334,6 +442,15 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
             note: _notes.text,
           )
         : null;
+    final vegetation = _needsRowCondition
+        ? VegetationReport(
+            conditionNote: _after.text,
+            distanceValue: _distance.text,
+            distanceUnit: _unit,
+            idPohon: _idPohon.text,
+          )
+        : null;
+    final vegErrors = vegetation?.validate() ?? const <String, String>{};
     final quantity = int.tryParse(_quantity.text.trim());
     final quantityError =
         _needsQuantity && (quantity == null || quantity < 1 || quantity > 1000)
@@ -350,8 +467,11 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
       _legacyNoteError = legacyNoteError;
       _quantityError = quantityError;
       _occurredError = occurredError;
+      // Kondisi dilaporkan lewat "Kondisi sesudah"; galatnya sudah tampil di sana.
+      _vegErrors = {...vegErrors}..remove('vegetation_condition_note');
     });
     if (errors.isNotEmpty ||
+        _vegErrors.isNotEmpty ||
         location == null ||
         personnelError != null ||
         beforeError != null ||
@@ -378,6 +498,7 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
           photos: controller.photos,
           occurredAt: occurredAt,
           installedQuantity: _needsQuantity ? quantity : null,
+          vegetation: vegetation,
           notes: _needsRowCondition
               ? RowCondition.compose(
                   before: _before.text,
@@ -428,6 +549,8 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
     _notes.dispose();
     _before.dispose();
     _after.dispose();
+    _distance.dispose();
+    _idPohon.dispose();
     super.dispose();
   }
 
@@ -522,6 +645,14 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
               ),
               const SizedBox(height: 12),
             ],
+            for (final old in _oldDrafts) ...[
+              _OldDraftNotice(
+                draft: old,
+                onUse: () => _useOldDraft(old),
+                onDiscard: () => _discardOldDraft(old),
+              ),
+              const SizedBox(height: 12),
+            ],
             _Section(
               title: 'Waktu pelaksanaan *',
               errorText: _occurredError,
@@ -599,6 +730,70 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
                     hintText:
                         'mis. dahan dipangkas, jarak aman ±2 m dari kawat. '
                         '(Tindakan: ${widget.item.workTypeLabel})',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _Section(
+                title: 'Jarak hasil pengukuran *',
+                errorText:
+                    _vegErrors['vegetation_distance_value'] ??
+                    _vegErrors['vegetation_distance_unit'],
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Jarak aktual antara vegetasi dan jaringan setelah '
+                      'pekerjaan, sesuai pengukuran di lapangan. Aplikasi '
+                      'tidak menilai aman atau tidaknya jarak ini.',
+                      style: AppText.caption,
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('row_distance_value'),
+                            controller: _distance,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            decoration: const InputDecoration(
+                              hintText: 'mis. 2,5',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        SegmentedButton<String>(
+                          key: const ValueKey('row_distance_unit'),
+                          emptySelectionAllowed: true,
+                          segments: const [
+                            ButtonSegment(value: 'M', label: Text('M')),
+                            ButtonSegment(value: 'CM', label: Text('CM')),
+                          ],
+                          selected: {?_unit},
+                          onSelectionChanged: (v) {
+                            setState(() => _unit = v.isEmpty ? null : v.first);
+                            _scheduleDraftSave();
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              _Section(
+                title: 'ID POHON (opsional)',
+                errorText: _vegErrors['vegetation_id_pohon'],
+                child: TextField(
+                  key: const ValueKey('row_id_pohon'),
+                  controller: _idPohon,
+                  decoration: const InputDecoration(
+                    helperText:
+                        'Kosongkan bila target WO sudah berupa pohon. Isi '
+                        'bila WO bertarget lokasi temuan.',
+                    helperMaxLines: 2,
                   ),
                 ),
               ),
@@ -688,6 +883,55 @@ class _ResultBanner extends StatelessWidget {
         children: [
           Text(title, style: AppText.label.copyWith(color: AppColors.primary)),
           if (next.isNotEmpty) Text(next, style: AppText.caption),
+        ],
+      ),
+    );
+  }
+}
+
+/// Draf untuk target/siklus WO sebelumnya (WP-04). Tidak dipakai atau
+/// dikirim otomatis; petugas memilih memakai isian teksnya atau membuangnya.
+class _OldDraftNotice extends StatelessWidget {
+  const _OldDraftNotice({
+    required this.draft,
+    required this.onUse,
+    required this.onDiscard,
+  });
+
+  final Draft draft;
+  final VoidCallback onUse;
+  final VoidCallback onDiscard;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppColors.syncWaitingBackground,
+        borderRadius: BorderRadius.circular(AppSizes.radiusControl),
+        border: Border.all(color: AppColors.syncWaitingBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Ada draf untuk target atau siklus kerja WO sebelumnya',
+            style: AppText.label.copyWith(color: AppColors.syncWaitingText),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            'Draf itu tidak dikirim dan tidak dianggap laporan baru. Foto '
+            'lama tetap tersimpan di HP. Tinjau, lalu salin isian teksnya '
+            'bila masih berlaku, atau buang.',
+            style: AppText.caption.copyWith(color: AppColors.syncWaitingText),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton(onPressed: onUse, child: const Text('Salin isian')),
+              TextButton(onPressed: onDiscard, child: const Text('Buang draf')),
+            ],
+          ),
         ],
       ),
     );

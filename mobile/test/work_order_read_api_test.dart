@@ -15,27 +15,30 @@ void main() {
         expect(request.url.queryParameters['scope'], 'active');
         expect(request.url.queryParameters['page'], '1');
         expect(request.headers['Authorization'], 'Bearer fake-test-token');
-        return http.Response(jsonEncode({
-          'data': [
-            {
-              'id': '11111111-1111-1111-1111-111111111111',
-              'code': 'WO-TEST-01',
-              'status': 'ASSIGNED',
-              'status_label': 'Ditugaskan',
-              'work_type': 'PEMASANGAN_APKUK',
-              'team_type': 'POSKO',
-              'is_overdue': false,
-              'section_name': 'REC JABO',
-              'penyulang': {'name': 'JAIPONG'},
-              'target': {
-                'label': 'Tiang JP-045',
-                'latitude': -5.21,
-                'longitude': 105.46,
+        return http.Response(
+          jsonEncode({
+            'data': [
+              {
+                'id': '11111111-1111-1111-1111-111111111111',
+                'code': 'WO-TEST-01',
+                'status': 'ASSIGNED',
+                'status_label': 'Ditugaskan',
+                'work_type': 'PEMASANGAN_APKUK',
+                'team_type': 'POSKO',
+                'is_overdue': false,
+                'section_name': 'REC JABO',
+                'penyulang': {'name': 'JAIPONG'},
+                'target': {
+                  'label': 'Tiang JP-045',
+                  'latitude': -5.21,
+                  'longitude': 105.46,
+                },
               },
-            },
-          ],
-          'meta': {'page': 1, 'last_page': 1, 'total': 1},
-        }), 200);
+            ],
+            'meta': {'page': 1, 'last_page': 1, 'total': 1},
+          }),
+          200,
+        );
       }),
     );
 

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'package:mobile/core/api/api_client.dart';
+
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
@@ -159,6 +161,11 @@ const _kindLabels = {
   'PASILA_FINDING': 'Temuan PASILA',
   'PASILA_NIL': 'Laporan nihil PASILA',
   'PASILA_CLOSE': 'Penutupan PASILA',
+  'INCIDENT_CREATE': 'Laporan gangguan',
+  'INCIDENT_RECOVERY': 'Pelaporan pemulihan gangguan',
+  'INCIDENT_CORRECTION': 'Koreksi laporan gangguan',
+  'P0_CREATE': 'P0 lapangan',
+  'P0_TO_FINDING': 'P0 dijadikan temuan',
 };
 
 class _EntryCard extends StatelessWidget {
@@ -179,6 +186,16 @@ class _EntryCard extends StatelessWidget {
     ),
     SubmissionStatus.failed => (const Color(0xFFFEE2E2), AppColors.danger),
   };
+
+  /// 409 WP-04: bukan untuk dicoba ulang.
+  bool get _isStale =>
+      entry.state == OutboxState.actionRequired &&
+      staleWorkOrderCodes.contains(
+        (entry.fieldErrors['code'] is List &&
+                (entry.fieldErrors['code'] as List).isNotEmpty)
+            ? '${(entry.fieldErrors['code'] as List).first}'
+            : null,
+      );
 
   @override
   Widget build(BuildContext context) {
@@ -263,7 +280,15 @@ class _EntryCard extends StatelessWidget {
               ),
             ),
           ],
-          if (entry.state == OutboxState.actionRequired ||
+          if (_isStale) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Kiriman ini tidak dikirim ulang dan tidak dipindahkan ke '
+              'target/siklus baru. Foto dan isian tetap tersimpan untuk '
+              'ditinjau. Buka WO yang bersangkutan untuk membuat kiriman baru.',
+              style: AppText.caption,
+            ),
+          ] else if (entry.state == OutboxState.actionRequired ||
               entry.state == OutboxState.retryableError) ...[
             const SizedBox(height: 8),
             OutlinedButton.icon(

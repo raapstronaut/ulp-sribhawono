@@ -150,6 +150,19 @@ void main() {
     await tester.pump();
   }
 
+  /// WP-05: jarak hasil ukur dan satuan wajib pada laporan ROW selesai.
+  Future<void> fillDistance(WidgetTester tester) async {
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('row_distance_value')),
+    );
+    await tester.enterText(
+      find.byKey(const ValueKey('row_distance_value')),
+      '2,5',
+    );
+    await tester.tap(find.text('M').last);
+    await tester.pump();
+  }
+
   Future<List<OutboxEntry>> outbox(WidgetTester tester) =>
       drive(tester, () => OutboxRepository(local, _owner).pending());
 
@@ -183,6 +196,7 @@ void main() {
       'Dahan dipangkas, jarak aman',
     );
     await tester.pump();
+    await fillDistance(tester);
     await tester.tap(find.text('Kirim laporan'));
     await settle(
       tester,
@@ -198,6 +212,14 @@ void main() {
       'Kondisi sesudah: Dahan dipangkas, jarak aman\n'
       'Catatan: Bambu condong, sebagian sudah dipotong warga',
     );
+    // WP-05: kontrak vegetasi dibekukan bersama payload; jarak mentah
+    // apa adanya, kondisi = "Kondisi sesudah", tanpa ID POHON bila kosong.
+    final payload = entries.single.payload;
+    expect(payload['vegetation_contract'], 1);
+    expect(payload['vegetation_distance_value'], '2,5');
+    expect(payload['vegetation_distance_unit'], 'M');
+    expect(payload['vegetation_condition_note'], 'Dahan dipangkas, jarak aman');
+    expect(payload.containsKey('vegetation_id_pohon'), isFalse);
     await drive(tester, local.close);
   });
 
@@ -235,6 +257,7 @@ void main() {
     expect(find.text('Catatan dari draf sebelumnya'), findsNothing);
     expect(fieldText(tester, 'row_condition_before'), 'Dahan menyentuh JTM');
     expect(fieldText(tester, 'row_condition_after'), 'Dahan dipangkas');
+    await fillDistance(tester);
 
     await completeRequired(tester);
     await tester.tap(find.text('Kirim laporan'));

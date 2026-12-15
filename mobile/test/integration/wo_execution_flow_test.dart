@@ -177,8 +177,10 @@ void main() {
     await settle(
       tester,
       until: () =>
-          find.textContaining('Mulai pekerjaan tersimpan di HP')
-              .evaluate().isNotEmpty &&
+          find
+              .textContaining('Mulai pekerjaan tersimpan di HP')
+              .evaluate()
+              .isNotEmpty &&
           find.text('Laporkan selesai').evaluate().isNotEmpty,
     );
     expect(

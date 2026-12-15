@@ -19,6 +19,8 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/reports/data/report_submitter.dart';
 import 'package:mobile/features/pasila/data/pasila_api.dart';
+import 'package:mobile/features/incidents/data/incident_submitter.dart';
+import 'package:mobile/features/posko/data/p0_field.dart';
 import 'package:mobile/features/pasila/data/pasila_submitter.dart';
 import 'package:mobile/features/posko/data/dashboard_snapshot_store.dart';
 import 'package:mobile/features/posko/data/p0_source.dart';
@@ -159,6 +161,14 @@ class AppServices {
   /// Temuan, laporan nihil, dan penutupan PASILA ke outbox.
   PasilaSubmitter get pasilaSubmitter =>
       PasilaSubmitter(local: local, media: outboxMedia, photos: photos);
+
+  /// P0 lapangan (buat P0, jadikan temuan) ke outbox.
+  P0FieldSubmitter get p0FieldSubmitter =>
+      P0FieldSubmitter(local: local, media: outboxMedia, photos: photos);
+
+  /// Laporan gangguan, pemulihan, dan koreksi ke outbox.
+  IncidentSubmitter get incidentSubmitter =>
+      IncidentSubmitter(local: local, media: outboxMedia, photos: photos);
 
   /// Reschedule, limpahan, dan kendala ke outbox.
   WoRequestSubmitter get woRequests => WoRequestSubmitter(local);

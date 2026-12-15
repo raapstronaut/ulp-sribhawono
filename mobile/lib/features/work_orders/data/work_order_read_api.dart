@@ -51,6 +51,9 @@ class LiveWorkOrder {
     this.p0Code,
     this.p0SessionCode,
     this.p0SourceType,
+    this.targetRevision,
+    this.workCycle,
+    this.priorityRequeued = false,
     this.raw = const {},
   });
 
@@ -91,6 +94,16 @@ class LiveWorkOrder {
   /// `PASILA_FINDING` / `INSPECTION_FINDING`.
   final String? p0SourceType;
 
+  /// WP-04: naik saat TL mengganti target sebelum WO dimulai. Null bila
+  /// server belum mengirimnya (server lama): mutasi tidak membawa revisi.
+  final int? targetRevision;
+
+  /// WP-04: naik saat TL membuka kembali WO `SELESAI`.
+  final int? workCycle;
+
+  /// WP-04: WO dipindah ke urutan terakhir karena targetnya diganti.
+  final bool priorityRequeued;
+
   /// JSON respons apa adanya, untuk cache offline.
   final Map<String, dynamic> raw;
 
@@ -126,6 +139,9 @@ class LiveWorkOrder {
       p0Code: _optional(p0['code']),
       p0SessionCode: _optional(p0['pasila_session_code']),
       p0SourceType: _optional(p0['source_type']),
+      targetRevision: _positiveInt(value['target_revision']),
+      workCycle: _positiveInt(value['work_cycle']),
+      priorityRequeued: value['priority_requeued'] == true,
       id: _label(value['id']),
       code: _label(value['code']),
       status: _label(value['status']),
@@ -155,6 +171,12 @@ class LiveWorkOrder {
           : const [],
     );
   }
+}
+
+/// Bilangan bulat ≥ 1 dari API, atau null bila tidak ada/tidak sah.
+int? _positiveInt(Object? value) {
+  final n = value is num ? value.toInt() : int.tryParse('${value ?? ''}');
+  return n != null && n >= 1 ? n : null;
 }
 
 /// UUID WO dari server (`01a1960d-ed3d-...`).

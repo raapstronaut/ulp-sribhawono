@@ -13,6 +13,7 @@ import 'package:mobile/features/pasila/data/pasila_api.dart';
 import 'package:mobile/features/pasila/screens/pasila_forms.dart' show InfoBox;
 import 'package:mobile/features/pasila/screens/pasila_screens.dart';
 import 'package:mobile/features/posko/data/p0_source.dart';
+import 'package:mobile/features/posko/home/p0_field_forms.dart';
 import 'package:mobile/features/posko/data/posko_ops_source.dart';
 import 'package:mobile/features/posko/home/beranda_data.dart';
 import 'package:mobile/features/work_orders/data/work_order_read_api.dart';
@@ -154,11 +155,20 @@ class _P0ScreenState extends State<P0Screen> {
             onOpenPasila: isWorkOrderId(p0.sessionId)
                 ? () => _openPasila(p0)
                 : null,
+            onConvertToFinding: p0.isActive ? () => _convert(p0) : null,
           ),
         ),
       ),
     );
     if (mounted) unawaited(_load());
+  }
+
+  Future<void> _convert(P0Summary p0) async {
+    await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => P0ToFindingScreen(session: widget.session, p0: p0),
+      ),
+    );
   }
 
   Future<void> _openPasila(P0Summary p0) => Navigator.of(context).push(
@@ -193,7 +203,7 @@ class _P0ScreenState extends State<P0Screen> {
     return Scaffold(
       appBar: const SubpageAppBar(
         title: 'P0',
-        subtitle: 'Pekerjaan POSKO dari sesi PASILA',
+        subtitle: 'Pekerjaan POSKO dari PASILA atau WO harian',
       ),
       body: RefreshIndicator(
         onRefresh: _load,
@@ -486,8 +496,10 @@ class _P0Card extends StatelessWidget {
                 style: AppText.caption,
               ),
               Text(
-                '${p0.sourceLabel} · PASILA '
-                '${p0.sessionCode.isEmpty ? '-' : p0.sessionCode}',
+                p0.hasPasilaSession
+                    ? '${p0.sourceLabel} · PASILA ${p0.sessionCode}'
+                    : 'P0 dari WO harian'
+                          '${p0.sourceWorkOrderCode.isEmpty ? '' : ' ${p0.sourceWorkOrderCode}'}',
                 style: AppText.caption,
               ),
               if (schedule.isNotEmpty || p0.workOrderCode.isNotEmpty)
@@ -509,12 +521,21 @@ class _P0Card extends StatelessWidget {
 /// Konteks P0 di Detail WO: sesi PASILA, Section, dan sumber temuan.
 /// Hanya dibaca; tidak ada aksi persetujuan di aplikasi.
 class P0ContextCard extends StatelessWidget {
-  const P0ContextCard({super.key, required this.p0, this.onOpenPasila});
+  const P0ContextCard({
+    super.key,
+    required this.p0,
+    this.onOpenPasila,
+    this.onConvertToFinding,
+  });
 
   final P0Summary p0;
 
   /// Null bila ID sesi PASILA tidak tersedia.
   final VoidCallback? onOpenPasila;
+
+  /// Mengubah P0 yang tidak dapat diselesaikan menjadi temuan lapangan
+  /// (WP-03). Null = tidak ditawarkan.
+  final VoidCallback? onConvertToFinding;
 
   @override
   Widget build(BuildContext context) {
@@ -549,14 +570,32 @@ class P0ContextCard extends StatelessWidget {
             '${p0.section.isEmpty ? '-' : p0.section} · '
                 '${p0.feeder.isEmpty ? '-' : p0.feeder}',
           ),
-          field('Sesi PASILA', p0.sessionCode),
+          if (p0.hasPasilaSession)
+            field('Sesi PASILA', p0.sessionCode)
+          else
+            field(
+              'Asal',
+              p0.sourceWorkOrderCode.isEmpty
+                  ? 'WO harian (tanpa sesi PASILA)'
+                  : 'WO harian ${p0.sourceWorkOrderCode} (tanpa sesi PASILA)',
+            ),
           const SizedBox(height: 12),
-          OutlinedButton.icon(
-            onPressed: onOpenPasila,
-            icon: const Icon(Icons.shield_outlined, size: 20),
-            label: const Text('Buka sesi PASILA'),
-          ),
-          const SizedBox(height: 12),
+          if (p0.hasPasilaSession) ...[
+            OutlinedButton.icon(
+              onPressed: onOpenPasila,
+              icon: const Icon(Icons.shield_outlined, size: 20),
+              label: const Text('Buka sesi PASILA'),
+            ),
+            const SizedBox(height: 12),
+          ],
+          if (p0.isActive && onConvertToFinding != null) ...[
+            OutlinedButton.icon(
+              onPressed: onConvertToFinding,
+              icon: const Icon(Icons.flag_outlined, size: 20),
+              label: const Text('Tidak dapat diselesaikan: jadikan temuan'),
+            ),
+            const SizedBox(height: 12),
+          ],
           const InfoBox(_rulesNote),
         ],
       ),

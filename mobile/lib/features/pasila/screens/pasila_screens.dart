@@ -13,6 +13,8 @@ import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/core/time/wib_format.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/pasila/data/pasila_api.dart';
+import 'package:mobile/features/posko/data/p0_field.dart';
+import 'package:mobile/features/posko/home/p0_field_forms.dart';
 import 'package:mobile/features/pasila/data/pasila_submitter.dart';
 import 'package:mobile/features/pasila/screens/pasila_forms.dart';
 import 'package:mobile/features/sync/screens/sync_queue_screen.dart';
@@ -232,6 +234,17 @@ class _SessionCard extends StatelessWidget {
                 ].join(' · '),
                 style: AppText.caption,
               ),
+              if (s.readiness case final r? when !r.ready)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    '${r.title}: ${r.reason}',
+                    style: AppText.caption.copyWith(
+                      color: AppColors.syncWaitingText,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
               Text(
                 s.code,
                 style: AppText.caption.copyWith(color: AppColors.textMuted),
@@ -240,6 +253,30 @@ class _SessionCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Kesiapan PASILA dari server. Aplikasi tidak menghitung kelayakan; kode
+/// dan alasan dibaca apa adanya dan tidak memberi izin membuka PASILA.
+class PasilaReadinessCard extends StatelessWidget {
+  const PasilaReadinessCard({super.key, required this.readiness});
+
+  final PasilaReadiness readiness;
+
+  @override
+  Widget build(BuildContext context) {
+    final r = readiness;
+    final lines = [
+      if (r.reason.isNotEmpty) r.reason,
+      if (r.blockingWorkOrders.isNotEmpty)
+        'Pekerjaan yang masih menghalangi: ${r.blockingWorkOrders.join(', ')}.',
+      if (r.forwardedCount > 0)
+        '${r.forwardedCount} WO diteruskan ke tim lain (bukan selesai fisik).',
+    ];
+    return InfoBox(
+      '${r.title} · ${r.code}${lines.isEmpty ? '' : '\n${lines.join('\n')}'}',
+      warning: !r.ready,
     );
   }
 }
@@ -413,6 +450,10 @@ class _PasilaSessionScreenState extends State<PasilaSessionScreen> {
               ],
               _SummaryCard(detail: detail),
               const SizedBox(height: 12),
+              if (detail.session.readiness case final readiness?) ...[
+                PasilaReadinessCard(readiness: readiness),
+                const SizedBox(height: 12),
+              ],
               if (detail.session.closure != null ||
                   _pending.closeWarnings.isNotEmpty) ...[
                 _ClosureCard(
@@ -423,6 +464,23 @@ class _PasilaSessionScreenState extends State<PasilaSessionScreen> {
               ],
               if (detail.nilReport != null) ...[
                 _NilCard(nil: detail.nilReport!),
+                const SizedBox(height: 12),
+              ],
+              if (!detail.session.isClosed) ...[
+                OutlinedButton.icon(
+                  onPressed: () => _openForm(
+                    P0CreateScreen(
+                      session: widget.session,
+                      source: P0OriginType.pasilaSession,
+                      sourceId: detail.session.id,
+                      sourceLabel: detail.session.code,
+                      groupKey: pasilaGroupKey(detail.session.id),
+                      defaultSection: detail.session.section?.section,
+                    ),
+                  ),
+                  icon: const Icon(Icons.priority_high_rounded, size: 20),
+                  label: const Text('Buat P0 dari sesi ini'),
+                ),
                 const SizedBox(height: 12),
               ],
               _FindingsCard(

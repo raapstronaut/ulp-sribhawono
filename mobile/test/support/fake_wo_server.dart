@@ -185,6 +185,17 @@ class FakeWoServer {
       'notes': one('notes'),
       'occurred_at': one('occurred_at'),
       'personnel': ['Petugas'],
+      // Field kontrak WP-04/WP-05 yang diterima apa adanya (untuk asersi tes).
+      for (final key in const [
+        'target_revision',
+        'work_cycle',
+        'vegetation_contract',
+        'vegetation_id_pohon',
+        'vegetation_condition_note',
+        'vegetation_distance_value',
+        'vegetation_distance_unit',
+      ])
+        if (one(key) != null) key: one(key),
     });
     wo['status'] = verification == 'TIDAK_PERLU'
         ? 'SELESAI'

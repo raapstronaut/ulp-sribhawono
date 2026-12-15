@@ -66,6 +66,55 @@ class PasilaClosure {
 }
 
 /// Ringkasan sesi dari `GET /pasila` (dan bagian atas `GET /pasila/{id}`).
+/// Hasil penilaian kesiapan PASILA dari server (`readiness`). Flutter tidak
+/// menentukan kelayakan PASILA sendiri; hanya menampilkan `code`/`reason`.
+class PasilaReadiness {
+  const PasilaReadiness({
+    required this.code,
+    required this.ready,
+    required this.reason,
+    this.label,
+    this.blockingWorkOrders = const [],
+    this.forwardedCount = 0,
+  });
+
+  /// Null bila blok `readiness` tidak ada (server lama) atau tidak sah.
+  static PasilaReadiness? tryParse(Object? value) {
+    if (value is! Map) return null;
+    final code = value['code']?.toString() ?? value['status']?.toString();
+    if (code == null || code.isEmpty) return null;
+    final blocking = value['blocking_work_orders'];
+    return PasilaReadiness(
+      code: code,
+      ready: value['ready'] == true,
+      reason: value['reason']?.toString() ?? '',
+      label: value['label']?.toString(),
+      blockingWorkOrders: [
+        for (final row in (blocking is List ? blocking : const []))
+          if (row is Map && row['code'] != null)
+            '${row['code']}'
+                '${row['status_label'] == null ? '' : ' (${row['status_label']})'}',
+      ],
+      forwardedCount: (value['forwarded_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  /// `READY`, `WAITING_GENERATOR`, `GENERATOR_FAILED`, `GENERATOR_CUTOFF`,
+  /// `WORK_INCOMPLETE`, `INVALID_RESCHEDULE`. Dipakai untuk logika; kode
+  /// baru yang belum dikenal tetap ditampilkan dengan `reason` server.
+  final String code;
+  final bool ready;
+  final String reason;
+  final String? label;
+
+  /// Kode dan status WO penghalang (`blocking_work_orders`).
+  final List<String> blockingWorkOrders;
+  final int forwardedCount;
+
+  String get title =>
+      label ?? (ready ? 'PASILA tersedia' : 'PASILA belum tersedia');
+}
+
 class PasilaSession {
   const PasilaSession({
     required this.id,
@@ -82,11 +131,16 @@ class PasilaSession {
     required this.raw,
     this.section,
     this.closure,
+    this.readiness,
   });
+
+  /// Penilaian kesiapan dari server; null pada server lama.
+  final PasilaReadiness? readiness;
 
   factory PasilaSession.fromJson(Map<String, dynamic> json) {
     final closure = json['closure'];
     return PasilaSession(
+      readiness: PasilaReadiness.tryParse(json['readiness']),
       id: '${json['id'] ?? ''}',
       code: '${json['code'] ?? ''}',
       operationalDate: '${json['operational_date'] ?? ''}',

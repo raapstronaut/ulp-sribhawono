@@ -11,6 +11,7 @@ import 'package:mobile/core/media/photo_compressor.dart';
 import 'package:mobile/core/media/photo_group.dart';
 import 'package:mobile/core/media/photo_store.dart';
 import 'package:mobile/core/storage/local_database.dart';
+import 'package:mobile/core/time/wib_format.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/inspection/inspection_api.dart';
 import 'package:mobile/features/inspection/data/inspection_draft_store.dart';
@@ -949,7 +950,9 @@ class _InspectionScreenState extends State<InspectionScreen>
                     ),
                     title: Text('${item['code'] ?? 'Kunjungan inspeksi'}'),
                     subtitle: Text(
-                      '${item['visited_at'] ?? ''}\n${item['finding_count'] ?? 0} temuan',
+                      '${_visitedLabel(item['visited_at'])}\n'
+                      '${item['finding_count'] ?? 0} temuan · status validasi '
+                      'TL tidak tersedia di daftar ini',
                     ),
                     isThreeLine: true,
                   ),
@@ -957,6 +960,12 @@ class _InspectionScreenState extends State<InspectionScreen>
             ),
           ),
   );
+
+  /// Waktu kunjungan dari server (UTC) ditampilkan dalam WIB.
+  static String _visitedLabel(Object? value) {
+    final wib = parseApiTime(value?.toString());
+    return wib == null ? '${value ?? ''}' : '${formatWibDateTime(wib)} WIB';
+  }
 
   Widget _notice(String text) => Padding(
     padding: const EdgeInsets.only(bottom: 12),

@@ -43,6 +43,32 @@ class WoPendingWork {
   OutboxEntry? get reschedule => _of(woRescheduleKind);
   OutboxEntry? get escalation => _of(woEscalationKind);
 
+  /// Kiriman yang dibekukan untuk target/siklus WO yang berbeda dari WO
+  /// sekarang (WP-04). Tidak pernah dikirim ulang otomatis ke target baru;
+  /// petugas diminta meninjaunya. Bukti/foto tidak dihapus.
+  List<OutboxEntry> staleFor(WorkOrderItem item) => [
+    for (final e in entries)
+      if (e.state.isPending && _isStale(e, item)) e,
+  ];
+
+  static bool _isStale(OutboxEntry e, WorkOrderItem item) {
+    final revision = item.targetRevision;
+    final cycle = item.workCycle;
+    final frozenRevision = e.payload['target_revision'];
+    final frozenCycle = e.payload['work_cycle'];
+    if (revision != null &&
+        frozenRevision is num &&
+        frozenRevision.toInt() != revision) {
+      return true;
+    }
+    if (cycle != null && frozenCycle is num && frozenCycle.toInt() != cycle) {
+      return true;
+    }
+    // Server lama tidak mengirim revisi saat kiriman dibuat, tetapi WO ini
+    // sekarang pernah diganti targetnya (server akan menolak 409).
+    return frozenRevision == null && revision != null && revision > 1;
+  }
+
   /// Pengajuan (reschedule, limpahan, kendala) yang belum diterima server.
   List<OutboxEntry> get requests => [
     for (final e in entries)
@@ -60,7 +86,7 @@ class WoPendingWork {
 /// |---|---|---|
 /// | Mulai | `DITUGASKAN`, `DIJADWALKAN_ULANG` | |
 /// | Laporan | `DITUGASKAN`, `DIJADWALKAN_ULANG`, `DIKERJAKAN` | setelah mulai (alur M15) |
-/// | Reschedule | sama dengan laporan | WO → `RESCHEDULE_DIAJUKAN` di server |
+/// | Reschedule | sama dengan laporan | langsung `EFEKTIF` (WP-02); tanpa ACC |
 /// | Limpahan | sama dengan laporan | P0 boleh ke HARSUS/ROW; satu `MENUNGGU_ACC` per WO |
 /// | Kendala | semua status non-terminal | |
 ///
@@ -76,9 +102,34 @@ class WoActions {
     required this.canReportIssue,
     this.escalationBlocked,
     this.notice,
+    this.staleWarning,
   });
 
   factory WoActions.of(WorkOrderItem item, WoPendingWork pending) {
+    final base = WoActions._of(item, pending);
+    final stale = pending.staleFor(item);
+    if (stale.isEmpty) return base;
+    return base._withStale(
+      '${stale.length} kiriman di HP dibuat untuk target atau siklus kerja '
+      'WO yang sudah berbeda. Kiriman itu tidak dikirim ke target baru dan '
+      'tetap tersimpan beserta fotonya. Muat ulang WO, tinjau isian, lalu '
+      'buat kiriman baru bila masih relevan.',
+    );
+  }
+
+  WoActions _withStale(String warning) => WoActions._(
+    canStart: canStart,
+    canReport: canReport,
+    reportTypes: reportTypes,
+    canReschedule: canReschedule,
+    canEscalate: canEscalate,
+    canReportIssue: canReportIssue,
+    escalationBlocked: escalationBlocked,
+    notice: notice,
+    staleWarning: warning,
+  );
+
+  factory WoActions._of(WorkOrderItem item, WoPendingWork pending) {
     final status = item.status;
     final active = !status.isClosed;
     final workable = _workable.contains(status);
@@ -150,6 +201,9 @@ class WoActions {
 
   /// Keterangan antrean untuk petugas.
   final String? notice;
+
+  /// Ada kiriman tertunda untuk target/siklus lama (WP-04).
+  final String? staleWarning;
 
   bool get any =>
       canStart || canReport || canReschedule || canEscalate || canReportIssue;
@@ -231,7 +285,7 @@ class WorkOrderStarter {
       final result = await api.post(
         'work-orders/${item.id}/start',
         token: session.token,
-        json: const {},
+        json: item.revisionFields,
         parse: LiveWorkOrder.tryParse,
       );
       final live = result.data;
@@ -265,8 +319,9 @@ class WorkOrderStarter {
       NewSubmission(
         kind: woStartKind,
         path: 'work-orders/${item.id}/start',
-        // Server tidak membaca body; client_request_id ditambahkan outbox.
-        payload: const {},
+        // WP-04: revisi target dan siklus dibekukan saat kiriman disiapkan.
+        // client_request_id ditambahkan outbox.
+        payload: item.revisionFields,
         formVersion: 1,
         groupKey: woGroupKey(item.id),
       ),

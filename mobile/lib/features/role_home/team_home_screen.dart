@@ -564,7 +564,7 @@ class _DaySummaryCard extends StatelessWidget {
                 if (day.forwarded > 0)
                   '${day.forwarded} diteruskan ke tim lain',
                 if (day.cancelled > 0) '${day.cancelled} dibatalkan',
-                if (day.other > 0) '${day.other} menunggu ACC reschedule',
+                if (day.other > 0) '${day.other} berstatus reschedule/lainnya',
               ].join(' · '),
               style: AppText.caption,
             ),

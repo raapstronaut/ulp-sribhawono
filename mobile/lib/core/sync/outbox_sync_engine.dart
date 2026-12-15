@@ -250,6 +250,35 @@ class OutboxSyncEngine {
       );
       return _Outcome.failed;
     }
+    // 409 WP-04: pekerjaan di HP tidak berlaku untuk target/siklus WO sekarang.
+    // Payload, foto, dan kunci dipertahankan untuk ditinjau petugas; tidak
+    // dikirim ulang dan tidak dipindahkan ke target/siklus baru secara otomatis.
+    if (e.isStaleWorkOrder) {
+      await outbox.markActionRequired(
+        entry.id,
+        statusCode: e.statusCode,
+        error: staleWorkOrderGuidance(e.code) ?? e.firstError,
+        fieldErrors: {
+          ...e.fieldErrors,
+          if (e.current != null) 'current': e.current,
+        },
+        now: now,
+      );
+      return _Outcome.failed;
+    }
+    // 403 fitur belum aktif di server: simpan, jangan retry otomatis.
+    if (e.isFeatureDisabled) {
+      await outbox.markActionRequired(
+        entry.id,
+        statusCode: e.statusCode,
+        error:
+            'Fitur ini belum diaktifkan di server (${e.code}). Kiriman tetap '
+            'tersimpan di HP; ketuk Kirim ulang setelah fitur diaktifkan.',
+        fieldErrors: e.fieldErrors,
+        now: now,
+      );
+      return _Outcome.failed;
+    }
     switch (e.kind) {
       case ApiErrorKind.unauthorized:
       case ApiErrorKind.accountDisabled:
@@ -267,8 +296,10 @@ class OutboxSyncEngine {
         await outbox.markRetryable(
           entry.id,
           statusCode: e.statusCode,
-          error: e.message,
-          retryAfter: OutboxRepository.backoff(entry.attempts),
+          error: e.isSchemaUnavailable
+              ? 'Server belum siap menerima jenis kiriman ini; dicoba lagi nanti.'
+              : e.message,
+          retryAfter: e.retryAfter ?? OutboxRepository.backoff(entry.attempts),
           now: now,
         );
         return _stop(SyncStop.offline);
@@ -406,7 +437,10 @@ class OutboxSyncEngine {
         !response.hasEnvelope) {
       return false;
     }
-    final expectedStatus = entry.kind == 'WO_START' ? 200 : 201;
+    final expectedStatus = switch (entry.kind) {
+      'WO_START' || 'INCIDENT_RECOVERY' || 'INCIDENT_CORRECTION' => 200,
+      _ => 201,
+    };
     if (response.statusCode != expectedStatus) return false;
     final data = response.data;
     final returnedKey = data['client_request_id'];
@@ -441,6 +475,22 @@ class OutboxSyncEngine {
         return data['escalation_id'] != null && data['status'] != null;
       case 'WO_ISSUE':
         return data['issue_id'] != null && data['status'] != null;
+      case 'INCIDENT_CREATE':
+        return data['id'] != null &&
+            data['code'] != null &&
+            data['validation_status'] != null;
+      case 'INCIDENT_RECOVERY':
+      case 'INCIDENT_CORRECTION':
+        return data['id']?.toString() == entry.path.split('/')[1] &&
+            data['validation_status'] != null;
+      case 'P0_CREATE':
+        return data['id'] != null &&
+            data['code'] != null &&
+            data['work_order'] is Map;
+      case 'P0_TO_FINDING':
+        return data['id'] != null &&
+            data['p0_item_id']?.toString() == entry.path.split('/')[1] &&
+            data['validation_status'] != null;
       default:
         return _serverId(data) != null;
     }

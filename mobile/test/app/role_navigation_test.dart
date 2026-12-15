@@ -26,7 +26,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 /// Menu yang diminta (tabel kebutuhan), urut kiri ke kanan.
 const _expectedMenus = {
-  'POSKO': ['Beranda', 'Work Order', 'PASILA', 'P0', 'Profil'],
+  'POSKO': ['Beranda', 'Work Order', 'PASILA', 'P0', 'Gangguan', 'Profil'],
   'ROW': ['Beranda', 'Pekerjaan', 'Histori', 'Profil'],
   'HARSUS': ['Beranda', 'Pekerjaan', 'Histori', 'Profil'],
   'INSPEKSI': ['Beranda', 'Inspeksi', 'Histori temuan', 'Profil'],

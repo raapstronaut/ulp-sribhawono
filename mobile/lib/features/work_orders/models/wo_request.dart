@@ -16,6 +16,10 @@ enum WoRequestDecision {
   /// Reschedule/limpahan `MENUNGGU_ACC`, kendala `TERBUKA`.
   waiting,
 
+  /// Reschedule baru (WP-02): `EFEKTIF`, berlaku langsung tanpa ACC.
+  /// TL Teknik dapat meninjau dan mengoreksi sesudahnya.
+  effective,
+
   /// Reschedule/limpahan `DISETUJUI`.
   approved,
 
@@ -57,6 +61,7 @@ class WoRequest {
   String get decisionLabel => switch (decision) {
     WoRequestDecision.waiting =>
       kind == WoRequestKind.issue ? 'Menunggu tindak lanjut' : 'Menunggu ACC',
+    WoRequestDecision.effective => 'Berlaku langsung',
     WoRequestDecision.approved => 'Disetujui',
     WoRequestDecision.rejected => 'Ditolak',
     WoRequestDecision.resolved => 'Ditindaklanjuti',
@@ -65,6 +70,7 @@ class WoRequest {
 
   static WoRequestDecision _decision(Object? status) => switch (status) {
     'MENUNGGU_ACC' || 'TERBUKA' => WoRequestDecision.waiting,
+    'EFEKTIF' => WoRequestDecision.effective,
     'DISETUJUI' => WoRequestDecision.approved,
     'DITOLAK' => WoRequestDecision.rejected,
     'SELESAI' => WoRequestDecision.resolved,

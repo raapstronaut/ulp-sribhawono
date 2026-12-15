@@ -8,6 +8,7 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/auth/screens/login_screen.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
+import 'package:mobile/features/incidents/screens/incident_list_screen.dart';
 import 'package:mobile/features/inspection/inspection_screen.dart';
 import 'package:mobile/features/pasila/screens/pasila_screens.dart';
 import 'package:mobile/features/posko/home/beranda_data.dart';
@@ -211,6 +212,7 @@ class RoleShellState extends State<RoleShell> with WidgetsBindingObserver {
     ),
     RoleTab.pasila => PasilaScreen(session: _session),
     RoleTab.p0 => P0Screen(session: _session, workOrders: _workOrders),
+    RoleTab.gangguan => IncidentListScreen(session: _session),
     RoleTab.inspeksi => InspectionScreen(session: _session),
     RoleTab.historiTemuan => InspectionScreen(session: _session, history: true),
     RoleTab.profil => PoskoSessionScreen(session: _session, auth: widget.auth),

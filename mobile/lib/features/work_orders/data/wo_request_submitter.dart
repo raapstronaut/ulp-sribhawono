@@ -88,13 +88,25 @@ class EscalationInput {
     required this.targetWorkType,
     required this.reasonCode,
     required this.note,
+    this.kind,
   });
 
   final String? targetTeam;
   final String? targetWorkType;
   final String? reasonCode;
   final String note;
+
+  /// `UTAMA` atau `INDEPENDEN` (WP-03). Null = TL Teknik menentukan saat
+  /// ACC; ini satu-satunya nilai yang aman bila server belum mengaktifkan
+  /// jenis limpahan (server menjawab 422 `escalation_kind`).
+  final String? kind;
 }
+
+/// Jenis limpahan WP-03 yang boleh dipilih petugas.
+const escalationKinds = {
+  'UTAMA': 'Utama (pekerjaan asal diteruskan, bukan selesai fisik)',
+  'INDEPENDEN': 'Independen (pekerjaan asal tetap berjalan)',
+};
 
 /// Isian kendala (`POST /work-orders/{id}/issues`).
 class IssueInput {
@@ -165,6 +177,9 @@ abstract final class WoRequestRules {
     if (input.reasonCode == null || !reasonCodes.contains(input.reasonCode)) {
       errors['reason_code'] = 'Pilih alasan limpahan dari daftar.';
     }
+    if (input.kind != null && !escalationKinds.containsKey(input.kind)) {
+      errors['escalation_kind'] = 'Jenis limpahan hanya UTAMA atau INDEPENDEN.';
+    }
     final note = input.note.trim();
     if (note.length < escalationNoteMin) {
       errors['note'] = 'Catatan limpahan wajib diisi (minimal 5 karakter).';
@@ -223,6 +238,7 @@ class WoRequestSubmitter {
         'proposed_work_date': input.proposedDate,
         // Server mengabaikan shift untuk WO tanpa shift.
         if (item.shiftCode != null) 'proposed_shift_code': input.proposedShift,
+        ...item.revisionFields,
       },
       formVersion: woRequestFormVersion,
       groupKey: woGroupKey(item.id),
@@ -243,6 +259,8 @@ class WoRequestSubmitter {
         'target_work_type': input.targetWorkType,
         'reason_code': input.reasonCode,
         'note': input.note.trim(),
+        'escalation_kind': ?input.kind,
+        ...item.revisionFields,
       },
       formVersion: woRequestFormVersion,
       groupKey: woGroupKey(item.id),
@@ -261,6 +279,7 @@ class WoRequestSubmitter {
       payload: {
         'issue_type': input.issueType,
         'description': input.description.trim(),
+        ...item.revisionFields,
       },
       formVersion: woRequestFormVersion,
       groupKey: woIssueGroupKey(item.id),

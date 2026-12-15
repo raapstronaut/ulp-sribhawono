@@ -382,6 +382,7 @@ class ApiHttpException extends ApiException {
     required this.message,
     this.fieldErrors = const {},
     this.retryAfter,
+    this.current,
   });
 
   factory ApiHttpException.fromResponse(
@@ -417,6 +418,9 @@ class ApiHttpException extends ApiException {
       message: useServerMessage ? serverMessage : _defaultMessage(kind, status),
       fieldErrors: errors,
       retryAfter: seconds == null ? null : Duration(seconds: seconds),
+      current: body?['current'] is Map
+          ? Map<String, dynamic>.from(body!['current'] as Map)
+          : null,
     );
   }
 
@@ -429,8 +433,31 @@ class ApiHttpException extends ApiException {
   /// Galat per field dari `errors` (422, juga 409 `workflow` dan 403 `auth`).
   final Map<String, List<String>> fieldErrors;
 
-  /// Dari header `Retry-After` pada 429.
+  /// Dari header `Retry-After` pada 429 dan 503.
   final Duration? retryAfter;
+
+  /// Keadaan WO terkini pada 409 WP-04 (`current.target_revision`, dst.).
+  final Map<String, dynamic>? current;
+
+  /// Kode mesin dari `errors.code[0]` (mis. `WO_TARGET_CHANGED`,
+  /// `FIELD_P0_DISABLED`, `INCIDENT_REPORTING_DISABLED`). Logika aplikasi
+  /// memakai kode ini, bukan teks pesan.
+  String? get code => fieldErrors['code']?.firstOrNull;
+
+  /// 403 fitur backend belum diaktifkan (`*_DISABLED`). Bukan kegagalan
+  /// sementara dan bukan masalah hak akses akun: jangan retry otomatis.
+  bool get isFeatureDisabled =>
+      kind == ApiErrorKind.forbidden && (code?.endsWith('_DISABLED') ?? false);
+
+  /// 503 skema/migrasi server belum tersedia (`*_SCHEMA_UNAVAILABLE`).
+  /// Sementara: simpan apa adanya dan ulangi dengan kunci yang sama.
+  bool get isSchemaUnavailable =>
+      kind == ApiErrorKind.server &&
+      (code?.endsWith('_SCHEMA_UNAVAILABLE') ?? false);
+
+  /// 409 WP-04: target atau siklus WO berubah sejak data diunduh.
+  bool get isStaleWorkOrder =>
+      kind == ApiErrorKind.conflict && staleWorkOrderCodes.contains(code);
 
   /// Pesan field pertama, atau [message] bila tidak ada.
   String get firstError =>
@@ -473,6 +500,31 @@ class ApiHttpException extends ApiException {
         ApiErrorKind.unexpected => 'Permintaan gagal (HTTP $status).',
       };
 }
+
+/// Kode 409 WP-04 yang berarti pekerjaan di HP tidak berlaku untuk keadaan
+/// WO sekarang. Tidak pernah di-retry dan tidak pernah memakai kunci baru
+/// otomatis.
+const staleWorkOrderCodes = {
+  'WO_TARGET_CHANGED',
+  'WO_CYCLE_CHANGED',
+  'WO_TARGET_REVISION_REQUIRED',
+};
+
+/// Petunjuk untuk petugas bagi tiap kode 409 WP-04.
+String? staleWorkOrderGuidance(String? code) => switch (code) {
+  'WO_TARGET_CHANGED' =>
+    'Target WO sudah diganti TL Teknik. Kiriman ini dibuat untuk target lama '
+        'dan tidak dikirim ulang. Muat ulang WO, tinjau foto/isian yang '
+        'tersimpan, lalu kerjakan target baru.',
+  'WO_CYCLE_CHANGED' =>
+    'WO sudah dibuka kembali (siklus kerja baru). Kiriman ini milik siklus '
+        'lama dan tidak dikirim ulang. Muat ulang WO dan tinjau isian yang '
+        'tersimpan sebelum membuat laporan untuk siklus baru.',
+  'WO_TARGET_REVISION_REQUIRED' =>
+    'WO ini pernah diganti targetnya, sedangkan kiriman tidak membawa nomor '
+        'revisi target. Muat ulang WO lalu buat kiriman baru dari data terbaru.',
+  _ => null,
+};
 
 /// Pembantu parse `data` untuk [ApiClient] (lempar [FormatException] bila
 /// bentuknya tidak sesuai, yang akan menjadi [ApiFormatException]).
