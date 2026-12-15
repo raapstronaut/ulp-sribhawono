@@ -8,10 +8,12 @@ use App\Models\P0Item;
 use App\Models\WorkEscalation;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderIssue;
+use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderMedia;
 use App\Models\WorkOrderReport;
 use App\Services\Work\FieldActor;
 use App\Services\Work\FieldWorkScope;
+use App\Services\Work\LocationTargetResolver;
 use App\Services\Work\MediaStore;
 use App\Services\Work\PoskoWorkOrderCrewReview;
 use App\Services\Work\WorkOrderExecutionService;
@@ -123,9 +125,9 @@ class WorkOrderController extends Controller
     public function show(Request $request, string $workOrder, PoskoWorkOrderCrewReview $crewReview): JsonResponse
     {
         $wo = $this->scoped($request, $workOrder);
-        $wo->load(['apkukTarget', 'locationTarget', 'penyulang', 'posko', 'reports.personnel', 'reports.media', 'reschedules', 'escalations', 'issues']);
+        $wo->load(['apkukTarget', 'locationTarget', 'penyulang', 'posko', 'reports.personnel', 'reports.media', 'reschedules', 'escalations.childWorkOrder', 'issues']);
 
-        $detail = $this->detail($wo);
+        $detail = $this->escalationRelations($request, $wo, $this->detail($wo));
         if ($wo->team_type === WorkOrder::TEAM_POSKO
             && in_array($wo->work_type, [WorkOrder::TYPE_P0, WorkOrder::TYPE_PEMASANGAN_APKUK], true)) {
             // Audit informatif dihitung setelah pemeriksaan scope; tidak mengubah POST/status WO.
@@ -352,6 +354,52 @@ class WorkOrderController extends Controller
         ];
     }
 
+    /**
+     * WP-09A (aditif): relasi limpahan pada detail WO.
+     * - escalations[].escalation_kind: null untuk limpahan legacy atau skema WP-03 belum ada (tidak ditebak).
+     * - escalations[].child_work_order_id + child_work_order: ringkasan WO tindak lanjut.
+     * - parent_work_order: pada WO anak, WO asal limpahan.
+     * WO lintas tim hanya diringkas (kode, tim, jenis, status); `accessible` menyatakan apakah
+     * akun ini boleh membuka detailnya. Detail/media tetap mengikuti FieldWorkScope (404 di luar cakupan).
+     *
+     * @param  array<string, mixed>  $detail
+     * @return array<string, mixed>
+     */
+    private function escalationRelations(Request $request, WorkOrder $wo, array $detail): array
+    {
+        $kindReady = FieldWorkflowSchema::ready();
+        $parentEscalation = WorkEscalation::query()->where('child_work_order_id', $wo->getKey())->with('sourceWorkOrder')->first();
+        $related = $wo->escalations->pluck('child_work_order_id')->filter()
+            ->push($parentEscalation?->source_work_order_id)->filter()->unique()->values()->all();
+        $accessible = $related === [] ? [] : FieldWorkScope::query($request->user())->whereKey($related)->pluck('id')->flip()->all();
+        $brief = fn (?WorkOrder $other): ?array => $other === null ? null : [
+            'id' => $other->getKey(),
+            'code' => $other->code,
+            'team_type' => $other->team_type,
+            'work_type' => $other->work_type,
+            'status' => $other->status->value,
+            'status_label' => $other->status->label(),
+            'accessible' => isset($accessible[$other->getKey()]),
+        ];
+
+        $detail['escalations'] = $wo->escalations->map(fn (WorkEscalation $e) => [
+            'id' => $e->getKey(),
+            'status' => $e->status,
+            'target_team_type' => $e->target_team_type,
+            'target_work_type' => $e->target_work_type,
+            'review_note' => $e->review_note,
+            'escalation_kind' => $kindReady ? $e->escalation_kind : null,
+            'child_work_order_id' => $e->child_work_order_id,
+            'child_work_order' => $brief($e->childWorkOrder),
+        ])->all();
+        $detail['parent_work_order'] = $parentEscalation === null ? null : ($brief($parentEscalation->sourceWorkOrder) ?? []) + [
+            'escalation_id' => $parentEscalation->getKey(),
+            'escalation_kind' => $kindReady ? $parentEscalation->escalation_kind : null,
+        ];
+
+        return $detail;
+    }
+
     public function issue(Request $request, string $workOrder): JsonResponse
     {
         $wo = $this->scoped($request, $workOrder);
@@ -418,7 +466,7 @@ class WorkOrderController extends Controller
                 // Navigasi: aplikasi membuka Google Maps eksternal dengan koordinat ini.
                 'google_maps_url' => $coordinates ? 'https://www.google.com/maps/search/?api=1&query='.$coordinates[0].','.$coordinates[1] : null,
                 'apkuk_target_quantity' => $wo->apkukTarget?->target_quantity,
-            ],
+            ] + self::targetIdentity($wo),
             'report_types' => WorkOrderExecutionService::reportTypesFor($wo),
             // WP-04 (aditif): kirim kembali kedua nilai ini pada start/laporan/reschedule/limpahan/kendala.
             'target_revision' => $wo->currentTargetRevision(),
@@ -442,6 +490,41 @@ class WorkOrderController extends Controller
                     'section' => $p0->section_name,
                 ]
                 : null,
+        ];
+    }
+
+    /**
+     * WP-09A (aditif): identitas target dari kunci target WO, bukan dari label tampilan.
+     * - type: POHON (target VEGETASI), ASET (keypoint/aset internal), LOKASI (lokasi temuan,
+     *   PASILA, temuan lapangan, atau WO asal limpahan), TIANG_APKUK (target APKUK), null bila tidak ada target.
+     * - id_pohon: hanya untuk POHON, dari target_key `POHON:<id>`; null bila tidak sah.
+     * - tree_origin: SPS atau INTERNAL (pohon internal TL) untuk POHON; null selain itu.
+     * - report_requires_id_pohon: hanya WO ROW. true = laporan pekerjaan yang membawa data vegetasi
+     *   wajib menyebut ID POHON (target bukan pohon); false = ID POHON diambil server dari target dan
+     *   kiriman ID lain ditolak 422. null untuk tim lain. Aturan tetap diputuskan server.
+     *
+     * @return array{type: ?string, id_pohon: ?string, tree_origin: ?string, report_requires_id_pohon: ?bool}
+     */
+    private static function targetIdentity(WorkOrder $wo): array
+    {
+        $target = $wo->locationTarget;
+        $type = match (true) {
+            $target === null => $wo->apkukTarget !== null ? 'TIANG_APKUK' : null,
+            $target->target_type === WorkOrderLocationTarget::TYPE_VEGETASI => 'POHON',
+            in_array($target->target_type, [WorkOrderLocationTarget::TYPE_KEYPOINT, WorkOrderLocationTarget::TYPE_ASET_INTERNAL], true) => 'ASET',
+            default => 'LOKASI',
+        };
+        $idPohon = null;
+        if ($type === 'POHON' && str_starts_with((string) $target->target_key, LocationTargetResolver::VEGETATION_KEY_PREFIX)) {
+            $idPohon = mb_substr((string) $target->target_key, mb_strlen(LocationTargetResolver::VEGETATION_KEY_PREFIX));
+            $idPohon = $idPohon === '' ? null : $idPohon;
+        }
+
+        return [
+            'type' => $type,
+            'id_pohon' => $idPohon,
+            'tree_origin' => $type === 'POHON' ? ((($target->snapshot['origin'] ?? null) === 'POHON_INTERNAL') ? 'INTERNAL' : 'SPS') : null,
+            'report_requires_id_pohon' => $wo->team_type === WorkOrder::TEAM_ROW ? $type !== 'POHON' : null,
         ];
     }
 

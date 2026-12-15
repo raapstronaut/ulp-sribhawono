@@ -108,10 +108,23 @@ class IncidentController extends Controller
             $report = $event?->report;
             abort_if($report === null || $report->posko_id !== $team->posko_id, 404, 'Laporan dengan client_request_id ini tidak ditemukan.');
 
-            return $this->respond($this->detail($report) + ['matched_event' => ['id' => $event->getKey(), 'event_type' => $event->event_type, 'created_at' => $event->created_at?->toIso8601String()]]);
+            return $this->respond($this->detail($report) + ['matched_event' => ['id' => $event->getKey(), 'event_type' => $event->event_type, 'created_at' => $event->created_at?->toIso8601String()]] + self::reconciliation($key, $event->event_type));
         }
 
-        return $this->respond($this->detail($report));
+        return $this->respond($this->detail($report) + self::reconciliation($key, IncidentReportEvent::TYPE_CREATED));
+    }
+
+    /**
+     * WP-09A (aditif): seragam dengan rekonsiliasi lain. DITERIMA = kiriman dengan kunci ini sudah
+     * ter-commit; bukan berarti disetujui TL (lihat validation_status) atau sudah pulih (recovery_status).
+     * matched_event_type: CREATED untuk laporan baru, atau jenis event pemulihan/koreksi.
+     * reconciled_client_request_id = kunci yang ditanyakan; client_request_id tetap kunci laporan asal.
+     *
+     * @return array{reconciled_client_request_id: string, submission_status: string, matched_event_type: string}
+     */
+    private static function reconciliation(string $key, string $eventType): array
+    {
+        return ['reconciled_client_request_id' => $key, 'submission_status' => 'DITERIMA', 'matched_event_type' => $eventType];
     }
 
     public function media(Request $request, string $incident, string $media): Response

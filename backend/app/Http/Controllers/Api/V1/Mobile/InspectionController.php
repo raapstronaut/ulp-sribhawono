@@ -24,6 +24,20 @@ class InspectionController extends Controller
             ->orderByDesc('visited_at')
             ->paginate(30);
 
+        // WP-09A (aditif): status validasi TL per kunjungan dari satu query teragregasi (tanpa N+1).
+        $counts = [];
+        $ids = $page->getCollection()->modelKeys();
+        if ($ids !== []) {
+            InspectionFinding::query()->whereIn('inspection_id', $ids)
+                ->selectRaw('inspection_id, validation_status, count(*) as total, sum(case when follow_up_work_order_id is null then 0 else 1 end) as followed')
+                ->groupBy('inspection_id', 'validation_status')
+                ->get()
+                ->each(function ($row) use (&$counts) {
+                    $counts[$row->inspection_id]['status'][$row->validation_status] = (int) $row->total;
+                    $counts[$row->inspection_id]['followed'] = ($counts[$row->inspection_id]['followed'] ?? 0) + (int) $row->followed;
+                });
+        }
+
         return response()->json([
             'data' => $page->getCollection()->map(fn (Inspection $i) => [
                 'id' => $i->getKey(),
@@ -31,6 +45,11 @@ class InspectionController extends Controller
                 'visited_at' => $i->visited_at?->toIso8601String(),
                 'has_finding' => $i->has_finding,
                 'finding_count' => $i->findings_count,
+                'client_request_id' => $i->client_request_id,
+                'submission_status' => 'DITERIMA',
+                'findings_by_validation_status' => self::byStatus($counts[$i->getKey()]['status'] ?? []),
+                'validation_summary' => self::validationSummary((int) $i->findings_count, $counts[$i->getKey()]['status'] ?? []),
+                'findings_with_follow_up' => (int) ($counts[$i->getKey()]['followed'] ?? 0),
             ])->all(),
             'meta' => ['page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'server_time' => now()->toIso8601String()],
         ]);
@@ -79,6 +98,57 @@ class InspectionController extends Controller
                     'finding_code' => $f->finding_code,
                     'validation_status' => $f->validation_status,
                     'photo_count' => (int) $f->media_count,
+                ])->all(),
+            ],
+            'meta' => ['server_time' => now()->toIso8601String()],
+        ]);
+    }
+
+    /**
+     * WP-09A: detail kunjungan read-only untuk riwayat dan status validasi TL per temuan.
+     * Cakupan sama dengan daftar (tim sendiri); di luar cakupan 404. Status pengiriman, validasi,
+     * dan tindak lanjut dipisah. ID WO tindak lanjut tidak diekspos (WO milik tim lain).
+     */
+    public function show(Request $request, string $inspection): JsonResponse
+    {
+        $this->ensureInspector($request);
+        $visit = preg_match('/^[0-9a-f-]{36}$/i', $inspection) === 1
+            ? Inspection::query()->whereKey($inspection)->where('field_team_id', $request->user()->field_team_id)
+                ->with(['findings' => fn ($query) => $query->withCount('media')->orderBy('created_at')->orderBy('id')])
+                ->first()
+            : null;
+        abort_if($visit === null, 404, 'Kunjungan tidak ditemukan untuk tim Anda.');
+
+        $findings = $visit->findings;
+        $counts = $findings->countBy('validation_status')->all();
+
+        return response()->json([
+            'data' => [
+                'id' => $visit->getKey(),
+                'code' => $visit->code,
+                'client_request_id' => $visit->client_request_id,
+                'submission_status' => 'DITERIMA',
+                'visited_at' => $visit->visited_at?->toIso8601String(),
+                'received_at' => $visit->created_at?->toIso8601String(),
+                'penyulang_id' => $visit->penyulang_id,
+                'section_name' => $visit->section_name,
+                'has_finding' => $visit->has_finding,
+                'finding_count' => $findings->count(),
+                'findings_by_validation_status' => self::byStatus($counts),
+                'validation_summary' => self::validationSummary($findings->count(), $counts),
+                'findings' => $findings->map(fn (InspectionFinding $f) => [
+                    'id' => $f->getKey(),
+                    'finding_code' => $f->finding_code,
+                    'description' => $f->description,
+                    'asset_label' => $f->asset_label,
+                    'suggested_team_type' => $f->suggested_team_type,
+                    'photo_count' => (int) $f->media_count,
+                    'validation_status' => $f->validation_status,
+                    'validation_label' => $f->validationLabel(),
+                    // Catatan TL: alasan minta koreksi atau tolak.
+                    'validation_note' => $f->validation_note,
+                    'validated_at' => $f->validated_at?->toIso8601String(),
+                    'has_follow_up_work_order' => $f->follow_up_work_order_id !== null,
                 ])->all(),
             ],
             'meta' => ['server_time' => now()->toIso8601String()],
@@ -149,6 +219,39 @@ class InspectionController extends Controller
             // Pengiriman ulang dengan client_request_id sama mengembalikan kunjungan yang sudah ada.
             'meta' => ['server_time' => now()->toIso8601String(), 'idempotent_replay' => ! $inspection->wasRecentlyCreated],
         ], 201);
+    }
+
+    /**
+     * Empat status validasi TL selalu hadir (0 bila tidak ada); nilai lain dari DB tetap diteruskan.
+     *
+     * @param  array<string, int>  $counts
+     * @return array<string, int>
+     */
+    private static function byStatus(array $counts): array
+    {
+        $base = array_fill_keys(array_keys(InspectionFinding::VALIDATION_LABELS), 0);
+        foreach ($counts as $status => $total) {
+            $base[$status] = ($base[$status] ?? 0) + (int) $total;
+        }
+
+        return $base;
+    }
+
+    /**
+     * Ringkasan validasi kunjungan (bukan status pengiriman, bukan tindak lanjut):
+     * TANPA_TEMUAN, PERLU_KOREKSI (ada temuan diminta koreksi), MENUNGGU_VALIDASI (ada yang belum
+     * diputus), SELESAI_DIVALIDASI (semua temuan disetujui/ditolak).
+     *
+     * @param  array<string, int>  $counts
+     */
+    private static function validationSummary(int $findingCount, array $counts): string
+    {
+        return match (true) {
+            $findingCount === 0 => 'TANPA_TEMUAN',
+            ($counts[InspectionFinding::VALIDATION_PERLU_KOREKSI] ?? 0) > 0 => 'PERLU_KOREKSI',
+            ($counts[InspectionFinding::VALIDATION_MENUNGGU] ?? 0) > 0 => 'MENUNGGU_VALIDASI',
+            default => 'SELESAI_DIVALIDASI',
+        };
     }
 
     private function ensureInspector(Request $request): void

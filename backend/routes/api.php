@@ -3,9 +3,11 @@
 use App\Http\Controllers\Api\V1\Mobile\AuthController;
 use App\Http\Controllers\Api\V1\Mobile\BootstrapController;
 use App\Http\Controllers\Api\V1\Mobile\DashboardController;
+use App\Http\Controllers\Api\V1\Mobile\IncidentController;
 use App\Http\Controllers\Api\V1\Mobile\InspectionController;
 use App\Http\Controllers\Api\V1\Mobile\P0Controller;
 use App\Http\Controllers\Api\V1\Mobile\PasilaController;
+use App\Http\Controllers\Api\V1\Mobile\VegetationObservationController;
 use App\Http\Controllers\Api\V1\Mobile\WorkOrderController;
 use Illuminate\Support\Facades\Route;
 
@@ -44,18 +46,18 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
             ->name('work-orders.escalations.by-client-request-id');
 
         // WP-06: laporan gangguan internal POSKO (flag INCIDENT_REPORTING_ENABLED untuk tulis).
-        Route::get('/incidents', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'index'])->name('incidents.index');
-        Route::post('/incidents', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'store'])->name('incidents.store');
-        Route::get('/incidents/by-client-request-id/{clientRequestId}', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'showByClientRequestId'])
+        Route::get('/incidents', [IncidentController::class, 'index'])->name('incidents.index');
+        Route::post('/incidents', [IncidentController::class, 'store'])->name('incidents.store');
+        Route::get('/incidents/by-client-request-id/{clientRequestId}', [IncidentController::class, 'showByClientRequestId'])
             ->name('incidents.by-client-request-id');
-        Route::get('/incidents/{incident}', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'show'])->whereUuid('incident')->name('incidents.show');
-        Route::post('/incidents/{incident}/recovery', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'recovery'])->whereUuid('incident')->name('incidents.recovery');
-        Route::post('/incidents/{incident}/corrections', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'correction'])->whereUuid('incident')->name('incidents.corrections');
-        Route::get('/incidents/{incident}/media/{media}', [\App\Http\Controllers\Api\V1\Mobile\IncidentController::class, 'media'])
+        Route::get('/incidents/{incident}', [IncidentController::class, 'show'])->whereUuid('incident')->name('incidents.show');
+        Route::post('/incidents/{incident}/recovery', [IncidentController::class, 'recovery'])->whereUuid('incident')->name('incidents.recovery');
+        Route::post('/incidents/{incident}/corrections', [IncidentController::class, 'correction'])->whereUuid('incident')->name('incidents.corrections');
+        Route::get('/incidents/{incident}/media/{media}', [IncidentController::class, 'media'])
             ->whereUuid('incident')->whereUuid('media')->name('incidents.media');
 
         // WP-05: riwayat observasi vegetasi per ID POHON (ROW/INSPEKSI, baca saja).
-        Route::get('/vegetation/{idPohon}/observations', [\App\Http\Controllers\Api\V1\Mobile\VegetationObservationController::class, 'index'])
+        Route::get('/vegetation/{idPohon}/observations', [VegetationObservationController::class, 'index'])
             ->where('idPohon', '[^/]{1,64}')
             ->name('vegetation.observations');
         Route::get('/inspections', [InspectionController::class, 'index'])->name('inspections.index');
@@ -64,6 +66,10 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
         // Segmen statis "by-client-request-id" tidak bentrok dengan rute detail {inspection} (UUID).
         Route::get('/inspections/by-client-request-id/{clientRequestId}', [InspectionController::class, 'showByClientRequestId'])
             ->name('inspections.by-client-request-id');
+        // WP-09A: detail kunjungan read-only (status validasi per temuan), cakupan tim sendiri.
+        Route::get('/inspections/{inspection}', [InspectionController::class, 'show'])
+            ->whereUuid('inspection')
+            ->name('inspections.show');
 
         // PASILA POSKO: sesi dibuat server; temuan per titik (satu per request) dan laporan nihil.
         Route::get('/pasila', [PasilaController::class, 'index'])->name('pasila.index');
