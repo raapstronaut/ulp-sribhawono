@@ -348,3 +348,24 @@ Catatan penomoran: isi WP-08 pada checkpoint ini adalah Intelligence Engine (bri
 - Tanpa migration baru.
 
 Handover: `docs/WP08_INTELLIGENCE_ENGINE.md`.
+
+## WP-09 checkpoint lokal (15 Desember 2026) — Web Admin & workflow siap UAT
+
+Urutan sisa roadmap: **WP-08 (selesai, pratinjau) → WP-09 (selesai lokal, siap UAT) → WP-10 kesiapan produksi setelah UAT disetujui.** Target 20 Desember 2026 adalah workflow lengkap dan siap UAT, bukan go-live.
+
+- **Gap WP-07/WP-08 ditutup:**
+  - realisasi kebutuhan APKUK internal (terpasang/sisa, batal, limpah);
+  - pohon internal TL sebagai target ROW dengan kunci `POHON:<id>` yang sama dengan SPS;
+  - observasi kondisi vegetasi oleh TL;
+  - relasi aset internal ke WO HARSUS;
+  - gerbang ML dan IE tidak lagi menghitung `SELESAI_DITERUSKAN` serta WO uji sebagai selesai fisik;
+  - uji mundur IE ditandai retrospektif;
+  - retry koreksi gangguan dengan isi berbeda ditolak.
+- **Web Admin:**
+  - navigasi enam grup dengan menu aktif di subhalaman;
+  - dashboard punya antrean TL;
+  - WO `UJI INTEGRASI` dipisah dari KPI dan analitik;
+  - Review menautkan antrean lain tanpa mekanisme persetujuan kedua;
+  - peta: `maps/data` di-stream (puncak memori ±214 MB → ±66 MB, ±5 s → ±2 s, isi identik) dan layer aset internal opsional.
+- Tanpa migration baru dan tanpa aktivasi flag.
+- Rincian: `docs/UAT_WORKFLOW_ACCEPTANCE_MATRIX.md`, `docs/UAT_LOCAL_ACTIVATION_RUNBOOK.md`.
