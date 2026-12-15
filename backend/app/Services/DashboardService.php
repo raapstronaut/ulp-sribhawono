@@ -4,8 +4,12 @@ namespace App\Services;
 
 use App\Enums\WorkOrderStatus;
 use App\Models\ApkukSyncRun;
+use App\Models\FieldFinding;
+use App\Models\IncidentReport;
 use App\Models\Inspection;
 use App\Models\InspectionFinding;
+use App\Models\P0Item;
+use App\Models\PasilaSession;
 use App\Models\Penyulang;
 use App\Models\Posko;
 use App\Models\WorkEscalation;
@@ -15,7 +19,10 @@ use App\Models\WorkOrderReport;
 use App\Models\WorkOrderReschedule;
 use App\Models\WorkOrderStatusLog;
 use App\Services\Apkuk\ApkukSourceState;
+use App\Support\FieldWorkflowSchema;
+use App\Support\IncidentReportSchema;
 use App\Support\PenyulangName;
+use App\Support\TestWorkOrder;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -90,6 +97,7 @@ class DashboardService
             'gangguan' => $this->gangguan($now),
             'inspection' => $this->inspection($now),
             'pending' => $this->pending(),
+            'queue' => $this->queue(),
             'recentActivities' => $this->recentActivities(),
         ];
     }
@@ -142,22 +150,28 @@ class DashboardService
     {
         $values = fn (array $statuses) => array_map(fn (WorkOrderStatus $s) => $s->value, $statuses);
 
+        // WO uji (UJI INTEGRASI/[DEMO]) tidak pernah dihitung sebagai pekerjaan atau keterlambatan PLN;
+        // jumlahnya ditampilkan terpisah dengan label jelas.
+        $real = fn () => TestWorkOrder::excludeTests(WorkOrder::query());
+
         return [
-            'total' => WorkOrder::query()->count(),
-            'active' => WorkOrder::query()->active()->count(),
+            'total' => $real()->count(),
+            'active' => $real()->active()->count(),
+            'test_active' => TestWorkOrder::onlyTests(WorkOrder::query())->active()->count(),
+            'test_overdue' => TestWorkOrder::onlyTests(WorkOrder::query())->overdue()->count(),
             // Pekerjaan hari ini = WO berjadwal pada hari operasional berjalan,
             // semua tim dan jenis pekerjaan, tanpa WO yang dibatalkan.
-            'work_today' => WorkOrder::query()->whereDate('work_date', $operationalDate)
+            'work_today' => $real()->whereDate('work_date', $operationalDate)
                 ->where('status', '!=', WorkOrderStatus::Dibatalkan->value)->count(),
-            'belum' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['belum']))->count(),
-            'dikerjakan' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['dikerjakan']))->count(),
-            'menunggu' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['menunggu']))->count(),
-            'selesai_periode' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['selesai']))
+            'belum' => $real()->whereIn('status', $values(self::STATUS_GROUPS['belum']))->count(),
+            'dikerjakan' => $real()->whereIn('status', $values(self::STATUS_GROUPS['dikerjakan']))->count(),
+            'menunggu' => $real()->whereIn('status', $values(self::STATUS_GROUPS['menunggu']))->count(),
+            'selesai_periode' => $real()->whereIn('status', $values(self::STATUS_GROUPS['selesai']))
                 ->whereBetween('completed_at', [$from->utc(), $now->utc()])->count(),
-            'diteruskan_periode' => WorkOrder::query()->whereIn('status', $values(self::STATUS_GROUPS['diteruskan']))
+            'diteruskan_periode' => $real()->whereIn('status', $values(self::STATUS_GROUPS['diteruskan']))
                 ->whereBetween('completed_at', [$from->utc(), $now->utc()])->count(),
-            'dibuat_periode' => WorkOrder::query()->whereBetween('created_at', [$from->utc(), $now->utc()])->count(),
-            'terlambat' => WorkOrder::query()->overdue()->count(),
+            'dibuat_periode' => $real()->whereBetween('created_at', [$from->utc(), $now->utc()])->count(),
+            'terlambat' => $real()->overdue()->count(),
         ];
     }
 
@@ -180,8 +194,8 @@ class DashboardService
      */
     private function teamSummaries(CarbonImmutable $from): array
     {
-        $rows = WorkOrder::query()->select('team_type', 'status', DB::raw('count(*) as total'))->groupBy('team_type', 'status')->toBase()->get();
-        $overdue = WorkOrder::query()->overdue()->select('team_type', DB::raw('count(*) as total'))->groupBy('team_type')->pluck('total', 'team_type');
+        $rows = TestWorkOrder::excludeTests(WorkOrder::query())->select('team_type', 'status', DB::raw('count(*) as total'))->groupBy('team_type', 'status')->toBase()->get();
+        $overdue = TestWorkOrder::excludeTests(WorkOrder::query())->overdue()->select('team_type', DB::raw('count(*) as total'))->groupBy('team_type')->pluck('total', 'team_type');
         $done = WorkOrder::query()->where('status', WorkOrderStatus::Selesai->value)->where('completed_at', '>=', $from->utc())
             ->select('team_type', DB::raw('count(*) as total'))->groupBy('team_type')->pluck('total', 'team_type');
         $forwarded = WorkOrder::query()->where('status', WorkOrderStatus::SelesaiDiteruskan->value)->where('completed_at', '>=', $from->utc())
@@ -225,7 +239,7 @@ class DashboardService
             ->groupBy('posko_id', 'status')
             ->toBase()
             ->get();
-        $overdue = WorkOrder::query()->overdue()->whereNotNull('posko_id')->select('posko_id', DB::raw('count(*) as total'))->groupBy('posko_id')->pluck('total', 'posko_id');
+        $overdue = TestWorkOrder::excludeTests(WorkOrder::query())->overdue()->whereNotNull('posko_id')->select('posko_id', DB::raw('count(*) as total'))->groupBy('posko_id')->pluck('total', 'posko_id');
         $teams = DB::table('field_teams')->where('role', 'POSKO')->whereNotNull('posko_id')->select('posko_id', DB::raw('count(*) as total'))->groupBy('posko_id')->pluck('total', 'posko_id');
 
         return $poskos->map(function (Posko $posko) use ($rows, $overdue, $teams): array {
@@ -249,8 +263,8 @@ class DashboardService
      */
     private function byPenyulang(): array
     {
-        $active = WorkOrder::query()->active()->whereNotNull('penyulang_id')->select('penyulang_id', DB::raw('count(*) as total'))->groupBy('penyulang_id')->pluck('total', 'penyulang_id');
-        $overdue = WorkOrder::query()->overdue()->whereNotNull('penyulang_id')->select('penyulang_id', DB::raw('count(*) as total'))->groupBy('penyulang_id')->pluck('total', 'penyulang_id');
+        $active = TestWorkOrder::excludeTests(WorkOrder::query())->active()->whereNotNull('penyulang_id')->select('penyulang_id', DB::raw('count(*) as total'))->groupBy('penyulang_id')->pluck('total', 'penyulang_id');
+        $overdue = TestWorkOrder::excludeTests(WorkOrder::query())->overdue()->whereNotNull('penyulang_id')->select('penyulang_id', DB::raw('count(*) as total'))->groupBy('penyulang_id')->pluck('total', 'penyulang_id');
 
         return Penyulang::query()->where('is_active', true)->orderBy('kode_penyulang')->get()
             ->map(fn (Penyulang $p) => ['name' => $p->nama_penyulang, 'active' => (int) ($active[$p->id] ?? 0), 'overdue' => (int) ($overdue[$p->id] ?? 0)])
@@ -345,6 +359,27 @@ class DashboardService
             'escalations' => WorkEscalation::query()->where('status', WorkEscalation::STATUS_MENUNGGU_ACC)->count(),
             'findings' => InspectionFinding::query()->where('validation_status', InspectionFinding::VALIDATION_MENUNGGU)->count(),
             'issues' => WorkOrderIssue::query()->where('status', WorkOrderIssue::STATUS_TERBUKA)->count(),
+        ];
+    }
+
+    /**
+     * Antrean keputusan dan situasi harian TL Teknik, masing-masing menaut ke antrean domain yang sudah
+     * ada (tidak ada mekanisme approval kedua). Fitur yang skemanya belum terpasang bernilai null.
+     *
+     * @return array<string, int|null>
+     */
+    private function queue(): array
+    {
+        $incidents = IncidentReportSchema::ready();
+
+        return [
+            'p0_waiting_acc' => P0Item::query()->where('approval_status', P0Item::APPROVAL_MENUNGGU)->count(),
+            'p0_active' => P0Item::query()->whereIn('approval_status', [P0Item::APPROVAL_DISETUJUI, P0Item::APPROVAL_TIDAK_PERLU])
+                ->whereHas('workOrder', fn ($q) => $q->active())->count(),
+            'incidents_waiting_validation' => $incidents ? IncidentReport::query()->whereIn('validation_status', [IncidentReport::VALIDATION_MENUNGGU, IncidentReport::VALIDATION_PERLU_KOREKSI])->count() : null,
+            'incidents_ongoing' => $incidents ? IncidentReport::query()->where('recovery_status', IncidentReport::RECOVERY_BELUM)->where('validation_status', '!=', IncidentReport::VALIDATION_DITOLAK)->count() : null,
+            'pasila_open' => PasilaSession::query()->where('status', PasilaSession::STATUS_DIBUKA)->count(),
+            'field_findings' => FieldWorkflowSchema::ready() ? FieldFinding::query()->where('validation_status', FieldFinding::VALIDATION_MENUNGGU)->count() : null,
         ];
     }
 

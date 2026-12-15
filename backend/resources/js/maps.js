@@ -12,6 +12,7 @@ const COLORS = {
     GARDU: '#15803d',
     INCIDENT: '#e11d48',
     INCIDENT_UNVALIDATED: '#f97316',
+    INTERNAL_ASSET: '#0f766e',
 };
 const PAGE_SIZE = 40;
 const ASSET_MARKER_LIMIT = 4000;
@@ -22,6 +23,7 @@ const text = (value) => value === null || value === undefined || value === '' ? 
 function markerColor(item) {
     if (item.layer === 'apkuk') return item.reconciliation_pending ? COLORS.APKUK_PENDING : COLORS.APKUK;
     if (item.layer === 'incident') return item.validation_status === 'DISETUJUI' ? COLORS.INCIDENT : COLORS.INCIDENT_UNVALIDATED;
+    if (item.layer === 'internal_asset') return COLORS.INTERNAL_ASSET;
     return COLORS[String(item.jenis || '').trim().toUpperCase()] || COLORS.OTHER;
 }
 
@@ -68,6 +70,21 @@ function popupFor(item) {
         }
         return content;
     }
+    if (item.layer === 'internal_asset') {
+        content.appendChild(detailRow('Kategori', 'Aset internal TL'));
+        content.appendChild(detailRow('Jenis', item.jenis));
+        content.appendChild(detailRow('Nama', item.name));
+        content.appendChild(detailRow('Penyulang', item.penyulang));
+        content.appendChild(detailRow('Asal data', item.origin === 'SPS_REF' ? 'Kode ada di data SPS' : 'Dicatat internal TL'));
+        const url = String(item.detail_url || '');
+        if (/^\/admin\/data-internal\/aset\?no_tiang=[^&]+$/.test(url)) {
+            const link = textElement('a', 'Lihat relasi aset', 'block mt-3 rounded-md bg-blue-700 px-3 py-2 text-center font-semibold');
+            link.style.color = '#fff';
+            link.href = url;
+            content.appendChild(link);
+        }
+        return content;
+    }
     content.appendChild(detailRow('Kategori', item.layer === 'apkuk' ? 'APKUK' : text(item.jenis)));
     content.appendChild(detailRow('Penyulang', item.penyulang));
     if (item.penyulang_sumber && item.penyulang_sumber !== item.penyulang) content.appendChild(detailRow('Penyulang (sumber)', item.penyulang_sumber));
@@ -107,6 +124,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const apkukToggle = $('maps-layer-apkuk');
     const incidentToggle = $('maps-layer-incident');
     const incidentValidatedOnly = $('maps-incident-validated');
+    const internalAssetToggle = $('maps-layer-internal-asset');
     const poleToggle = $('maps-layer-pole');
     const transformerToggle = $('maps-layer-transformer');
     const status = $('maps-filter-status');
@@ -338,6 +356,9 @@ document.addEventListener('DOMContentLoaded', () => {
         for (const point of payload.incidents_internal || []) {
             data.push({ ...point, layer: 'incident', uid: `incident-${point.id}`, label: text(point.code) });
         }
+        for (const point of payload.assets_internal || []) {
+            data.push({ ...point, layer: 'internal_asset', uid: `internal-asset-${point.id}`, label: text(point.code) });
+        }
         for (const point of payload.assets || []) {
             data.push({ ...point, layer: 'asset', uid: `asset-${point.id}`, label: text(point.nama || point.source_id) });
         }
@@ -390,6 +411,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (item.layer === 'apkuk' && !apkukToggle.checked) return false;
             if (item.layer === 'incident' && (!incidentToggle || !incidentToggle.checked)) return false;
             if (item.layer === 'incident' && incidentValidatedOnly?.checked && item.validation_status !== 'DISETUJUI') return false;
+            if (item.layer === 'internal_asset' && (!internalAssetToggle || !internalAssetToggle.checked)) return false;
             if (item.layer === 'asset') {
                 if (item.jenis === 'TIANG_TM' && !poleToggle.checked) return false;
                 if (item.jenis === 'GARDU' && !transformerToggle.checked) return false;
@@ -434,6 +456,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 keypoint: keypointToggle.checked, apkuk: apkukToggle.checked,
                 jtm: jtmToggle.checked,
                 incident: Boolean(incidentToggle?.checked), incidentValidated: Boolean(incidentValidatedOnly?.checked),
+                internalAsset: Boolean(internalAssetToggle?.checked),
                 tab: activeTab, center: [center.lat, center.lng], zoom: map.getZoom(),
             }));
         } catch (_) {}
@@ -491,7 +514,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const body = document.createElement('div');
         body.className = 'min-w-0';
         body.append(textElement('p', item.label, 'break-words text-sm font-semibold text-slate-900'));
-        body.append(textElement('p', `${item.layer === 'apkuk' ? 'APKUK' : (item.layer === 'incident' ? `Gangguan internal · ${text(item.occurred_at)}` : text(item.jenis))} · ${text(item.penyulang)}`, 'mt-1 text-xs text-slate-500'));
+        body.append(textElement('p', `${item.layer === 'apkuk' ? 'APKUK' : (item.layer === 'incident' ? `Gangguan internal · ${text(item.occurred_at)}` : (item.layer === 'internal_asset' ? `Aset internal TL · ${text(item.jenis)}` : text(item.jenis)))} · ${text(item.penyulang)}`, 'mt-1 text-xs text-slate-500'));
         if (item.layer === 'apkuk' && item.status) body.append(textElement('p', `Status: ${item.status}`, 'mt-1 text-xs text-slate-500'));
         if (item.reconciliation_pending) body.append(textElement('p', 'Menunggu rekonsiliasi sumber', 'mt-1 text-xs font-semibold text-amber-700'));
         top.append(dot, body);
@@ -564,7 +587,7 @@ document.addEventListener('DOMContentLoaded', () => {
         visibleRows = PAGE_SIZE;
         const selected = Boolean(feeder.value);
         $('maps-select-prompt').hidden = selected;
-        for (const control of [search, jenis, poleToggle, transformerToggle, keypointToggle, apkukToggle, jtmToggle, incidentToggle, incidentValidatedOnly, $('maps-fit')].filter(Boolean)) control.disabled = !selected;
+        for (const control of [search, jenis, poleToggle, transformerToggle, keypointToggle, apkukToggle, jtmToggle, incidentToggle, incidentValidatedOnly, internalAssetToggle, $('maps-fit')].filter(Boolean)) control.disabled = !selected;
         filterData();
         renderMap({ fit });
         renderList();
@@ -618,6 +641,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     jtmToggle.checked = s.jtm !== false;
                     if (incidentToggle) incidentToggle.checked = s.incident === true;
                     if (incidentValidatedOnly) incidentValidatedOnly.checked = s.incidentValidated === true;
+                    if (internalAssetToggle) internalAssetToggle.checked = s.internalAsset === true;
                     activeTab = ['locations', 'gangguan', 'issues'].includes(s.tab) ? s.tab : 'locations';
                 }
                 const validView = feeder.value && Array.isArray(s.center) && s.center.length === 2
@@ -653,6 +677,7 @@ document.addEventListener('DOMContentLoaded', () => {
     jtmToggle.addEventListener('change', () => applyFilters({ fit: false }));
     incidentToggle?.addEventListener('change', () => applyFilters({ fit: false }));
     incidentValidatedOnly?.addEventListener('change', () => applyFilters({ fit: false }));
+    internalAssetToggle?.addEventListener('change', () => applyFilters({ fit: false }));
 
     $('maps-reset-filter').addEventListener('click', () => {
         restoring = false;
@@ -666,6 +691,7 @@ document.addEventListener('DOMContentLoaded', () => {
         jtmToggle.checked = true;
         if (incidentToggle) incidentToggle.checked = false;
         if (incidentValidatedOnly) incidentValidatedOnly.checked = false;
+        if (internalAssetToggle) internalAssetToggle.checked = false;
         poleToggle.checked = true;
         transformerToggle.checked = true;
         activeTab = 'locations';

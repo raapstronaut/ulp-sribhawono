@@ -5,6 +5,7 @@ namespace App\Services\Admin;
 use App\Enums\WorkOrderStatus;
 use App\Models\WorkOrder;
 use App\Services\ShiftService;
+use App\Support\TestWorkOrder;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -17,6 +18,7 @@ use Illuminate\Support\Collection;
  * - Tepat waktu = selesai dengan completed_at <= due_at (WO tanpa due_at tidak dinilai).
  * - Terlambat aktif = WO aktif yang due_at-nya sudah lewat.
  * - Durasi = started_at (atau scheduled_start_at) sampai completed_at, dalam jam.
+ * - WO uji (catatan UJI INTEGRASI / [DEMO]) tidak dihitung; jumlahnya dilaporkan terpisah.
  */
 class WorkOrderAnalyticsService
 {
@@ -24,6 +26,17 @@ class WorkOrderAnalyticsService
      * @param  array{from: string, to: string, team_type?: string, posko_id?: string, penyulang_id?: string}  $filters
      */
     public function query(array $filters): Builder
+    {
+        return TestWorkOrder::excludeTests($this->scoped($filters));
+    }
+
+    /** Jumlah WO uji pada cakupan filter yang sama (tidak masuk angka analitik). */
+    public function testCount(array $filters): int
+    {
+        return TestWorkOrder::onlyTests($this->scoped($filters))->count();
+    }
+
+    private function scoped(array $filters): Builder
     {
         // whereDate: konsisten di PostgreSQL (date) dan SQLite (teks Y-m-d H:i:s).
         return WorkOrder::query()
@@ -55,6 +68,7 @@ class WorkOrderAnalyticsService
             'by_work_type' => $this->grouped($rows, fn (WorkOrder $wo) => $wo->workTypeLabel(), $now)->sortKeys()->all(),
             'by_posko' => $this->grouped($rows, fn (WorkOrder $wo) => $wo->posko?->nama_posko ?? 'Tanpa Posko', $now)->sortKeys()->all(),
             'by_penyulang' => $this->grouped($rows, fn (WorkOrder $wo) => $wo->penyulang?->nama_penyulang ?? 'Tanpa penyulang', $now)->sortKeys()->all(),
+            'test_excluded' => $this->testCount($filters),
             'by_status' => collect(WorkOrderStatus::cases())->mapWithKeys(fn (WorkOrderStatus $s) => [$s->label() => $rows->where('status', $s)->count()])->all(),
         ];
     }

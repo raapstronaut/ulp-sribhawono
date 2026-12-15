@@ -50,6 +50,7 @@
                 <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-apkuk" type="checkbox" class="accent-violet-700"> <span>APKUK</span></label>
                 <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-incident" type="checkbox" class="accent-rose-700"> <span>Gangguan internal</span></label>
                 <label class="flex cursor-pointer items-center gap-2 text-xs"><input id="maps-incident-validated" type="checkbox" class="accent-rose-700"> <span>hanya tervalidasi TL</span></label>
+                <label class="flex cursor-pointer items-center gap-2"><input id="maps-layer-internal-asset" type="checkbox" class="accent-teal-700"> <span>Aset internal TL</span></label>
             </div>
             <p id="maps-filter-status" class="text-xs font-medium text-slate-500" role="status" aria-live="polite">Memuat data...</p>
         </div>

@@ -16,8 +16,9 @@ class AdminNavigationPoskoTest extends TestCase
 
         $posko = $work['items'][0];
         $this->assertSame('admin.work-orders.index', $posko['route']);
+        // WP-09: daftar dan form WO POSKO sendiri ikut menyorot menu POSKO.
         $this->assertSame([
-            'admin.pasila.*', 'admin.p0.*', 'admin.shift-quota.*',
+            'admin.work-orders.index', 'admin.work-orders.create', 'admin.pasila.*', 'admin.p0.*', 'admin.shift-quota.*',
         ], $posko['active']);
     }
 

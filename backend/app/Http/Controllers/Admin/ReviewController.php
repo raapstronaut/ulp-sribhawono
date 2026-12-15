@@ -34,7 +34,7 @@ class ReviewController extends Controller
 
     public const CATEGORIES = [
         'reports' => 'Laporan menunggu verifikasi',
-        'reschedules' => 'Pengajuan reschedule',
+        'reschedules' => 'Reschedule legacy (menunggu review)',
         'escalations' => 'Permintaan limpahan',
         'findings' => 'Temuan inspeksi',
         'field_findings' => 'Temuan lapangan POSKO (P0 tidak tuntas)',

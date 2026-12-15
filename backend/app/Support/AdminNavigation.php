@@ -36,9 +36,9 @@ final class AdminNavigation
                         'related_routes' => ['admin.pasila.index', 'admin.p0.index', 'admin.shift-quota.index'],
                         'icon' => 'PO',
                     ],
-                    ['label' => 'ROW', 'route' => 'admin.row.index', 'active' => self::workOrderActiveRoutes(WorkOrder::TEAM_ROW, 'admin.row.*'), 'icon' => 'RW'],
+                    ['label' => 'ROW', 'route' => 'admin.row.index', 'active' => self::workOrderActiveRoutes(WorkOrder::TEAM_ROW, 'admin.row.*', 'admin.vegetation-observations.*'), 'icon' => 'RW'],
                     ['label' => 'HARSUS', 'route' => 'admin.harsus.index', 'active' => self::workOrderActiveRoutes(WorkOrder::TEAM_HARSUS, 'admin.harsus.*'), 'icon' => 'HS'],
-                    ['label' => 'INSPEKSI', 'route' => 'admin.inspeksi.index', 'active' => ['admin.inspeksi.index', 'admin.inspeksi.create', 'admin.inspeksi.show', 'admin.inspeksi.findings.*'], 'icon' => 'IN'],
+                    ['label' => 'INSPEKSI', 'route' => 'admin.inspeksi.index', 'active' => ['admin.inspeksi.index', 'admin.inspeksi.create', 'admin.inspeksi.show', 'admin.inspeksi.findings.*', 'admin.inspeksi.candidates'], 'icon' => 'IN'],
                     ['label' => 'Antrean Temuan ACC', 'route' => 'admin.inspeksi.queue', 'active' => 'admin.inspeksi.queue', 'icon' => 'AT'],
                     ['label' => 'Laporan Gangguan', 'route' => 'admin.incidents.index', 'active' => 'admin.incidents.*', 'icon' => 'GG'],
                 ],
@@ -115,7 +115,11 @@ final class AdminNavigation
     {
         $routes = $base;
         if ($team === WorkOrder::TEAM_POSKO) {
-            $routes = array_merge($routes, ['admin.pasila.*', 'admin.p0.*', 'admin.shift-quota.*']);
+            $routes = array_merge($routes, ['admin.work-orders.index', 'admin.work-orders.create', 'admin.pasila.*', 'admin.p0.*', 'admin.shift-quota.*']);
+        }
+        // Form WO manual ROW/HARSUS memakai route generik {team}/create; aktifkan menu tim yang sesuai.
+        if (self::boundTeamParameter() === strtolower($team)) {
+            $routes[] = 'admin.team-work-orders.*';
         }
 
         // Detail/edit WO memakai route generik. Resolusi aktif harus mengikuti WO
@@ -125,6 +129,16 @@ final class AdminNavigation
         }
 
         return $routes;
+    }
+
+    private static function boundTeamParameter(): ?string
+    {
+        if (! app()->bound('request') || request()->route() === null) {
+            return null;
+        }
+        $team = request()->route('team');
+
+        return is_string($team) ? strtolower($team) : null;
     }
 
     private static function boundWorkOrderTeam(): ?string

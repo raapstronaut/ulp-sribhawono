@@ -46,37 +46,42 @@ final class AdminWorkspaceMenu
                 'label' => 'DATA & JARINGAN',
                 'default_open' => true,
                 'nodes' => [
-                    $item('admin.aset.index'),
                     $item('admin.maps.index'),
                     $item('admin.master-data.index'),
                     $item('admin.internal-data.index'),
+                    $item('admin.aset.index'),
+                    $sub('Data sumber & rekonsiliasi', ['admin.apkuk.index', 'admin.apkuk-reconciliation.index', 'admin.data-quality.index']),
                 ],
             ],
             [
                 'key' => 'monitor',
-                'label' => 'MONITORING',
-                'default_open' => false,
+                'label' => 'MONITORING & VALIDASI',
+                'default_open' => true,
                 'nodes' => [
                     $item('admin.reviews.index'),
-                    $item('admin.analytics.index'),
-                    $item('admin.intelligence.index'),
+                    $item('admin.submission-reconciliation.index'),
+                    $item('admin.special-case.index'),
                     // Hanya bila flag preview prioritas aktif (lihat AdminNavigation).
                     ...($items->has('admin.priority-work-orders.index') ? [$item('admin.priority-work-orders.index')] : []),
                 ],
             ],
             [
-                'key' => 'lainnya',
-                'label' => 'MENU PENDUKUNG',
+                'key' => 'analitik',
+                'label' => 'ANALITIK & INTELLIGENCE',
                 'default_open' => false,
                 'nodes' => [
-                    $sub('Data sumber & rekonsiliasi', ['admin.apkuk.index', 'admin.apkuk-reconciliation.index', 'admin.data-quality.index']),
-                    $sub('Kontrol & pengaturan', [
-                        'admin.special-case.index',
-                        'admin.users.index',
-                        'admin.audit-logs.index',
-                        'admin.submission-reconciliation.index',
-                        'admin.account.edit',
-                    ]),
+                    $item('admin.analytics.index'),
+                    $item('admin.intelligence.index'),
+                ],
+            ],
+            [
+                'key' => 'lainnya',
+                'label' => 'PENGATURAN & ADMIN',
+                'default_open' => false,
+                'nodes' => [
+                    $item('admin.users.index'),
+                    $item('admin.audit-logs.index'),
+                    $item('admin.account.edit'),
                 ],
             ],
         ];

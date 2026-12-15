@@ -4,6 +4,22 @@
 
 @section('content')
 @php
+    $queueItems = [
+        ['key' => 'reports', 'label' => 'Laporan WO menunggu verifikasi', 'count' => $pending['reports'], 'url' => route('admin.reviews.index', ['category' => 'reports'])],
+        ['key' => 'reschedules', 'label' => 'Reschedule legacy menunggu review', 'count' => $pending['reschedules'], 'url' => route('admin.reviews.index', ['category' => 'reschedules'])],
+        ['key' => 'escalations', 'label' => 'Permintaan limpahan', 'count' => $pending['escalations'], 'url' => route('admin.reviews.index', ['category' => 'escalations'])],
+        ['key' => 'findings', 'label' => 'Temuan INSPEKSI menunggu validasi', 'count' => $pending['findings'], 'url' => route('admin.reviews.index', ['category' => 'findings'])],
+        ['key' => 'field_findings', 'label' => 'Temuan lapangan POSKO', 'count' => $queue['field_findings'], 'url' => route('admin.reviews.index', ['category' => 'field_findings'])],
+        ['key' => 'p0_waiting_acc', 'label' => 'P0 menunggu ACC', 'count' => $queue['p0_waiting_acc'], 'url' => route('admin.p0.index', ['stage' => 'MENUNGGU_ACC'])],
+        ['key' => 'incidents_waiting_validation', 'label' => 'Laporan gangguan menunggu validasi', 'count' => $queue['incidents_waiting_validation'], 'url' => route('admin.incidents.index', ['view' => 'antrean'])],
+    ];
+    $decisionTotal = collect($queueItems)->sum(fn ($i) => (int) ($i['count'] ?? 0));
+    $situationItems = [
+        ['key' => 'p0_active', 'label' => 'P0 sedang berjalan', 'count' => $queue['p0_active'], 'url' => route('admin.p0.index', ['stage' => 'AKTIF'])],
+        ['key' => 'incidents_ongoing', 'label' => 'Gangguan berlangsung (belum pulih)', 'count' => $queue['incidents_ongoing'], 'url' => route('admin.incidents.index', ['view' => 'berlangsung'])],
+        ['key' => 'pasila_open', 'label' => 'Sesi PASILA dibuka', 'count' => $queue['pasila_open'], 'url' => route('admin.pasila.index')],
+        ['key' => 'overdue', 'label' => 'WO melewati jadwal (pekerjaan nyata)', 'count' => $kpis['terlambat'], 'url' => route('admin.work-orders.index')],
+    ];
     $fields = [
         'POSKO' => ['route' => 'admin.work-orders.index', 'description' => 'WO APKUK, PASILA, P0'],
         'ROW' => ['route' => 'admin.row.index', 'description' => 'Rabas, pangkas, tebang'],
@@ -26,7 +42,7 @@
         'verification' => [
             'title' => 'Perlu Verifikasi',
             'count' => $pending['reports'] + $pending['findings'],
-            'note' => 'Laporan WO dan temuan inspeksi',
+            'note' => 'Laporan WO dan temuan inspeksi (antrean lengkap di Antrean TL Teknik)',
             'tone' => ($pending['reports'] + $pending['findings']) > 0 ? 'text-amber-600' : 'text-slate-800',
         ],
     ];
@@ -45,8 +61,8 @@
         ],
         'decisions' => [
             'title' => 'Perlu keputusan',
-            'count' => $pending['reports'] + $pending['findings'],
-            'note' => 'Laporan WO dan temuan INSPEKSI yang menunggu keputusan Admin.',
+            'count' => $decisionTotal,
+            'note' => 'Seluruh antrean keputusan TL: laporan, reschedule, limpahan, temuan, P0, dan laporan gangguan. Rincian di bawah.',
             'url' => route('admin.reviews.index'),
         ],
     ];
@@ -176,6 +192,43 @@
         </div>
     </section>
     {{-- AKSES-CEPAT-DASHBOARD: END --}}
+    <section aria-labelledby="queue-heading" class="order-5 space-y-3" data-tl-queue>
+        <div class="flex flex-wrap items-end justify-between gap-3">
+            <div>
+                <h2 id="queue-heading" class="text-lg font-bold text-slate-900">Antrean TL Teknik</h2>
+                <p class="text-xs text-slate-500">Setiap angka menaut ke antrean domain asalnya; keputusan tetap diambil di halaman tersebut.</p>
+            </div>
+        </div>
+        <div class="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <h3 class="text-xs font-bold uppercase tracking-wide text-slate-500">Menunggu keputusan</h3>
+                <ul class="mt-2 divide-y divide-slate-100 text-sm">
+                    @foreach ($queueItems as $item)
+                        <li class="flex items-center justify-between gap-3 py-2" data-queue-item="{{ $item['key'] }}">
+                            <a href="{{ $item['url'] }}" class="text-blue-700 hover:underline">{{ $item['label'] }}</a>
+                            <span class="rounded-md px-2 py-0.5 text-xs font-bold tabular-nums {{ ($item['count'] ?? 0) > 0 ? 'bg-amber-100 text-amber-800' : 'bg-slate-100 text-slate-600' }}">{{ $item['count'] === null ? 'Belum aktif' : number_format($item['count'], 0, ',', '.') }}</span>
+                        </li>
+                    @endforeach
+                </ul>
+            </div>
+            <div class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+                <h3 class="text-xs font-bold uppercase tracking-wide text-slate-500">Situasi lapangan</h3>
+                <ul class="mt-2 divide-y divide-slate-100 text-sm">
+                    @foreach ($situationItems as $item)
+                        <li class="flex items-center justify-between gap-3 py-2" data-situation-item="{{ $item['key'] }}">
+                            <a href="{{ $item['url'] }}" class="text-blue-700 hover:underline">{{ $item['label'] }}</a>
+                            <span class="rounded-md px-2 py-0.5 text-xs font-bold tabular-nums {{ ($item['count'] ?? 0) > 0 ? 'bg-blue-100 text-blue-800' : 'bg-slate-100 text-slate-600' }}">{{ $item['count'] === null ? 'Belum aktif' : number_format($item['count'], 0, ',', '.') }}</span>
+                        </li>
+                    @endforeach
+                </ul>
+                @if (($kpis['test_active'] ?? 0) > 0)
+                    <p class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-2 text-xs text-slate-600" data-test-work-orders="{{ $kpis['test_active'] }}">
+                        <strong>WO uji integrasi:</strong> {{ $kpis['test_active'] }} WO aktif bertanda UJI INTEGRASI/[DEMO] @if ($kpis['test_overdue'] > 0) ({{ $kpis['test_overdue'] }} di antaranya melewati jadwal) @endif — bukan pekerjaan lapangan PLN; tidak dihitung pada angka pekerjaan maupun keterlambatan.
+                    </p>
+                @endif
+            </div>
+        </div>
+    </section>
     <section aria-labelledby="focus-heading" class="order-10 space-y-3">
         <div class="flex flex-wrap items-end justify-between gap-3">
             <div>
@@ -348,7 +401,7 @@
             @endforeach
         </div>
         <p class="text-xs text-slate-500">
-            Angka aktif dan terlambat menghitung Work Order POSKO, ROW, HARSUS. INSPEKSI memiliki kegiatan kunjungan/temuan tersendiri,
+            Angka aktif dan terlambat menghitung Work Order POSKO, ROW, HARSUS nyata; WO uji integrasi dikecualikan. INSPEKSI memiliki kegiatan kunjungan/temuan tersendiri,
             sehingga tidak dimasukkan sebagai WO palsu. Perlu Verifikasi mencakup laporan WO dan temuan INSPEKSI.
         </p>
     </section>

@@ -30,7 +30,7 @@
                 class="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition {{ $selected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-200 bg-white text-blue-700 hover:border-blue-300 hover:bg-blue-50' }}">
                 <span>{{ match ($key) {
                     'reports' => 'Laporan',
-                    'reschedules' => 'Reschedule',
+                    'reschedules' => 'Reschedule legacy',
                     'escalations' => 'Limpahan',
                     'field_findings' => 'Temuan lapangan POSKO',
                     default => 'Temuan inspeksi',
@@ -39,6 +39,13 @@
             </a>
         @endforeach
     </nav>
+    <p class="-mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600" data-review-related-queues>
+        <span>Antrean terkait di modulnya masing-masing:</span>
+        <a href="{{ route('admin.p0.index', ['stage' => 'MENUNGGU_ACC']) }}" class="font-semibold text-blue-700 hover:underline">P0 menunggu ACC</a>
+        <a href="{{ route('admin.incidents.index', ['view' => 'antrean']) }}" class="font-semibold text-blue-700 hover:underline">Laporan gangguan menunggu validasi</a>
+        <a href="{{ route('admin.inspeksi.queue') }}" class="font-semibold text-blue-700 hover:underline">Antrean INSPEKSI</a>
+        <span class="text-slate-500">Reschedule dari aplikasi berlaku langsung; tab Reschedule legacy hanya berisi pengajuan lama yang masih menunggu.</span>
+    </p>
 
     @if ($activeCategory !== 'findings')
         <x-admin.panel flush>

@@ -17,8 +17,7 @@ class WebsiteWorkspaceUxV2Test extends OperationsTestCase
             ->flatMap(fn (array $section): array => $section['items'])
             ->pluck('route')->sort()->values()->all();
         $actual = collect(AdminWorkspaceMenu::groups())->flatMap(function (array $group) {
-            return collect($group['nodes'])->flatMap(fn (array $node) =>
-                isset($node['item']) ? [$node['item']['route']] : collect($node['children'])->pluck('item')->pluck('route')->all()
+            return collect($group['nodes'])->flatMap(fn (array $node) => isset($node['item']) ? [$node['item']['route']] : collect($node['children'])->pluck('item')->pluck('route')->all()
             );
         })->sort()->values()->all();
         $this->assertSame($expected, $actual);
@@ -26,7 +25,10 @@ class WebsiteWorkspaceUxV2Test extends OperationsTestCase
         $html = $this->actingAs($this->admin)->get(route('admin.dashboard'))->assertOk()->getContent();
         $this->assertStringContainsString('class="pln-tree-group"', $html);
         $this->assertStringContainsString('class="pln-workspace-strip"', $html);
-        $this->assertStringContainsString('MENU PENDUKUNG', $html);
+        // WP-09: enam kelompok menu sesuai alur kerja TL Teknik.
+        foreach (['PEKERJAAN LAPANGAN', 'DATA &amp; JARINGAN', 'MONITORING &amp; VALIDASI', 'ANALITIK &amp; INTELLIGENCE', 'PENGATURAN &amp; ADMIN'] as $group) {
+            $this->assertStringContainsString($group, $html);
+        }
         foreach ($expected as $route) {
             $this->assertGreaterThanOrEqual(2, substr_count($html, 'href="'.route($route).'"'));
         }

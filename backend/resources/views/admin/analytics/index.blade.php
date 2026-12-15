@@ -83,6 +83,9 @@
                 <x-admin.stat-card label="Ketepatan waktu" :value="$perf['on_time_rate'] === null ? null : number_format($perf['on_time_rate'], 1, ',', '.').'%'" hint="Dari WO selesai yang punya batas waktu" unavailable-label="Belum ada WO selesai" />
                 <x-admin.stat-card label="Terlambat (masih aktif)" :value="$perf['overdue_active']" :tone="$perf['overdue_active'] > 0 ? 'red' : 'slate'" :hint="'Rata-rata durasi selesai '.($perf['avg_hours'] === null ? '—' : number_format($perf['avg_hours'], 1, ',', '.').' jam')" />
             </div>
+            @if (($woStats['test_excluded'] ?? 0) > 0)
+                <p class="text-xs text-slate-500" data-analytics-test-excluded="{{ $woStats['test_excluded'] }}">{{ $woStats['test_excluded'] }} WO uji (catatan UJI INTEGRASI/[DEMO]) pada periode ini tidak dihitung dalam angka dan ekspor analitik.</p>
+            @endif
         @endif
         <div class="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-slate-700">
             <span class="font-semibold text-slate-900">Gunakan tab untuk detail.</span>
