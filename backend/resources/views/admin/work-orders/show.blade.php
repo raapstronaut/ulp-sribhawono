@@ -127,10 +127,13 @@
 
     <div id="pln-panel-lokasi" role="tabpanel" aria-labelledby="pln-tab-lokasi" data-pln-detail-panel="lokasi" class="space-y-4">
     @if ($target)
-        <x-admin.panel id="lokasi" :title="$target->inspection_finding_id ? 'Target tiang (snapshot INSPEKSI)' : 'Target tiang (snapshot data APKUK)'"
-            :description="$target->inspection_finding_id
-                ? 'Disalin dari temuan INSPEKSI yang disetujui Admin; perubahan inspeksi berikutnya tidak mengubah target WO.'
-                : 'Disalin dari baris apkuks #'.$target->apkuk_id.' saat WO dibuat; sinkronisasi berikutnya tidak mengubah target WO.'">
+        @php $needId = $target->getAttribute('apkuk_internal_need_id'); @endphp
+        <x-admin.panel id="lokasi" :title="match (true) { $target->inspection_finding_id !== null => 'Target tiang (snapshot INSPEKSI)', $needId !== null => 'Target tiang (kebutuhan APKUK internal TL)', default => 'Target tiang (snapshot data APKUK)' }"
+            :description="match (true) {
+                $target->inspection_finding_id !== null => 'Disalin dari temuan INSPEKSI yang disetujui Admin; perubahan inspeksi berikutnya tidak mengubah target WO.',
+                $needId !== null => 'Disalin dari kebutuhan APKUK yang dicatat TL Teknik tanpa SPS; tidak ada baris SPS untuk target ini.',
+                default => 'Disalin dari baris apkuks #'.$target->apkuk_id.' saat WO dibuat; sinkronisasi berikutnya tidak mengubah target WO.',
+            }">
             <dl class="grid grid-cols-2 gap-5 text-sm md:grid-cols-4">
                 <x-admin.detail-item label="No. tiang">{{ $target->no_tiang }}</x-admin.detail-item>
                 @if ($target->inspection_finding_id)
@@ -141,7 +144,7 @@
                 <x-admin.detail-item label="Naik dari">{{ $target->naik_dari }}</x-admin.detail-item>
                 <x-admin.detail-item label="Tanggal laporan">{{ $target->source_report_date?->format('d/m/Y') }}</x-admin.detail-item>
                 <x-admin.detail-item label="Status sumber">{{ $target->source_status }}</x-admin.detail-item>
-                <x-admin.detail-item label="Terpasang / kurang (sumber)">{{ $target->source_terpasang_bh ?? '-' }} / {{ $target->source_kurang_bh }}</x-admin.detail-item>
+                <x-admin.detail-item :label="$needId !== null ? 'Kebutuhan (bh)' : 'Terpasang / kurang (sumber)'">@if ($needId !== null){{ $target->source_kurang_bh }}@else{{ $target->source_terpasang_bh ?? '-' }} / {{ $target->source_kurang_bh }}@endif</x-admin.detail-item>
                 <x-admin.detail-item label="Koordinat">
                     @if ($coordinates)<a class="text-blue-600 hover:text-blue-800" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query={{ $coordinates[0] }},{{ $coordinates[1] }}">{{ $coordinates[0] }}, {{ $coordinates[1] }}</a>@endif
                 </x-admin.detail-item>
@@ -152,6 +155,8 @@
                 <a href="{{ route('admin.inspeksi.show', $target->inspectionFinding->inspection) }}" class="mt-4 inline-flex text-xs font-bold text-blue-700 hover:underline">Lihat inspeksi sumber →</a>
             @elseif ($target->inspection_finding_id !== null)
                 <p class="mt-4 text-xs text-amber-700">Tautan inspeksi sumber belum tersedia. ID temuan tetap tercatat pada snapshot WO.</p>
+            @elseif ($needId !== null)
+                <a href="{{ route('admin.internal-data.index', ['tab' => 'apkuk']) }}" class="mt-4 inline-flex text-xs font-bold text-blue-700 hover:underline" data-wo-source-need="{{ $needId }}">Lihat kebutuhan APKUK internal →</a>
             @endif
         </x-admin.panel>
     @elseif ($location)

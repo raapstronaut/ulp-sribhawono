@@ -11,6 +11,7 @@ use App\Models\WorkOrderLocationTarget;
 use App\Services\ShiftService;
 use App\Services\Work\LocationTargetResolver;
 use App\Services\Work\TeamWorkOrderCreator;
+use App\Support\DataIndependenceSchema;
 use App\Support\InternalAssetSchema;
 use App\Support\PenyulangName;
 use App\Support\QueryInput;
@@ -38,7 +39,8 @@ class TeamWorkOrderController extends Controller
             'asset_id' => QueryInput::uuid($request, 'asset_id'),
         ];
         // HARSUS dapat menunjuk aset dari registri internal TL (tanpa SPS) bila skemanya tersedia.
-        $internalAvailable = $teamType === WorkOrder::TEAM_HARSUS && InternalAssetSchema::ready();
+        // ROW dapat menunjuk identitas pohon internal TL (WP-07).
+        $internalAvailable = $teamType === WorkOrder::TEAM_HARSUS ? InternalAssetSchema::ready() : DataIndependenceSchema::ready();
         $source = $internalAvailable && $request->query('source') === 'internal' ? 'internal' : 'sync';
         $penyulang = $filters['penyulang_id'] !== '' ? Penyulang::query()->where('is_active', true)->find($filters['penyulang_id']) : null;
 
@@ -47,6 +49,7 @@ class TeamWorkOrderController extends Controller
         $activeKeys = [];
         if ($penyulang !== null) {
             $query = match (true) {
+                $source === 'internal' && $teamType === WorkOrder::TEAM_ROW => $this->internalTreeQuery($penyulang, $filters['q']),
                 $source === 'internal' => $this->internalAssetQuery($penyulang, $filters['q']),
                 $teamType === WorkOrder::TEAM_HARSUS => $this->keypointQuery($penyulang, $filters['q']),
                 default => $this->vegetationQuery($penyulang, $filters['q']),
@@ -60,7 +63,7 @@ class TeamWorkOrderController extends Controller
                 ->mapWithKeys(fn ($t) => [$t->target_key => $t->workOrder?->code])
                 ->all();
             if ($source === 'internal' && $filters['asset_id'] !== '') {
-                $selected = $this->internalAssetQuery($penyulang, '')->where('id', $filters['asset_id'])->first();
+                $selected = ($teamType === WorkOrder::TEAM_ROW ? $this->internalTreeQuery($penyulang, '') : $this->internalAssetQuery($penyulang, ''))->where('id', $filters['asset_id'])->first();
             } elseif ($source === 'sync' && $filters['target_id'] !== null) {
                 $selected = ($teamType === WorkOrder::TEAM_HARSUS ? $this->keypointQuery($penyulang, '') : $this->vegetationQuery($penyulang, ''))
                     ->where('id', $filters['target_id'])->first();
@@ -91,8 +94,9 @@ class TeamWorkOrderController extends Controller
         $data = $request->validate([
             'work_type' => ['required', Rule::in(WorkOrder::WORK_TYPES_BY_TEAM[$teamType])],
             'penyulang_id' => ['required', 'uuid'],
-            'target_id' => ['required_without:network_asset_id', 'nullable', 'integer', 'min:1'],
+            'target_id' => ['required_without_all:network_asset_id,vegetation_tree_id', 'nullable', 'integer', 'min:1'],
             'network_asset_id' => [Rule::prohibitedIf($teamType !== WorkOrder::TEAM_HARSUS), 'nullable', 'uuid'],
+            'vegetation_tree_id' => [Rule::prohibitedIf($teamType !== WorkOrder::TEAM_ROW), 'nullable', 'uuid'],
             // ROW: ID POHON yang dilihat Admin; menolak bila baris staging berganti isi setelah import ulang.
             'target_ref' => ['nullable', 'string', 'max:191'],
             'posko_id' => ['nullable', 'uuid'],
@@ -106,6 +110,8 @@ class TeamWorkOrderController extends Controller
         $input = $data + ['team_type' => $teamType];
         if (filled($data['network_asset_id'] ?? null)) {
             $input['network_asset_id'] = $data['network_asset_id'];
+        } elseif (filled($data['vegetation_tree_id'] ?? null)) {
+            $input['vegetation_tree_id'] = $data['vegetation_tree_id'];
         } else {
             $input[$teamType === WorkOrder::TEAM_HARSUS ? 'keypoint_id' : 'vegetation_id'] = (int) $data['target_id'];
         }
@@ -175,6 +181,20 @@ class TeamWorkOrderController extends Controller
             ->orderBy('asset_type')
             ->orderBy('asset_code')
             ->select(['id', 'asset_type as jenis', 'asset_code as nama', 'name as label', 'latitude', 'longitude', 'origin as asset_origin', 'source_table', 'source_ref']);
+    }
+
+    /** Identitas pohon internal TL; kolom dialiaskan agar tampilan sama dengan baris staging vegetasi. */
+    private function internalTreeQuery(Penyulang $penyulang, string $q): Builder
+    {
+        return DB::table('vegetation_trees')
+            ->where('penyulang_id', $penyulang->getKey())
+            ->where('is_active', true)
+            ->when($q !== '', fn (Builder $query) => $query->where(fn (Builder $inner) => $inner
+                ->where(DB::raw('upper(id_pohon)'), 'like', '%'.mb_strtoupper($q).'%')
+                ->orWhere(DB::raw('upper(label)'), 'like', '%'.mb_strtoupper($q).'%')
+                ->orWhere(DB::raw('upper(no_tiang_terdekat)'), 'like', '%'.mb_strtoupper($q).'%')))
+            ->orderBy('id_pohon')
+            ->select(['id', 'id_pohon as id_pohon_raw', 'label as nama_pohon_raw', 'no_tiang_terdekat as nama_tiang_raw', 'latitude as latitude_raw', 'longitude as longitude_raw', 'origin as tree_origin']);
     }
 
     private function vegetationQuery(Penyulang $penyulang, string $q): Builder

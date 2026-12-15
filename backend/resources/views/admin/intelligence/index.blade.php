@@ -31,7 +31,9 @@
             @if (in_array($tab, ['risiko', 'histori', 'prioritas', 'efektivitas'], true))
                 <form method="GET" class="mt-3 flex flex-wrap items-end gap-2 text-xs" data-intelligence-filter>
                     <input type="hidden" name="tab" value="{{ $tab }}">
-                    @if ($tab !== 'prioritas')
+                    @if ($tab === 'risiko')
+                        <label>Per tanggal<input type="date" name="to" value="{{ $to->toDateString() }}" class="mt-1 block rounded border-slate-300 text-xs"></label>
+                    @elseif ($tab !== 'prioritas')
                         <label>Dari<input type="date" name="from" value="{{ $from->toDateString() }}" class="mt-1 block rounded border-slate-300 text-xs"></label>
                         <label>Sampai<input type="date" name="to" value="{{ $to->toDateString() }}" class="mt-1 block rounded border-slate-300 text-xs"></label>
                     @endif
@@ -43,6 +45,12 @@
                     </label>
                     <button class="pln-btn pln-btn-primary">Terapkan</button>
                 </form>
+                <p class="mt-1 text-xs text-slate-500" data-filter-scope="{{ $tab }}">
+                    @if ($tab === 'risiko') Jendela pengamatan tetap 365 hari sampai tanggal acuan; filter penyulang menampilkan satu baris, rata-rata tetap dihitung atas seluruh penyulang.
+                    @elseif ($tab === 'prioritas') Pratinjau selalu untuk hari ini (generator memakai tanggal kerja); filter penyulang menyaring daftar per jalur.
+                    @else Periode dan penyulang dipakai untuk seluruh angka di tab ini.
+                    @endif
+                </p>
             @endif
         </div>
     </div>
@@ -73,7 +81,8 @@
             </table>
             <details class="pln-panel-body text-xs text-slate-600" data-backtest="{{ $risk['backtest']['status'] }}">
                 <summary class="cursor-pointer font-semibold">Detail teknis: uji mundur (backtest) — {{ $statusLabel[$risk['backtest']['status']] ?? $risk['backtest']['status'] }}</summary>
-                <p class="mt-2">Peringkat dihitung dari data {{ $risk['backtest']['train']['from'] }} s.d. {{ $risk['backtest']['train']['to'] }} ({{ $risk['backtest']['train']['events'] }} kejadian), lalu dibandingkan dengan kejadian {{ $risk['backtest']['evaluation']['from'] }} s.d. {{ $risk['backtest']['evaluation']['to'] }} ({{ $risk['backtest']['evaluation']['events'] }} kejadian). Kebocoran data: {{ $risk['backtest']['leakage_detected'] ? 'TERDETEKSI' : 'tidak ada' }}.</p>
+                <p class="mt-2">Peringkat dihitung dari data {{ $risk['backtest']['train']['from'] }} s.d. {{ $risk['backtest']['train']['to'] }} ({{ $risk['backtest']['train']['events'] }} kejadian), lalu dibandingkan dengan kejadian {{ $risk['backtest']['evaluation']['from'] }} s.d. {{ $risk['backtest']['evaluation']['to'] }} ({{ $risk['backtest']['evaluation']['events'] }} kejadian). Kejadian bertanggal sesudah cutoff di data peringkat: {{ $risk['backtest']['date_split_violation'] ? 'ADA (hasil tidak sah)' : 'tidak ada' }}.</p>
+                <p data-backtest-retrospective>{{ $risk['backtest']['retrospective_note'] }}</p>
                 @if ($risk['backtest']['status'] === 'DESKRIPTIF')
                     <p>Korelasi peringkat Spearman: {{ $risk['backtest']['spearman'] ?? '—' }}; irisan 5 teratas: {{ $risk['backtest']['top5_overlap'] }}/5. {{ $risk['backtest']['note'] }}</p>
                 @else
@@ -148,6 +157,7 @@
             <div class="pln-panel-title">ROW — TEMUAN INSPEKSI TERVALIDASI <span class="ml-2 rounded border px-1.5 text-xs {{ $badge($priority['row']['status']) }}">{{ $statusLabel[$priority['row']['status']] ?? $priority['row']['status'] }}</span></div>
             <div class="pln-panel-body text-xs text-slate-600">
                 @if ($priority['row']['status'] === 'PREVIEW')
+                    @if ($penyulang)<div class="mb-1 text-amber-900" data-row-filter-not-applied>Ringkasan per tim ROW; filter penyulang tidak berlaku untuk jalur ini.</div>@endif
                     {{ $priority['row']['approved_findings'] }} temuan ROW tervalidasi.
                     @foreach ($priority['row']['teams'] as $t)<div>{{ $t['team'] }}: {{ $t['new'] }} direncanakan, kekurangan {{ $t['shortfall'] }}.</div>@endforeach
                     @if ($priority['row']['vegetation_source'])<div class="mt-1 text-amber-900" data-row-vegetation-source="{{ $priority['row']['vegetation_source']['status'] }}">Data vegetasi SPS: {{ $priority['row']['vegetation_source']['reason'] }}</div>@endif
@@ -220,8 +230,9 @@
                     <div class="font-semibold">Gerbang validasi ML ({{ $readiness['gate']['version'] }})</div>
                     <ul class="mt-1 list-disc pl-5 text-xs">
                         <li>Siap training: <strong>{{ $readiness['gate']['training_ready'] ? 'Ya' : 'Tidak' }}</strong>; point-in-time sah: <strong>{{ $readiness['gate']['point_in_time_valid'] ? 'Ya' : 'Tidak' }}</strong>; disetujui operasional: <strong data-gate-operational="{{ $readiness['gate']['operational_approved'] ? 'true' : 'false' }}">{{ $readiness['gate']['operational_approved'] ? 'Ya' : 'Tidak' }}</strong>.</li>
-                        <li>Snapshot point-in-time: {{ $readiness['pit']['captures'] ?? 0 }}; model eksperimen tersimpan: {{ $readiness['shadow_models'] }} (riset saja).</li>
-                        <li>WO selesai (gerbang): {{ $readiness['work']['completed_total'] ?? 0 }}.</li>
+                        <li data-pit-captures="{{ $readiness['pit']['captures'] ?? 0 }}">Snapshot point-in-time terverifikasi: {{ $readiness['pit']['captures'] ?? 0 }} @if (! empty($readiness['pit']['first'])) ({{ $readiness['pit']['first'] }} s.d. {{ $readiness['pit']['last'] }}) @endif @if (($readiness['pit']['unverified_folders'] ?? 0) > 0) ; {{ $readiness['pit']['unverified_folders'] }} folder gagal verifikasi tidak dihitung @endif . Jumlah capture belum membuktikan riwayat point-in-time yang cukup.</li>
+                        <li>Model eksperimen tersimpan: {{ $readiness['shadow_models'] }} (riset saja).</li>
+                        <li data-gate-completed="{{ $readiness['work']['completed_total'] ?? 0 }}">WO selesai fisik (status SELESAI, bukan WO uji): {{ $readiness['work']['completed_total'] ?? 0 }}. Tidak dihitung: selesai-diteruskan {{ $readiness['work']['forwarded_excluded'] ?? 0 }}, WO uji selesai {{ $readiness['work']['test_excluded'] ?? 0 }}, dibatalkan {{ $readiness['work']['cancelled_excluded'] ?? 0 }}.</li>
                     </ul>
                 </div>
             </div>

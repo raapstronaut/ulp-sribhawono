@@ -11,6 +11,7 @@ use App\Services\Ml\Dataset\TemporalEvaluationContract;
 use App\Services\Ml\Experiment\RetrospectiveExperimentPlanner;
 use App\Services\ShiftService;
 use App\Support\PenyulangName;
+use App\Support\TestWorkOrder;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
@@ -116,7 +117,7 @@ final class MlValidationGate
             'maintenance_history' => [
                 'status' => $work['completed_total'] > 0 ? self::MET : self::NOT_MET,
                 'evidence' => $work,
-                'note' => 'Efektivitas pemeliharaan butuh WO selesai yang terkait aset/Section; WO dibatalkan tidak dihitung.',
+                'note' => 'Efektivitas pemeliharaan butuh WO selesai fisik yang terkait aset/Section; WO dibatalkan, selesai-diteruskan (limpahan), dan WO uji tidak dihitung.',
             ],
             'grain_alignment' => [
                 'status' => self::UNDEFINED,
@@ -289,13 +290,17 @@ final class MlValidationGate
     /** @return array<string, mixed> */
     private function maintenanceHistory(): array
     {
-        $done = [WorkOrderStatus::Selesai->value, WorkOrderStatus::SelesaiDiteruskan->value];
-        $byTeam = DB::table('work_orders')->whereIn('status', $done)->selectRaw('team_type, count(*) as n')->groupBy('team_type')->pluck('n', 'team_type')->map(fn ($n) => (int) $n)->all();
+        // Hanya realisasi fisik: SELESAI, bukan WO uji. SELESAI_DITERUSKAN (dilimpahkan) dan DIBATALKAN dilaporkan terpisah.
+        $selesai = WorkOrderStatus::Selesai->value;
+        $byTeam = TestWorkOrder::excludeTests(DB::table('work_orders')->where('status', $selesai))
+            ->selectRaw('team_type, count(*) as n')->groupBy('team_type')->pluck('n', 'team_type')->map(fn ($n) => (int) $n)->all();
         ksort($byTeam);
 
         return [
             'completed_total' => array_sum($byTeam),
             'completed_by_team' => $byTeam,
+            'forwarded_excluded' => DB::table('work_orders')->where('status', WorkOrderStatus::SelesaiDiteruskan->value)->count(),
+            'test_excluded' => TestWorkOrder::onlyTests(DB::table('work_orders')->where('status', $selesai))->count(),
             'cancelled_excluded' => DB::table('work_orders')->where('status', WorkOrderStatus::Dibatalkan->value)->count(),
         ];
     }

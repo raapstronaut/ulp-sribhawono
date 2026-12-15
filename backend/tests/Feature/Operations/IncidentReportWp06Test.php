@@ -145,6 +145,18 @@ final class IncidentReportWp06Test extends OperationsTestCase
         $this->api($this->poskoAccount)->post("/api/v1/mobile/incidents/{$id}/corrections", [
             'client_request_id' => 'cor-1', 'no_tiang' => 'T.REOG.12', 'note' => 'Tiang ditambahkan',
         ])->assertOk()->assertJsonPath('data.validation_status', 'MENUNGGU')->assertJsonPath('data.no_tiang', 'T.REOG.12');
+        // WP-09: retry koreksi dengan kunci sama hanya diterima bila isinya sama.
+        $this->api($this->poskoAccount)->post("/api/v1/mobile/incidents/{$id}/corrections", [
+            'client_request_id' => 'cor-1', 'no_tiang' => ' T.REOG.12 ', 'note' => 'Tiang ditambahkan',
+        ])->assertOk()->assertJsonPath('data.no_tiang', 'T.REOG.12');
+        $this->api($this->poskoAccount)->post("/api/v1/mobile/incidents/{$id}/corrections", [
+            'client_request_id' => 'cor-1', 'no_tiang' => 'T.REOG.99', 'note' => 'Tiang ditambahkan',
+        ])->assertUnprocessable()->assertJsonValidationErrors('client_request_id');
+        $this->api($this->poskoAccount)->post("/api/v1/mobile/incidents/{$id}/corrections", [
+            'client_request_id' => 'cor-1', 'no_tiang' => 'T.REOG.12', 'note' => 'Catatan lain',
+        ])->assertUnprocessable()->assertJsonValidationErrors('client_request_id');
+        $this->assertSame('T.REOG.12', $report->fresh()->no_tiang);
+        $this->assertSame(1, $report->events()->where('event_type', 'CORRECTED')->count());
         $this->api($this->poskoAccount)->post("/api/v1/mobile/incidents/{$id}/corrections", [
             'client_request_id' => 'cor-2', 'no_tiang' => 'T.REOG.13',
         ])->assertStatus(409)->assertJsonPath('errors.code.0', 'INCIDENT_NOT_CORRECTABLE');

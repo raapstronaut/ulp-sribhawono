@@ -11,6 +11,7 @@ use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Models\WorkOrderStatusLog;
 use App\Services\WorkOrderLifecycleService;
+use App\Support\DataIndependenceSchema;
 use App\Support\FeatureSchemaUnavailable;
 use App\Support\InternalAssetSchema;
 use Carbon\CarbonImmutable;
@@ -41,7 +42,7 @@ class TeamWorkOrderCreator
     ) {}
 
     /**
-     * @param  array{team_type: string, work_type: string, penyulang_id: string, posko_id?: ?string, field_team_id?: ?string, section_name?: ?string, work_date: string, due_date: string, notes?: ?string, keypoint_id?: int|string|null, network_asset_id?: ?string, vegetation_id?: int|string|null, vegetation_id_pohon?: ?string}  $input
+     * @param  array{team_type: string, work_type: string, penyulang_id: string, posko_id?: ?string, field_team_id?: ?string, section_name?: ?string, work_date: string, due_date: string, notes?: ?string, keypoint_id?: int|string|null, network_asset_id?: ?string, vegetation_id?: int|string|null, vegetation_tree_id?: ?string, vegetation_id_pohon?: ?string}  $input
      */
     public function createManual(User $admin, array $input, ?CarbonImmutable $now = null): WorkOrder
     {
@@ -55,9 +56,14 @@ class TeamWorkOrderCreator
                     : throw new FeatureSchemaUnavailable('Skema aset internal belum dipasang di server ini.', 'INTERNAL_ASSET_SCHEMA_UNAVAILABLE'),
                 default => throw ValidationException::withMessages(['keypoint_id' => 'WO HARSUS manual wajib menunjuk aset jaringan.']),
             },
-            WorkOrder::TEAM_ROW => filled($input['vegetation_id'] ?? null)
-                ? $this->targets->vegetation((int) $input['vegetation_id'], $penyulang, $input['vegetation_id_pohon'] ?? null)
-                : throw ValidationException::withMessages(['vegetation_id' => 'WO ROW manual wajib menunjuk titik vegetasi.']),
+            WorkOrder::TEAM_ROW => match (true) {
+                filled($input['vegetation_id'] ?? null) => $this->targets->vegetation((int) $input['vegetation_id'], $penyulang, $input['vegetation_id_pohon'] ?? null),
+                // Identitas pohon internal TL (WP-07); kunci target sama dengan pohon SPS.
+                filled($input['vegetation_tree_id'] ?? null) => DataIndependenceSchema::ready()
+                    ? $this->targets->internalTree((string) $input['vegetation_tree_id'], $penyulang, $input['vegetation_id_pohon'] ?? null)
+                    : throw new FeatureSchemaUnavailable('Skema identitas pohon internal belum dipasang di server ini.', 'DATA_INDEPENDENCE_SCHEMA_UNAVAILABLE'),
+                default => throw ValidationException::withMessages(['vegetation_id' => 'WO ROW manual wajib menunjuk titik vegetasi.']),
+            },
             default => throw ValidationException::withMessages(['team_type' => 'Tim tidak dikenal untuk WO manual ini.']),
         };
 

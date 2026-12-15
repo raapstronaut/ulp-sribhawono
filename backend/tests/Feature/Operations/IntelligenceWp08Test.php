@@ -59,7 +59,8 @@ final class IntelligenceWp08Test extends OperationsTestCase
         $this->assertSame(30, $risk['horizon_days']);
 
         $this->assertSame('DATA_TIDAK_MEMADAI', $risk['backtest']['status']);
-        $this->assertFalse($risk['backtest']['leakage_detected']);
+        $this->assertFalse($risk['backtest']['date_split_violation']);
+        $this->assertFalse($risk['backtest']['point_in_time']);
         $this->assertLessThan($risk['backtest']['cutoff'], $risk['backtest']['train']['to']);
 
         $only = app(FeederRiskBaseline::class)->evaluate(CarbonImmutable::parse(self::AS_OF), Penyulang::query()->where('kode_penyulang', 'JAIPONG')->value('id'));
@@ -74,7 +75,7 @@ final class IntelligenceWp08Test extends OperationsTestCase
         }
         $bt = app(FeederRiskBaseline::class)->backtest(CarbonImmutable::parse(self::AS_OF));
         $this->assertSame('DESKRIPTIF', $bt['status']);
-        $this->assertFalse($bt['leakage_detected']);
+        $this->assertFalse($bt['date_split_violation']);
         $this->assertSame(32, $bt['train']['events']);
         $this->assertSame(32, $bt['evaluation']['events']);
         $this->assertSame(1.0, $bt['spearman']);

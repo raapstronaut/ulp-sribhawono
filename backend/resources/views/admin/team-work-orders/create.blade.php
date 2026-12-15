@@ -60,10 +60,10 @@
         </div>
     @endif
 
-    @if ($isHarsus && ($internalAvailable ?? false))
-        <nav class="flex flex-wrap gap-2 text-xs" aria-label="Sumber aset" data-asset-source="{{ $source }}">
-            <a href="{{ route('admin.team-work-orders.create', [$routeTeam, 'penyulang_id' => $filters['penyulang_id'] ?: null]) }}" @class(['rounded-md border px-3 py-1.5 font-semibold', 'border-blue-300 bg-blue-100 text-blue-800' => ! $isInternal, 'border-slate-200 bg-white text-slate-600' => $isInternal])>Keypoint (sinkronisasi)</a>
-            <a href="{{ route('admin.team-work-orders.create', [$routeTeam, 'source' => 'internal', 'penyulang_id' => $filters['penyulang_id'] ?: null]) }}" @class(['rounded-md border px-3 py-1.5 font-semibold', 'border-blue-300 bg-blue-100 text-blue-800' => $isInternal, 'border-slate-200 bg-white text-slate-600' => ! $isInternal])>Registri aset internal TL</a>
+    @if ($internalAvailable ?? false)
+        <nav class="flex flex-wrap gap-2 text-xs" aria-label="Sumber target" data-asset-source="{{ $source }}">
+            <a href="{{ route('admin.team-work-orders.create', [$routeTeam, 'penyulang_id' => $filters['penyulang_id'] ?: null]) }}" @class(['rounded-md border px-3 py-1.5 font-semibold', 'border-blue-300 bg-blue-100 text-blue-800' => ! $isInternal, 'border-slate-200 bg-white text-slate-600' => $isInternal])>{{ $isHarsus ? 'Keypoint (sinkronisasi)' : 'Vegetasi SPS (legacy)' }}</a>
+            <a href="{{ route('admin.team-work-orders.create', [$routeTeam, 'source' => 'internal', 'penyulang_id' => $filters['penyulang_id'] ?: null]) }}" @class(['rounded-md border px-3 py-1.5 font-semibold', 'border-blue-300 bg-blue-100 text-blue-800' => $isInternal, 'border-slate-200 bg-white text-slate-600' => ! $isInternal])>{{ $isHarsus ? 'Registri aset internal TL' : 'Identitas pohon internal TL' }}</a>
         </nav>
     @endif
     <div id="daftar-target" class="scroll-mt-24"></div>
@@ -109,9 +109,9 @@
                             <td class="px-4 py-3 text-xs font-semibold">{{ $row->jenis }}</td>
                             <td class="px-4 py-3 text-xs">{{ $row->nama }}@if ($isInternal){{ $row->label ? ' · '.$row->label : '' }} <span class="text-[10px] text-slate-500">({{ $row->asset_origin === 'SPS_REF' ? 'ada di SPS' : 'internal' }})</span>@endif</td>
                         @else
-                            <td class="px-4 py-3 text-xs font-semibold text-slate-900">{{ $row->id_pohon_raw ?? '-' }}</td>
+                            <td class="px-4 py-3 text-xs font-semibold text-slate-900">{{ $row->id_pohon_raw ?? '-' }}@if ($isInternal) <span class="text-[10px] font-normal text-slate-500">(internal TL)</span>@endif</td>
                             <td class="px-4 py-3 text-xs">{{ $row->nama_pohon_raw ?? '-' }} · {{ $row->nama_tiang_raw ?? '-' }}</td>
-                            <td class="px-4 py-3 text-xs">{{ $row->kondisi_raw ?? '-' }} · {{ $row->jarak_pohon_saat_ini_raw ?? '-' }}</td>
+                            <td class="px-4 py-3 text-xs">{{ $row->kondisi_raw ?? ($isInternal ? 'Lihat observasi' : '-') }} · {{ $row->jarak_pohon_saat_ini_raw ?? '-' }}</td>
                             <td class="px-4 py-3 text-xs">{{ $row->tanggal_perkiraan_bahaya_raw ?? '-' }}</td>
                         @endif
                         @if ($isHarsus)
@@ -157,6 +157,7 @@
                         <div><span class="font-semibold">Sumber:</span> {{ $isInternal ? 'Registri aset internal TL ('.($selected->asset_origin === 'SPS_REF' ? 'kode ada di data sinkronisasi' : 'dicatat internal').')' : 'Data KEYPOINT' }}</div>
                     @else
                         <div><span class="font-semibold">Tiang:</span> {{ $selected->nama_tiang_raw ?? '-' }}</div>
+                        <div><span class="font-semibold">Sumber:</span> {{ $isInternal ? 'Identitas pohon internal TL (kondisi dari observasi, bukan SPS)' : 'Staging vegetasi SPS (legacy)' }}</div>
                         <div><span class="font-semibold">Kondisi / jarak:</span> {{ $selected->kondisi_raw ?? '-' }} / {{ $selected->jarak_pohon_saat_ini_raw ?? '-' }}</div>
                         <div><span class="font-semibold">Tanggal perkiraan bahaya (sumber):</span> {{ $selected->tanggal_perkiraan_bahaya_raw ?? '-' }}</div>
                     @endif
@@ -166,7 +167,7 @@
                 @csrf
                 <input type="hidden" name="penyulang_id" value="{{ $penyulang->id }}">
                 @if ($isInternal)
-                    <input type="hidden" name="network_asset_id" value="{{ $selected->id }}">
+                    <input type="hidden" name="{{ $isHarsus ? 'network_asset_id' : 'vegetation_tree_id' }}" value="{{ $selected->id }}">
                 @else
                     <input type="hidden" name="target_id" value="{{ $selected->id }}">
                 @endif

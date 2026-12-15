@@ -7,6 +7,7 @@ use App\Models\WorkOrder;
 use App\Services\Incident\IncidentReader;
 use App\Services\ShiftService;
 use App\Support\PenyulangName;
+use App\Support\TestWorkOrder;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -104,8 +105,6 @@ final class MaintenanceEffectiveness
 
     public static function isTest(?string $notes): bool
     {
-        $notes = (string) $notes;
-
-        return stripos($notes, 'UJI INTEGRASI') !== false || str_starts_with(ltrim($notes), '[DEMO]');
+        return TestWorkOrder::isTest($notes);
     }
 }

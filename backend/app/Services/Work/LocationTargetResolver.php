@@ -6,6 +6,7 @@ use App\Models\InspectionFinding;
 use App\Models\Keypoint;
 use App\Models\NetworkAsset;
 use App\Models\Penyulang;
+use App\Models\VegetationTree;
 use App\Models\WorkOrder;
 use App\Models\WorkOrderLocationTarget;
 use App\Support\PenyulangName;
@@ -160,6 +161,58 @@ class LocationTargetResolver
                 'jarak_aman' => $row->jarak_aman_raw,
                 'tanggal_periksa' => $row->tanggal_periksa_raw,
                 'tanggal_perkiraan_bahaya' => $row->tanggal_perkiraan_bahaya_raw,
+            ],
+        ];
+    }
+
+    /**
+     * Target ROW dari identitas pohon internal TL (WP-07). Kunci target sama dengan pohon SPS
+     * (POHON:<ID POHON>), sehingga WO aktif lintas sumber untuk pohon yang sama saling mengunci.
+     * Bila ID POHON yang sama ada di staging SPS pada penyulang berbeda, identitasnya ambigu dan
+     * ditolak (tidak disatukan secara spekulatif). Tidak ada jarak aman/DT8/klasifikasi risiko.
+     *
+     * @return array<string, mixed>
+     */
+    public function internalTree(string $treeId, Penyulang $penyulang, ?string $expectedIdPohon = null): array
+    {
+        $tree = VegetationTree::query()->whereKey($treeId)->first();
+        if ($tree === null || ! $tree->is_active) {
+            throw ValidationException::withMessages(['vegetation_tree_id' => 'Pohon internal tidak ditemukan atau tidak aktif.']);
+        }
+        if ($tree->penyulang_id === null || $tree->penyulang_id !== $penyulang->getKey()) {
+            throw ValidationException::withMessages(['vegetation_tree_id' => 'Pohon internal tidak tercatat pada penyulang yang dipilih.']);
+        }
+        $idPohon = trim((string) $tree->id_pohon);
+        if ($idPohon === '' || mb_strlen($idPohon) > self::ID_POHON_MAX_LENGTH) {
+            throw ValidationException::withMessages(['vegetation_tree_id' => 'ID POHON internal tidak sah.']);
+        }
+        if ($expectedIdPohon !== null && trim($expectedIdPohon) !== $idPohon) {
+            throw ValidationException::withMessages(['vegetation_tree_id' => 'Identitas pohon berubah sejak halaman dibuka. Muat ulang halaman lalu pilih kembali.']);
+        }
+        $conflict = DB::table('vegetasi_source_rows')->where(DB::raw('trim(id_pohon_raw)'), $idPohon)->pluck('penyulang_raw')
+            ->first(fn ($name) => ! self::penyulangMatches($name, $penyulang));
+        if ($conflict !== null) {
+            throw ValidationException::withMessages(['vegetation_tree_id' => "ID POHON {$idPohon} juga tercatat di data SPS pada penyulang '{$conflict}'. Identitas tidak disatukan otomatis; klarifikasi dahulu."]);
+        }
+
+        return [
+            'target_type' => WorkOrderLocationTarget::TYPE_VEGETASI,
+            'source_ref' => $idPohon,
+            'target_key' => self::vegetationTargetKey($idPohon),
+            'label' => trim($idPohon.($tree->label ? ' · '.$tree->label : '').($tree->no_tiang_terdekat ? ' · '.$tree->no_tiang_terdekat : '')),
+            'asset_type' => null,
+            'penyulang_source' => $penyulang->kode_penyulang,
+            'section_source' => null,
+            'latitude' => $tree->latitude,
+            'longitude' => $tree->longitude,
+            'snapshot' => [
+                'identity' => 'ID_POHON',
+                'origin' => 'POHON_INTERNAL',
+                'vegetation_tree_id' => $tree->getKey(),
+                'tree_origin' => $tree->origin,
+                'id_pohon' => $idPohon,
+                'id_tiang' => $tree->no_tiang_terdekat,
+                'note' => $tree->note,
             ],
         ];
     }

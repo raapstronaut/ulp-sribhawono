@@ -10,8 +10,12 @@ use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\DataQualityController;
 use App\Http\Controllers\Admin\HarsusController;
+use App\Http\Controllers\Admin\IncidentReportController;
+use App\Http\Controllers\Admin\InspectionCandidatePoolController;
 use App\Http\Controllers\Admin\InspectionController;
 use App\Http\Controllers\Admin\InspectionFullQuotaPreviewController;
+use App\Http\Controllers\Admin\IntelligenceController;
+use App\Http\Controllers\Admin\InternalDataController;
 use App\Http\Controllers\Admin\MapDataController;
 use App\Http\Controllers\Admin\MasterDataController;
 use App\Http\Controllers\Admin\MasterDataManageController;
@@ -27,6 +31,7 @@ use App\Http\Controllers\Admin\SpecialCaseController;
 use App\Http\Controllers\Admin\SubmissionReconciliationController;
 use App\Http\Controllers\Admin\TeamWorkOrderController;
 use App\Http\Controllers\Admin\UserAccessController;
+use App\Http\Controllers\Admin\VegetationObservationController;
 use App\Http\Controllers\Admin\WorkOrderActionController;
 use App\Http\Controllers\Admin\WorkOrderController;
 use App\Http\Controllers\Admin\WorkOrderManagementController;
@@ -174,7 +179,7 @@ Route::prefix('admin')
         Route::post('/inspeksi', [InspectionController::class, 'store'])->name('inspeksi.store');
         Route::get('/inspeksi/antrean', [ApprovedFindingQueueController::class, 'index'])->name('inspeksi.queue');
         // WP-05: kolam kandidat internal (baca saja) dan alur minta koreksi temuan.
-        Route::get('/inspeksi/kolam-kandidat', [\App\Http\Controllers\Admin\InspectionCandidatePoolController::class, 'index'])->name('inspeksi.candidates');
+        Route::get('/inspeksi/kolam-kandidat', [InspectionCandidatePoolController::class, 'index'])->name('inspeksi.candidates');
         Route::post('/inspeksi/temuan/{finding}/minta-koreksi', [InspectionController::class, 'requestFindingCorrection'])->whereUuid('finding')->name('inspeksi.findings.request-correction');
         Route::post('/inspeksi/temuan/{finding}/koreksi', [InspectionController::class, 'correctFinding'])->whereUuid('finding')->name('inspeksi.findings.correct');
         Route::get('/inspeksi/{inspection}', [InspectionController::class, 'show'])->name('inspeksi.show');
@@ -191,19 +196,20 @@ Route::prefix('admin')
         // WP-05: pratinjau generator ROW harian (tanpa tulis) dan riwayat observasi vegetasi internal.
         Route::get('/row/generator', [RowPlanController::class, 'generator'])->name('row.generator');
         // WP-06: laporan gangguan internal + riwayat SPS (baca), validasi TL, ekspor.
-        Route::get('/gangguan', [\App\Http\Controllers\Admin\IncidentReportController::class, 'index'])->name('incidents.index');
-        Route::get('/gangguan/create', [\App\Http\Controllers\Admin\IncidentReportController::class, 'create'])->name('incidents.create');
-        Route::post('/gangguan', [\App\Http\Controllers\Admin\IncidentReportController::class, 'store'])->name('incidents.store');
-        Route::get('/gangguan/ekspor', [\App\Http\Controllers\Admin\IncidentReportController::class, 'export'])->name('incidents.export');
-        Route::get('/gangguan/media/{media}', [\App\Http\Controllers\Admin\IncidentReportController::class, 'media'])->whereUuid('media')->name('incidents.media');
-        Route::get('/gangguan/{incident}', [\App\Http\Controllers\Admin\IncidentReportController::class, 'show'])->whereUuid('incident')->name('incidents.show');
-        Route::post('/gangguan/{incident}/setujui', [\App\Http\Controllers\Admin\IncidentReportController::class, 'approve'])->whereUuid('incident')->name('incidents.approve');
-        Route::post('/gangguan/{incident}/minta-koreksi', [\App\Http\Controllers\Admin\IncidentReportController::class, 'requestCorrection'])->whereUuid('incident')->name('incidents.request-correction');
-        Route::post('/gangguan/{incident}/tolak', [\App\Http\Controllers\Admin\IncidentReportController::class, 'reject'])->whereUuid('incident')->name('incidents.reject');
-        Route::post('/gangguan/{incident}/koreksi', [\App\Http\Controllers\Admin\IncidentReportController::class, 'correct'])->whereUuid('incident')->name('incidents.correct');
-        Route::post('/gangguan/{incident}/tautan-sps', [\App\Http\Controllers\Admin\IncidentReportController::class, 'linkLegacy'])->whereUuid('incident')->name('incidents.link-legacy');
-        Route::post('/gangguan/{incident}/tindak-lanjut', [\App\Http\Controllers\Admin\IncidentReportController::class, 'linkFollowUp'])->whereUuid('incident')->name('incidents.follow-up');
-        Route::get('/vegetasi/observasi', [\App\Http\Controllers\Admin\VegetationObservationController::class, 'index'])->name('vegetation-observations.index');
+        Route::get('/gangguan', [IncidentReportController::class, 'index'])->name('incidents.index');
+        Route::get('/gangguan/create', [IncidentReportController::class, 'create'])->name('incidents.create');
+        Route::post('/gangguan', [IncidentReportController::class, 'store'])->name('incidents.store');
+        Route::get('/gangguan/ekspor', [IncidentReportController::class, 'export'])->name('incidents.export');
+        Route::get('/gangguan/media/{media}', [IncidentReportController::class, 'media'])->whereUuid('media')->name('incidents.media');
+        Route::get('/gangguan/{incident}', [IncidentReportController::class, 'show'])->whereUuid('incident')->name('incidents.show');
+        Route::post('/gangguan/{incident}/setujui', [IncidentReportController::class, 'approve'])->whereUuid('incident')->name('incidents.approve');
+        Route::post('/gangguan/{incident}/minta-koreksi', [IncidentReportController::class, 'requestCorrection'])->whereUuid('incident')->name('incidents.request-correction');
+        Route::post('/gangguan/{incident}/tolak', [IncidentReportController::class, 'reject'])->whereUuid('incident')->name('incidents.reject');
+        Route::post('/gangguan/{incident}/koreksi', [IncidentReportController::class, 'correct'])->whereUuid('incident')->name('incidents.correct');
+        Route::post('/gangguan/{incident}/tautan-sps', [IncidentReportController::class, 'linkLegacy'])->whereUuid('incident')->name('incidents.link-legacy');
+        Route::post('/gangguan/{incident}/tindak-lanjut', [IncidentReportController::class, 'linkFollowUp'])->whereUuid('incident')->name('incidents.follow-up');
+        Route::get('/vegetasi/observasi', [VegetationObservationController::class, 'index'])->name('vegetation-observations.index');
+        Route::post('/vegetasi/observasi', [VegetationObservationController::class, 'store'])->name('vegetation-observations.store');
         Route::get('/harsus', [HarsusController::class, 'index'])->name('harsus.index');
         Route::get('/{team}/create', [TeamWorkOrderController::class, 'create'])->whereIn('team', ['row', 'harsus'])->name('team-work-orders.create');
         Route::post('/{team}', [TeamWorkOrderController::class, 'store'])->whereIn('team', ['row', 'harsus'])->name('team-work-orders.store');
@@ -236,7 +242,7 @@ Route::prefix('admin')
         Route::get('/analitik', [AnalyticsController::class, 'index'])->name('analytics.index');
         Route::get('/analitik/export', [AnalyticsController::class, 'export'])->name('analytics.export');
         // WP-08: Intelligence Engine (pratinjau baca saja; tidak menerbitkan WO).
-        Route::get('/intelligence', [\App\Http\Controllers\Admin\IntelligenceController::class, 'index'])->name('intelligence.index');
+        Route::get('/intelligence', [IntelligenceController::class, 'index'])->name('intelligence.index');
 
         Route::get('/users', [UserAccessController::class, 'index'])->name('users.index');
         Route::get('/users/create', [UserAccessController::class, 'create'])->name('users.create');
@@ -252,19 +258,19 @@ Route::prefix('admin')
         // Kualitas data operasional (APKUK, simulasi mapping Section, vegetasi): baca saja (GET), tanpa aksi ubah.
         Route::get('/kualitas-data', [DataQualityController::class, 'index'])->name('data-quality.index');
         // WP-07: data internal (master dikelola TL, alias Section, relasi aset, kualitas, ekspor). Tanpa sinkronisasi.
-        Route::get('/data-internal', [\App\Http\Controllers\Admin\InternalDataController::class, 'index'])->name('internal-data.index');
-        Route::get('/data-internal/aset', [\App\Http\Controllers\Admin\InternalDataController::class, 'asset'])->name('internal-data.asset');
-        Route::get('/data-internal/ekspor/{dataset}', [\App\Http\Controllers\Admin\InternalDataController::class, 'export'])->name('internal-data.export');
-        Route::post('/data-internal/alias', [\App\Http\Controllers\Admin\InternalDataController::class, 'decideAlias'])->name('internal-data.alias');
-        Route::post('/data-internal/kebutuhan-apkuk', [\App\Http\Controllers\Admin\InternalDataController::class, 'storeNeed'])->name('internal-data.needs.store');
-        Route::post('/data-internal/kebutuhan-apkuk/{need}/batal', [\App\Http\Controllers\Admin\InternalDataController::class, 'cancelNeed'])->name('internal-data.needs.cancel');
-        Route::get('/data-internal/kebutuhan-apkuk/{need}/wo', [\App\Http\Controllers\Admin\InternalDataController::class, 'needWorkOrderForm'])->name('internal-data.needs.work-order');
-        Route::post('/data-internal/kebutuhan-apkuk/{need}/wo', [\App\Http\Controllers\Admin\InternalDataController::class, 'storeNeedWorkOrder'])->name('internal-data.needs.work-order.store');
-        Route::get('/data-internal/{type}/create', [\App\Http\Controllers\Admin\InternalDataController::class, 'form'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.create');
-        Route::post('/data-internal/{type}', [\App\Http\Controllers\Admin\InternalDataController::class, 'save'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.store');
-        Route::get('/data-internal/{type}/{id}/edit', [\App\Http\Controllers\Admin\InternalDataController::class, 'form'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.edit');
-        Route::put('/data-internal/{type}/{id}', [\App\Http\Controllers\Admin\InternalDataController::class, 'save'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.update');
-        Route::delete('/data-internal/{type}/{id}', [\App\Http\Controllers\Admin\InternalDataController::class, 'destroy'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.destroy');
+        Route::get('/data-internal', [InternalDataController::class, 'index'])->name('internal-data.index');
+        Route::get('/data-internal/aset', [InternalDataController::class, 'asset'])->name('internal-data.asset');
+        Route::get('/data-internal/ekspor/{dataset}', [InternalDataController::class, 'export'])->name('internal-data.export');
+        Route::post('/data-internal/alias', [InternalDataController::class, 'decideAlias'])->name('internal-data.alias');
+        Route::post('/data-internal/kebutuhan-apkuk', [InternalDataController::class, 'storeNeed'])->name('internal-data.needs.store');
+        Route::post('/data-internal/kebutuhan-apkuk/{need}/batal', [InternalDataController::class, 'cancelNeed'])->name('internal-data.needs.cancel');
+        Route::get('/data-internal/kebutuhan-apkuk/{need}/wo', [InternalDataController::class, 'needWorkOrderForm'])->name('internal-data.needs.work-order');
+        Route::post('/data-internal/kebutuhan-apkuk/{need}/wo', [InternalDataController::class, 'storeNeedWorkOrder'])->name('internal-data.needs.work-order.store');
+        Route::get('/data-internal/{type}/create', [InternalDataController::class, 'form'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.create');
+        Route::post('/data-internal/{type}', [InternalDataController::class, 'save'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.store');
+        Route::get('/data-internal/{type}/{id}/edit', [InternalDataController::class, 'form'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.edit');
+        Route::put('/data-internal/{type}/{id}', [InternalDataController::class, 'save'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.update');
+        Route::delete('/data-internal/{type}/{id}', [InternalDataController::class, 'destroy'])->whereIn('type', ['posko', 'penyulang', 'pohon', 'aset'])->name('internal-data.destroy');
         Route::get('/audit-log', [AuditLogController::class, 'index'])->name('audit-logs.index');
         Route::get('/audit-log/umum', [AuditLogController::class, 'general'])->name('audit-logs.general');
         Route::get('/audit-log/umum/{auditLog}', [AuditLogController::class, 'showGeneral'])->where('auditLog', '[0-9]{1,18}')->name('audit-logs.general.show');

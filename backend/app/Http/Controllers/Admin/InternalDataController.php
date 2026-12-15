@@ -14,6 +14,7 @@ use App\Models\SectionAliasDecision;
 use App\Models\VegetationObservation;
 use App\Models\VegetationTree;
 use App\Models\WorkOrder;
+use App\Models\WorkOrderLocationTarget;
 use App\Services\Apkuk\ApkukNeedPool;
 use App\Services\Apkuk\ApkukNeedService;
 use App\Services\Apkuk\SectionPoskoMap;
@@ -262,8 +263,13 @@ final class InternalDataController extends Controller
         if ($noTiang !== '' && InternalAssetSchema::ready()) {
             $relations['Aset internal TL (kode sama)'] = NetworkAsset::query()->where('asset_code', $noTiang)->get()
                 ->map(fn ($a) => ['label' => $a->asset_type.' '.$a->asset_code, 'detail' => $a->origin.($a->is_active ? '' : ' · nonaktif'), 'url' => route('admin.internal-data.edit', ['aset', $a->id])])->all();
-            $relations['Kebutuhan APKUK internal'] = ApkukInternalNeed::query()->where('no_tiang', $noTiang)->with('followUpWorkOrder:id,code')->get()
-                ->map(fn ($n) => ['label' => $n->no_tiang.' · '.$n->quantity.' bh', 'detail' => $n->status.($n->followUpWorkOrder ? ' · '.$n->followUpWorkOrder->code : ''), 'url' => null])->all();
+            $internalIds = NetworkAsset::query()->where('asset_code', $noTiang)->pluck('id')->map(fn ($id) => (string) $id)->all();
+            $relations['WO pada aset internal (HARSUS)'] = $internalIds === [] ? [] : DB::table('work_order_location_targets as t')->join('work_orders as w', 'w.id', '=', 't.work_order_id')
+                ->where('t.target_type', WorkOrderLocationTarget::TYPE_ASET_INTERNAL)->whereIn('t.source_ref', $internalIds)
+                ->select('w.id', 'w.code', 'w.status', 'w.work_type', 'w.work_date')->orderByDesc('w.work_date')->limit(50)->get()
+                ->map(fn ($r) => ['label' => $r->code, 'detail' => $r->work_type.' · '.$r->status.' · '.$r->work_date, 'url' => route('admin.work-orders.show', $r->id)])->all();
+            $relations['Kebutuhan APKUK internal'] = ApkukInternalNeed::query()->where('no_tiang', $noTiang)->with(['followUpWorkOrder:id,code,status', 'followUpWorkOrder.apkukTarget'])->get()
+                ->map(fn ($n) => ['label' => $n->no_tiang.' · '.$n->quantity.' bh', 'detail' => $n->realization()['label'].($n->followUpWorkOrder ? ' · '.$n->followUpWorkOrder->code : ''), 'url' => $n->followUpWorkOrder ? route('admin.work-orders.show', $n->followUpWorkOrder) : route('admin.internal-data.index', ['tab' => 'apkuk'])])->all();
         }
         if ($keypointId !== null) {
             $relations['Temuan INSPEKSI (keypoint)'] = InspectionFinding::query()->where('keypoint_id', $keypointId)->with('inspection:id,code')->limit(50)->get()
@@ -389,10 +395,11 @@ final class InternalDataController extends Controller
                 }
                 break;
             case 'apkuk-needs':
-                yield ['penyulang', 'no_tiang', 'jumlah', 'alasan', 'referensi', 'status', 'wo', 'menggantikan_sps', 'dicatat_wib'];
+                yield ['penyulang', 'no_tiang', 'jumlah', 'alasan', 'referensi', 'status', 'wo', 'realisasi', 'terpasang', 'sisa', 'menggantikan_sps', 'dicatat_wib'];
                 if (InternalAssetSchema::ready()) {
-                    foreach (ApkukInternalNeed::query()->whereBetween('created_at', [$fromUtc, $toUtc])->with(['penyulang:id,kode_penyulang', 'followUpWorkOrder:id,code'])->orderBy('created_at')->get() as $n) {
-                        yield [$n->penyulang?->kode_penyulang, $n->no_tiang, $n->quantity, $n->reason, $n->reference, $n->status, $n->followUpWorkOrder?->code, collect($n->superseded_legacy ?? [])->pluck('source_id')->implode(' '), IncidentReport::wib($n->created_at)];
+                    foreach (ApkukInternalNeed::query()->whereBetween('created_at', [$fromUtc, $toUtc])->with(['penyulang:id,kode_penyulang', 'followUpWorkOrder:id,code,status', 'followUpWorkOrder.apkukTarget'])->orderBy('created_at')->get() as $n) {
+                        $real = $n->realization();
+                        yield [$n->penyulang?->kode_penyulang, $n->no_tiang, $n->quantity, $n->reason, $n->reference, $n->status, $n->followUpWorkOrder?->code, $real['state'], $real['installed'], $real['remaining'], collect($n->superseded_legacy ?? [])->pluck('source_id')->implode(' '), IncidentReport::wib($n->created_at)];
                     }
                 }
                 break;
@@ -479,7 +486,7 @@ final class InternalDataController extends Controller
 
         return [
             'assetReady' => true,
-            'rows' => ApkukInternalNeed::query()->with(['penyulang:id,nama_penyulang,kode_penyulang', 'followUpWorkOrder:id,code,status'])->orderByDesc('created_at')->paginate(50)->withQueryString(),
+            'rows' => ApkukInternalNeed::query()->with(['penyulang:id,nama_penyulang,kode_penyulang', 'followUpWorkOrder:id,code,status', 'followUpWorkOrder.apkukTarget'])->orderByDesc('created_at')->paginate(50)->withQueryString(),
             'pool' => ReadOnlySnapshot::run(DB::connection(), fn () => app(ApkukNeedPool::class)->evaluate()),
             'penyulangOptions' => Penyulang::query()->where('is_active', true)->orderBy('kode_penyulang')->pluck('nama_penyulang', 'id')->all(),
         ];

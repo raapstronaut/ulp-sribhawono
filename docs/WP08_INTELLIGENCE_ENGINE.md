@@ -106,7 +106,7 @@ Halaman ini tidak punya tombol "terapkan" atau "terbitkan".
 ## 7. Pengaman (D6) — dibuktikan tes `IntelligenceWp08Test`
 
 - Tidak ada keluaran persen. `probability.status = TIDAK_TERSEDIA`.
-- Kejadian sesudah `as_of` tidak dibaca; uji mundur memakai data sebelum cutoff saja (`leakage_detected = false`).
+- Kejadian sesudah `as_of` tidak dibaca; uji mundur memakai kejadian bertanggal sebelum cutoff saja (`date_split_violation = false`). Ini uji mundur **retrospektif**: data dibaca dari kondisi database saat ini (termasuk koreksi/backfill sesudah cutoff), sehingga `point_in_time = false` dan hasilnya tidak diklaim bebas kebocoran.
 - Laporan internal MENUNGGU tidak menjadi label.
 - Pratinjau prioritas tidak menulis; vegetasi UNKNOWN tidak menjadi kandidat.
 - Efektivitas: satu WO sekali, dengan UJI INTEGRASI, [DEMO], DIBATALKAN dan SELESAI_DITERUSKAN dikeluarkan; status DATA_TIDAK_MEMADAI di bawah ambang.

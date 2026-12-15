@@ -20,9 +20,11 @@ use Carbon\CarbonImmutable;
  * 4. Probabilitas terkalibrasi: TIDAK TERSEDIA. Belum ada kalibrasi dan acceptance criteria yang
  *    disahkan (MlValidationGate: acceptance_checklist UNDEFINED, operational_approved false).
  *
- * Uji mundur (pembagian waktu, tanpa kebocoran): peringkat dihitung hanya dari kejadian sebelum
- * cutoff C = as_of − 90 hari, lalu dibandingkan dengan kejadian aktual pada [C, as_of]. Kejadian
- * setelah C tidak pernah dipakai untuk peringkat.
+ * Uji mundur retrospektif (pembagian menurut tanggal kejadian): peringkat dihitung hanya dari
+ * kejadian bertanggal sebelum cutoff C = as_of − 90 hari, lalu dibandingkan dengan kejadian pada
+ * [C, as_of]. Data dibaca dari kondisi database SAAT INI (termasuk penyebab, koreksi, dan backfill
+ * yang tercatat sesudah C), jadi ini BUKAN evaluasi point-in-time dan tidak diklaim bebas kebocoran;
+ * yang dijamin hanya tidak ada kejadian bertanggal ≥ C di data peringkat.
  */
 final class FeederRiskBaseline
 {
@@ -149,7 +151,9 @@ final class FeederRiskBaseline
             'cutoff' => $cutoff->toDateString(),
             'train' => ['from' => $trainFrom->toDateString(), 'to' => $cutoff->subDay()->toDateString(), 'events' => count($train)],
             'evaluation' => ['from' => $cutoff->toDateString(), 'to' => $asOf->toDateString(), 'events' => count($eval)],
-            'leakage_detected' => $leak,
+            'date_split_violation' => $leak,
+            'point_in_time' => false,
+            'retrospective_note' => 'Pembagian menurut tanggal kejadian sudah benar, tetapi data dibaca dari kondisi database saat ini (termasuk koreksi dan backfill yang tercatat sesudah cutoff). Ini uji mundur retrospektif, bukan point-in-time, sehingga tidak dapat diklaim bebas kebocoran.',
             'feeders' => count($keys),
         ];
         if (count($eval) < self::MIN_BACKTEST_EVENTS || count($train) === 0 || count($keys) < 3) {

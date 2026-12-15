@@ -378,6 +378,9 @@ class IncidentReportService
             if ($existing->incident_report_id !== $report->getKey() || $existing->event_type !== IncidentReportEvent::TYPE_CORRECTED) {
                 throw ValidationException::withMessages(['client_request_id' => 'client_request_id sudah dipakai untuk permintaan lain.']);
             }
+            if (! $this->sameCorrection($existing, $input, $note)) {
+                throw ValidationException::withMessages(['client_request_id' => 'client_request_id sudah dipakai untuk koreksi dengan isi berbeda. Gunakan ID baru untuk koreksi baru.']);
+            }
 
             return $report->fresh();
         }
@@ -635,6 +638,36 @@ class IncidentReportService
     }
 
     /** @return array<string, mixed> */
+    /**
+     * Retry koreksi dengan kunci yang sama harus membawa isi yang sama. Dibandingkan dengan
+     * keadaan sesudah koreksi yang tercatat di event (bukan nilai terkini laporan).
+     *
+     * @param  array<string, mixed>  $input
+     */
+    private function sameCorrection(IncidentReportEvent $event, array $input, ?string $note): bool
+    {
+        if ($this->text($event->note) !== $this->text($note)) {
+            return false;
+        }
+        $after = (array) $event->after;
+        foreach ($input as $key => $value) {
+            if (! array_key_exists($key, $after)) {
+                continue;
+            }
+            $expected = $after[$key];
+            $same = match ($key) {
+                'occurred_at', 'recovered_at' => ($this->time($value, $key)?->utc()->toIso8601String()) === $expected,
+                'keypoint_id' => (filled($value) ? (int) $value : null) === ($expected === null ? null : (int) $expected),
+                default => $this->text(is_scalar($value) ? (string) $value : null) === $this->text($expected === null ? null : (string) $expected),
+            };
+            if (! $same) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
     public function state(IncidentReport $report): array
     {
         return [

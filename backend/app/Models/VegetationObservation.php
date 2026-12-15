@@ -24,9 +24,13 @@ class VegetationObservation extends Model
 
     public const SOURCE_ROW_REPORT = 'ROW_LAPORAN';
 
+    /** Dicatat langsung oleh TL Teknik (pemegang kewenangan validasi); teratribusi ke recorded_by_user_id. */
+    public const SOURCE_TL = 'TL_TEKNIK';
+
     public const SOURCE_LABELS = [
         self::SOURCE_INSPEKSI => 'Temuan INSPEKSI',
         self::SOURCE_ROW_REPORT => 'Laporan pekerjaan ROW',
+        self::SOURCE_TL => 'Dicatat TL Teknik',
     ];
 
     public const UNIT_METER = 'M';
@@ -117,6 +121,10 @@ class VegetationObservation extends Model
      */
     public function validationState(): string
     {
+        if ($this->source === self::SOURCE_TL) {
+            // TL Teknik adalah pemegang kewenangan validasi; catatan langsungnya sah bila teratribusi.
+            return $this->recorded_by_user_id !== null ? self::VALIDATION_TERVALIDASI : self::VALIDATION_TIDAK_SAH;
+        }
         if ($this->source === self::SOURCE_INSPEKSI) {
             return match ($this->finding?->validation_status) {
                 InspectionFinding::VALIDATION_DISETUJUI => self::VALIDATION_TERVALIDASI,

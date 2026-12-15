@@ -8,7 +8,7 @@
         <div class="pln-panel-title">PEKERJAAN / ROW / OBSERVASI VEGETASI</div>
         <div class="pln-panel-body">
             <h1 class="text-xl font-bold text-slate-900">Riwayat Observasi Vegetasi Internal</h1>
-            <p class="mt-1 text-sm text-slate-600">Catatan kondisi aktual dari temuan INSPEKSI dan laporan pekerjaan ROW, per ID POHON. Riwayat tidak pernah ditimpa.</p>
+            <p class="mt-1 text-sm text-slate-600">Catatan kondisi aktual dari temuan INSPEKSI, laporan pekerjaan ROW, dan catatan langsung TL Teknik, per ID POHON. Riwayat tidak pernah ditimpa.</p>
             <div class="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs leading-5 text-amber-950" data-wp05-vegetation-note>
                 <strong>Bukan penilaian risiko.</strong> Jarak ditampilkan sesuai nilai dan satuan yang dikirim petugas. Ambang jarak aman, laju pertumbuhan, tanggal bahaya, arti DT8, dan satuan data SPS lama belum disahkan PLN; data SPS di bawah ditampilkan mentah sebagai referensi legacy.
             </div>
@@ -23,10 +23,30 @@
             </label>
         </div>
         <div class="pln-action-row">
-            <button class="pln-btn pln-btn-primary" type="submit">Search</button>
+            <button class="pln-btn pln-btn-primary" type="submit">Cari</button>
             <a class="pln-btn" href="{{ route('admin.vegetation-observations.index') }}">Reset</a>
         </div>
     </form>
+
+    @if ($ready && $idPohon !== '' && $knownTree)
+        <form method="POST" action="{{ route('admin.vegetation-observations.store') }}" class="pln-workspace-panel" data-tl-observation-form>
+            @csrf
+            <input type="hidden" name="id_pohon" value="{{ $idPohon }}">
+            <div class="pln-panel-title">CATAT OBSERVASI KONDISI (TL TEKNIK) — POHON {{ $idPohon }}</div>
+            <div class="pln-panel-body grid gap-3 md:grid-cols-4">
+                <label class="block text-xs font-semibold text-slate-700">Waktu observasi (WIB)<input type="datetime-local" name="observed_at" required value="{{ old('observed_at', now(\App\Services\ShiftService::TIMEZONE)->format('Y-m-d\TH:i')) }}" class="mt-1 block w-full pln-field"></label>
+                <label class="block text-xs font-semibold text-slate-700 md:col-span-2">Kondisi yang diamati<input type="text" name="condition_note" required minlength="5" maxlength="2000" value="{{ old('condition_note') }}" class="mt-1 block w-full pln-field"></label>
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="block text-xs font-semibold text-slate-700">Jarak ukur<input type="text" name="distance_value" value="{{ old('distance_value') }}" maxlength="32" class="mt-1 block w-full pln-field"></label>
+                    <label class="block text-xs font-semibold text-slate-700">Satuan<select name="distance_unit" class="mt-1 block w-full pln-field"><option value="">—</option><option value="M" @selected(old('distance_unit') === 'M')>m</option><option value="CM" @selected(old('distance_unit') === 'CM')>cm</option></select></label>
+                </div>
+            </div>
+            <div class="pln-panel-body text-xs text-slate-500">Disimpan apa adanya beserta satuan; tidak dinilai terhadap jarak aman (belum ada referensi resmi PLN) dan tidak membuat WO.</div>
+            <div class="pln-action-row"><button class="pln-btn pln-btn-primary" type="submit">Simpan observasi</button></div>
+        </form>
+    @elseif ($ready && $idPohon !== '')
+        <div class="rounded-lg border border-slate-200 bg-white p-3 text-xs text-slate-600" data-tl-observation-unknown>ID POHON {{ $idPohon }} belum dikenal (tidak ada di identitas pohon internal maupun data SPS). Catat identitas pohon di Data Internal sebelum mencatat observasi.</div>
+    @endif
 
     @if (! $ready)
         <div class="rounded-lg border border-slate-200 bg-white p-4 text-sm text-slate-600" data-wp05-schema-missing>Skema observasi vegetasi (WP-05) belum dipasang pada database ini. Belum ada observasi internal.</div>

@@ -104,7 +104,7 @@
                         @if ($pool['held'] !== [])(@foreach (collect($pool['held'])->countBy('reason') as $reason => $n){{ $reason }}: {{ $n }}@if (! $loop->last), @endif @endforeach)@endif.</div>
                 @endif
                 <table class="min-w-full divide-y divide-slate-200 text-sm">
-                    <thead class="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500"><tr><th class="px-4 py-2">Penyulang</th><th class="px-4 py-2">Tiang</th><th class="px-4 py-2">Jumlah</th><th class="px-4 py-2">Alasan / referensi</th><th class="px-4 py-2">Status</th><th class="px-4 py-2">Dicatat</th><th class="px-4 py-2">Aksi</th></tr></thead>
+                    <thead class="bg-slate-50 text-left text-xs font-semibold uppercase text-slate-500"><tr><th class="px-4 py-2">Penyulang</th><th class="px-4 py-2">Tiang</th><th class="px-4 py-2">Jumlah</th><th class="px-4 py-2">Alasan / referensi</th><th class="px-4 py-2">Status &amp; realisasi</th><th class="px-4 py-2">Dicatat</th><th class="px-4 py-2">Aksi</th></tr></thead>
                     <tbody class="divide-y divide-slate-100">
                         @forelse ($rows as $n)
                             <tr data-apkuk-need="{{ $n->no_tiang }}">
@@ -112,7 +112,8 @@
                                 <td class="px-4 py-2 font-mono text-xs">{{ $n->no_tiang }}</td>
                                 <td class="px-4 py-2">{{ $n->quantity }}</td>
                                 <td class="px-4 py-2 text-xs">{{ $n->reason }}@if ($n->reference)<div class="text-slate-500">Ref: {{ $n->reference }}</div>@endif @if ($n->superseded_legacy)<div class="text-amber-700">Menggantikan SPS: {{ collect($n->superseded_legacy)->pluck('source_id')->implode(', ') }}</div>@endif</td>
-                                <td class="px-4 py-2 text-xs">{{ \App\Models\ApkukInternalNeed::STATUS_LABELS[$n->status] ?? $n->status }}@if ($n->followUpWorkOrder)<div><a class="text-blue-700 hover:underline" href="{{ route('admin.work-orders.show', $n->followUpWorkOrder) }}">{{ $n->followUpWorkOrder->code }}</a></div>@endif @if ($n->cancel_reason)<div class="text-slate-500">{{ $n->cancel_reason }}</div>@endif</td>
+                                @php $real = $n->realization(); @endphp
+                                <td class="px-4 py-2 text-xs" data-need-realization="{{ $real['state'] }}"><div class="font-semibold">{{ $real['label'] }}</div>@if ($real['installed'] !== null)<div>Terpasang {{ $real['installed'] }} dari {{ $n->quantity }} bh @if (($real['remaining'] ?? 0) > 0)· sisa {{ $real['remaining'] }} (catat kebutuhan baru bila masih diperlukan)@endif</div>@endif @if (in_array($real['state'], ['WO_DIBATALKAN', 'DILIMPAHKAN'], true))<div class="text-amber-800">Belum terpasang; TL dapat mencatat kebutuhan baru untuk tiang ini.</div>@endif @if ($n->followUpWorkOrder)<div><a class="text-blue-700 hover:underline" href="{{ route('admin.work-orders.show', $n->followUpWorkOrder) }}">{{ $n->followUpWorkOrder->code }}</a></div>@endif @if ($n->cancel_reason)<div class="text-slate-500">{{ $n->cancel_reason }}</div>@endif</td>
                                 <td class="px-4 py-2 text-xs">{{ \App\Models\IncidentReport::wib($n->created_at) }}</td>
                                 <td class="px-4 py-2 text-xs">
                                     @if ($n->status === 'TERBUKA')
