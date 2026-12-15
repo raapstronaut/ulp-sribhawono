@@ -81,7 +81,7 @@ void main() {
     ];
     expect(
       PhotoRequirement.completion.validate(photos)[PhotoGroup.after],
-      contains('Total ukuran foto terlalu besar'),
+      contains('6 MB per kiriman'),
     );
   });
 

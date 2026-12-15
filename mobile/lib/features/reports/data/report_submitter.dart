@@ -1,5 +1,6 @@
 import 'package:mobile/core/location/geo_point.dart';
 import 'package:mobile/core/media/photo_store.dart';
+import 'package:mobile/core/media/photo_compressor.dart';
 import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/sync/outbox_media_store.dart';
@@ -62,6 +63,15 @@ class ReportSubmitter {
     final requirement = PhotoRequirement.forReportType(input.reportType);
     if (requirement == null || !item.reportTypes.contains(input.reportType)) {
       throw ArgumentError.value(input.reportType, 'reportType');
+    }
+    final photoBytes = input.photos.fold<int>(
+      0,
+      (sum, photo) => sum + photo.sizeBytes,
+    );
+    if (photoBytes > PhotoLimits.maxBytesPerRequest) {
+      throw StateError(
+        'Total ukuran foto melebihi batas aman 6 MB per kiriman.',
+      );
     }
     final key = newClientRequestId();
 

@@ -170,6 +170,9 @@ class ApiClient {
     return ApiEnvelope(
       data: data,
       meta: meta is Map ? Map<String, dynamic>.from(meta) : const {},
+      statusCode: status,
+      contentType: response.headers['content-type'] ?? '',
+      hasEnvelope: body.containsKey('data') && meta is Map,
     );
   }
 
@@ -245,10 +248,19 @@ class ApiUploadFile {
 
 /// Respons sukses Laravel: `{ "data": ..., "meta": { "server_time", ... } }`.
 class ApiEnvelope<T> {
-  const ApiEnvelope({required this.data, this.meta = const {}});
+  const ApiEnvelope({
+    required this.data,
+    this.meta = const {},
+    this.statusCode = 200,
+    this.contentType = 'application/json',
+    this.hasEnvelope = true,
+  });
 
   final T data;
   final Map<String, dynamic> meta;
+  final int statusCode;
+  final String contentType;
+  final bool hasEnvelope;
 
   /// Jam server, untuk membandingkan jam HP (`occurred_at` ≤ server + 10 menit).
   DateTime? get serverTime =>

@@ -2,6 +2,7 @@ import 'package:mobile/core/api/api_client.dart';
 import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/core/sync/outbox_media_store.dart';
+import 'package:mobile/core/sync/submission_reconciliation.dart';
 
 /// Akun yang sedang login: pemilik outbox yang boleh dikirim dan tokennya.
 class SyncCredentials {
@@ -60,6 +61,7 @@ class OutboxSyncEngine {
     this.retention = const Duration(days: 7),
     this.staleSending = const Duration(minutes: 3),
   }) : _media = media ?? OutboxMediaStore(),
+       _reconciliation = SubmissionReconciliation(api),
        _clock = clock ?? DateTime.now;
 
   final LocalDatabase local;
@@ -69,6 +71,7 @@ class OutboxSyncEngine {
   /// setelah login ulang langsung terpakai).
   final Future<SyncCredentials?> Function() credentials;
   final OutboxMediaStore _media;
+  final SubmissionReconciliation _reconciliation;
   final DateTime Function() _clock;
 
   /// Kiriman yang sudah diterima disimpan selama ini sebelum dibersihkan.
@@ -91,6 +94,16 @@ class OutboxSyncEngine {
       var synced = 0;
       var failed = 0;
       var stop = SyncStop.idle;
+      for (final uncertain in await outbox.dueReconciliation(now: _clock())) {
+        final result = await _reconcile(outbox, uncertain, creds.token);
+        if (result == _Outcome.synced) synced++;
+        if (result == _Outcome.failed) failed++;
+        if (result == _Outcome.stop) {
+          stop = _lastStop;
+          break;
+        }
+      }
+
       for (var i = 0; i < maxItems; i++) {
         final entry = await outbox.nextReady(now: _clock());
         if (entry == null) break;
@@ -123,17 +136,21 @@ class OutboxSyncEngine {
     OutboxEntry entry,
     String token,
   ) async {
-    // Foto harus masih utuh sebelum dikirim; bila tidak, berhenti dan
-    // minta tindakan (data tetap disimpan, tidak dikirim setengah).
+    // Foto harus utuh. Bila pernah ada POST, hanya lookup read-only;
+    // foto yang hilang tidak mengubah payload atau request ID.
     for (final ref in entry.media) {
       final problem = await OutboxMediaStore.verify(ref);
       if (problem != null) {
-        await outbox.markActionRequired(
-          entry.id,
-          statusCode: 0,
-          error: problem,
-          now: _clock(),
-        );
+        if (entry.attempts > 0) {
+          await outbox.markUncertain(entry.id, error: problem, now: _clock());
+        } else {
+          await outbox.markActionRequired(
+            entry.id,
+            statusCode: 0,
+            error: problem,
+            now: _clock(),
+          );
+        }
         return _Outcome.failed;
       }
     }
@@ -162,6 +179,15 @@ class OutboxSyncEngine {
               parse: asJsonObject,
             );
       final warnings = result.meta['warnings'];
+      if (!_validPostResponse(entry, result)) {
+        await outbox.markUncertain(
+          entry.id,
+          statusCode: result.statusCode,
+          error: 'Respons POST tidak memenuhi kontrak; menunggu rekonsiliasi.',
+          now: _clock(),
+        );
+        return _Outcome.failed;
+      }
       await outbox.markAcknowledged(
         entry.id,
         serverId: _serverId(result.data),
@@ -175,15 +201,13 @@ class OutboxSyncEngine {
     } on ApiHttpException catch (e) {
       return _handleHttp(outbox, entry, e);
     } on ApiTimeoutException catch (e) {
-      // Server mungkin sudah menyimpan: kirim ulang dengan kunci sama aman.
       await outbox.markRetryable(entry.id, error: e.message, now: _clock());
       return _stop(SyncStop.offline);
     } on ApiConnectionException catch (e) {
       await outbox.markRetryable(entry.id, error: e.message, now: _clock());
       return _stop(SyncStop.offline);
     } on ApiFormatException catch (e) {
-      // 2xx dengan isi tak terbaca: ulangi; server membalas replay.
-      await outbox.markRetryable(entry.id, error: e.message, now: _clock());
+      await outbox.markUncertain(entry.id, error: e.message, now: _clock());
       return _stop(SyncStop.offline);
     } on ApiConfigException catch (e) {
       await outbox.markRetryable(entry.id, error: e.message, now: _clock());
@@ -197,6 +221,35 @@ class OutboxSyncEngine {
     ApiHttpException e,
   ) async {
     final now = _clock();
+    if (e.kind == ApiErrorKind.payloadTooLarge) {
+      if (entry.uncertain) {
+        await outbox.markUncertain(
+          entry.id,
+          statusCode: e.statusCode,
+          error: 'HTTP 413 setelah percobaan yang belum pasti; rekonsiliasi sebelum mengubah foto.',
+          now: now,
+        );
+      } else {
+        await outbox.markActionRequired(
+          entry.id,
+          statusCode: e.statusCode,
+          error:
+              'Unggahan terlalu besar. Perbaiki foto sebelum mengirim ulang.',
+          now: now,
+        );
+      }
+      return _Outcome.failed;
+    }
+    if (e.kind == ApiErrorKind.validation && entry.uncertain) {
+      await outbox.markUncertain(
+        entry.id,
+        statusCode: e.statusCode,
+        error:
+            'HTTP 422 setelah percobaan yang belum pasti; perlu rekonsiliasi.',
+        now: now,
+      );
+      return _Outcome.failed;
+    }
     switch (e.kind) {
       case ApiErrorKind.unauthorized:
       case ApiErrorKind.accountDisabled:
@@ -211,6 +264,14 @@ class OutboxSyncEngine {
         );
         return _stop(SyncStop.sessionInvalid);
       case ApiErrorKind.server:
+        await outbox.markRetryable(
+          entry.id,
+          statusCode: e.statusCode,
+          error: e.message,
+          retryAfter: OutboxRepository.backoff(entry.attempts),
+          now: now,
+        );
+        return _stop(SyncStop.offline);
       case ApiErrorKind.tooManyRequests:
         await outbox.markRetryable(
           entry.id,
@@ -231,8 +292,8 @@ class OutboxSyncEngine {
       case ApiErrorKind.conflict:
       case ApiErrorKind.forbidden:
       case ApiErrorKind.notFound:
-      case ApiErrorKind.payloadTooLarge:
       case ApiErrorKind.unexpected:
+      case ApiErrorKind.payloadTooLarge:
         await outbox.markActionRequired(
           entry.id,
           statusCode: e.statusCode,
@@ -241,6 +302,147 @@ class OutboxSyncEngine {
           now: now,
         );
         return _Outcome.failed;
+    }
+  }
+
+  Future<_Outcome> _reconcile(
+    OutboxRepository outbox,
+    OutboxEntry entry,
+    String token,
+  ) async {
+    const waits = [
+      Duration.zero,
+      Duration(seconds: 5),
+      Duration(seconds: 15),
+      Duration(seconds: 45),
+      Duration(minutes: 2),
+      Duration(minutes: 5),
+    ];
+    final nextAttempt = entry.reconcileAttempts + 1;
+    Future<void> later(String reason, {Duration? delay}) async {
+      if (nextAttempt >= 6) {
+        await outbox.markNeedsAdmin(
+          entry.id,
+          error: 'Perlu Pemeriksaan Admin: $reason',
+          now: _clock(),
+        );
+      } else {
+        await outbox.scheduleReconciliation(
+          entry.id,
+          attempts: nextAttempt,
+          delay: delay ?? waits[nextAttempt],
+          error: reason,
+          now: _clock(),
+        );
+      }
+    }
+
+    try {
+      final data = await _reconciliation.lookup(entry, token);
+      if (data != null) {
+        await outbox.markAcknowledged(
+          entry.id,
+          serverId: _serverId(data),
+          responseMeta: {
+            'reconciled': true,
+            'submission_status': data['submission_status'],
+          },
+          now: _clock(),
+        );
+        return _Outcome.synced;
+      }
+      await later(
+        'Respons rekonsiliasi tidak valid atau transaksi belum ditemukan.',
+      );
+      return _Outcome.failed;
+    } on ApiHttpException catch (e) {
+      if (e.statusCode == 401) {
+        await later(
+          'Sesi berakhir; login ulang dengan akun yang sama.',
+          delay: const Duration(minutes: 5),
+        );
+        return _stop(SyncStop.sessionInvalid);
+      }
+      if (e.statusCode == 403) {
+        await outbox.markNeedsAdmin(
+          entry.id,
+          error: 'Perlu Pemeriksaan Admin: akses rekonsiliasi ditolak.',
+          now: _clock(),
+        );
+        return _Outcome.failed;
+      }
+      if (e.statusCode == 429) {
+        await later(
+          'Rekonsiliasi dibatasi server.',
+          delay: e.retryAfter ?? waits[nextAttempt.clamp(0, 5)],
+        );
+        return _Outcome.failed;
+      }
+      if (e.statusCode == 404 || e.statusCode >= 500) {
+        await later(
+          e.statusCode == 404
+              ? 'HTTP 404 bukan bukti kiriman gagal.'
+              : 'Server belum dapat memastikan kiriman.',
+        );
+        return _Outcome.failed;
+      }
+      await outbox.markNeedsAdmin(
+        entry.id,
+        error: 'Perlu Pemeriksaan Admin: HTTP ${e.statusCode}.',
+        now: _clock(),
+      );
+      return _Outcome.failed;
+    } on ApiException catch (e) {
+      await later('Rekonsiliasi belum berhasil: ${e.message}');
+      return _Outcome.failed;
+    }
+  }
+
+  bool _validPostResponse(
+    OutboxEntry entry,
+    ApiEnvelope<Map<String, dynamic>> response,
+  ) {
+    if (!response.contentType.toLowerCase().startsWith('application/json') ||
+        !response.hasEnvelope) {
+      return false;
+    }
+    final expectedStatus = entry.kind == 'WO_START' ? 200 : 201;
+    if (response.statusCode != expectedStatus) return false;
+    final data = response.data;
+    final returnedKey = data['client_request_id'];
+    if (returnedKey != null && returnedKey != entry.clientRequestId) {
+      return false;
+    }
+    switch (entry.kind) {
+      case 'WO_START':
+        return data['id']?.toString() == entry.path.split('/')[1] &&
+            data['status'] == 'DIKERJAKAN';
+      case 'WO_REPORT':
+        final wo = data['work_order'];
+        return data['report_id'] != null &&
+            wo is Map &&
+            wo['id']?.toString() == entry.path.split('/')[1] &&
+            wo['status'] != null;
+      case 'PASILA_FINDING':
+        return data['id'] != null &&
+            data['finding_code'] == entry.payload['finding_code'] &&
+            data['sequence'] != null &&
+            data['status'] != null;
+      case 'PASILA_NIL':
+        return data['id'] != null &&
+            data['status'] != null &&
+            data['received_at'] != null;
+      case 'PASILA_CLOSE':
+        return data['id']?.toString() == entry.path.split('/')[1] &&
+            data['status'] == 'DITUTUP';
+      case 'WO_RESCHEDULE':
+        return data['reschedule_id'] != null && data['status'] != null;
+      case 'WO_ESCALATION':
+        return data['escalation_id'] != null && data['status'] != null;
+      case 'WO_ISSUE':
+        return data['issue_id'] != null && data['status'] != null;
+      default:
+        return _serverId(data) != null;
     }
   }
 

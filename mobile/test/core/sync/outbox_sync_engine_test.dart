@@ -52,7 +52,15 @@ class _FakeServer {
     final id = records.putIfAbsent(key, () => 'rep-${records.length + 1}');
     return http.Response(
       jsonEncode({
-        'data': {'report_id': id},
+        'data': {
+          'report_id': id,
+          'report_type': 'PEMASANGAN_SELESAI',
+          'work_order': {
+            'id': request.url.path.split('/')[5],
+            'code': 'WO-TEST',
+            'status': 'SELESAI',
+          },
+        },
         'meta': {'idempotent_replay': replay},
       }),
       201,
@@ -208,6 +216,73 @@ void main() {
   });
 
   group('retry ganda dan timeout', () {
+    test('2xx tanpa identitas menjadi uncertain lalu rekonsiliasi GET mengakui tanpa upload', () async {
+      final entry = await submitReport();
+      server.script.add(
+        (_) async => _FakeServer.json({'data': {}, 'meta': {}}, 201),
+      );
+      await engine().runOnce();
+      final uncertain = (await outbox().get(entry.id))!;
+      expect(uncertain.uncertain, isTrue);
+      expect(uncertain.state, OutboxState.actionRequired);
+
+      server.script.add((request) async {
+        expect(request.method, 'GET');
+        expect(
+          request.url.path,
+          contains('/by-client-request-id/${entry.clientRequestId}'),
+        );
+        return _FakeServer.json({
+          'data': {
+            'client_request_id': entry.clientRequestId,
+            'submission_status': 'DITERIMA',
+            'report_id': 'report-accepted',
+            'report_type': 'PEMASANGAN_SELESAI',
+            'verification_status': 'TIDAK_PERLU',
+            'received_at': '2026-11-30T02:00:00Z',
+            'photo_counts': {'before': 1, 'after': 1, 'total': 2},
+            'work_order': {
+              'id': sampleActive.first.id,
+              'code': sampleActive.first.code,
+              'status': 'SELESAI',
+              'status_label': 'Selesai',
+            },
+          },
+          'meta': {'server_time': '2026-11-30T02:00:00Z'},
+        }, 200);
+      });
+      now = now.add(const Duration(seconds: 1));
+      final result = await engine().runOnce();
+      expect(result.synced, 1);
+      expect(server.requests.where((r) => r.method == 'POST'), hasLength(1));
+      expect((await outbox().get(entry.id))!.state, OutboxState.acknowledged);
+      expect((await outbox().get(entry.id))!.uncertain, isFalse);
+    });
+
+    test('404 rekonsiliasi tidak ditafsirkan gagal dan enam lookup berakhir di Admin', () async {
+      final entry = await submitReport();
+      server.script.add(
+        (_) async => _FakeServer.json({'data': {}, 'meta': {}}, 201),
+      );
+      await engine().runOnce();
+      for (var i = 0; i < 6; i++) {
+        server.script.add((request) async {
+          expect(request.method, 'GET');
+          return _FakeServer.json({'message': 'not found'}, 404);
+        });
+        now = now.add(const Duration(minutes: 10));
+        await engine().runOnce();
+      }
+      final pending = (await outbox().get(entry.id))!;
+      expect(pending.uncertain, isTrue);
+      expect(pending.needsAdmin, isTrue);
+      expect(pending.clientRequestId, entry.clientRequestId);
+      expect(pending.state, OutboxState.actionRequired);
+      expect(server.requests.where((r) => r.method == 'POST'), hasLength(1));
+      expect(server.requests.where((r) => r.method == 'GET'), hasLength(6));
+      expect((await outbox().dueReconciliation(now: now)), isEmpty);
+    });
+
     test(
       'timeout setelah server menyimpan → retry kunci sama → tetap satu record',
       () async {

@@ -129,6 +129,27 @@ void main() {
   );
 
   test(
+    'penanda kamera tetap ada sampai foto hasil kompresi tersimpan',
+    () async {
+      final camera = FakePhotoCapture(
+        results: [Captured(sampleJpeg().sublist(0, 20))],
+      );
+      final c = controller(camera);
+      await c.load();
+      await c.take(PhotoGroup.finding);
+      expect(c.photos, isEmpty);
+      expect(await store.peekPendingCapture(owner), isNotNull);
+
+      final restarted = controller(
+        FakePhotoCapture()..lost = sampleJpeg(seed: 9),
+      );
+      await restarted.load();
+      expect(restarted.of(PhotoGroup.finding), hasLength(1));
+      expect(await store.peekPendingCapture(owner), isNull);
+    },
+  );
+
+  test(
     'penanda kamera milik draf lain tidak dipakai dan tetap disimpan',
     () async {
       await store.markPendingCapture(

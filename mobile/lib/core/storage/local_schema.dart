@@ -17,7 +17,7 @@ typedef LocalMigration = Future<void> Function(DatabaseExecutor db);
 /// Aturan migrasi: tambahkan fungsi baru di akhir [migrations], jangan
 /// mengubah langkah yang sudah dirilis. Versi skema = panjang daftar.
 abstract final class LocalSchema {
-  static const List<LocalMigration> migrations = [_v1, _v2];
+  static const List<LocalMigration> migrations = [_v1, _v2, _v3];
 
   static int get version => migrations.length;
 }
@@ -38,6 +38,22 @@ const outboxStates = [
 /// ditampilkan setelah terkirim.
 Future<void> _v2(DatabaseExecutor db) async {
   await db.execute('ALTER TABLE outbox ADD COLUMN response_meta_json TEXT');
+}
+
+/// v3 records ambiguous delivery separately while retaining the frozen row.
+/// Keeping the legacy CHECK state values avoids a table rebuild of field data.
+Future<void> _v3(DatabaseExecutor db) async {
+  await db.execute(
+    'ALTER TABLE outbox ADD COLUMN uncertain INTEGER NOT NULL DEFAULT 0',
+  );
+  await db.execute(
+    'ALTER TABLE outbox ADD COLUMN reconcile_attempts INTEGER NOT NULL DEFAULT 0',
+  );
+  await db.execute('ALTER TABLE outbox ADD COLUMN next_reconcile_at TEXT');
+  await db.execute('ALTER TABLE outbox ADD COLUMN last_attempt_at TEXT');
+  await db.execute(
+    'ALTER TABLE outbox ADD COLUMN needs_admin INTEGER NOT NULL DEFAULT 0',
+  );
 }
 
 Future<void> _v1(DatabaseExecutor db) async {

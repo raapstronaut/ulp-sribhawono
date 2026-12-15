@@ -6,13 +6,15 @@ import 'package:image/image.dart' as img;
 /// Server menerima jpg/png/webp/heic ≤ 10 MB, tetapi PHP bawaan hanya
 /// `upload_max_filesize = 2M` dan `post_max_size = 8M`. Karena itu foto
 /// dikompres ke sisi panjang ≤ 1920 px, JPEG ±80, dan ≤ 1,5 MB per foto,
-/// serta satu kiriman dijaga < 7 MB.
+/// serta satu kiriman dijaga < 7 MB termasuk overhead multipart.
 abstract final class PhotoLimits {
   static const int maxLongSide = 1920;
   static const int startQuality = 80;
   static const int minQuality = 50;
   static const int maxBytesPerPhoto = 1536 * 1024;
-  static const int maxBytesPerRequest = 7 * 1024 * 1024;
+
+  /// Batas agregat berkas; ruang tersisa dipakai field dan overhead multipart.
+  static const int maxBytesPerRequest = 6 * 1024 * 1024;
   static const int maxPhotosPerGroup = 10;
 }
 

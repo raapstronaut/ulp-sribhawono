@@ -8,6 +8,7 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/auth/data/session_manager.dart';
 import 'package:mobile/features/auth/screens/login_screen.dart';
 import 'package:mobile/features/auth/screens/posko_session_screen.dart';
+import 'package:mobile/features/inspection/inspection_screen.dart';
 import 'package:mobile/features/pasila/screens/pasila_screens.dart';
 import 'package:mobile/features/posko/home/beranda_data.dart';
 import 'package:mobile/features/posko/home/beranda_screen.dart';
@@ -16,7 +17,6 @@ import 'package:mobile/features/role_home/team_home_screen.dart';
 import 'package:mobile/features/work_orders/data/work_order_source.dart';
 import 'package:mobile/features/work_orders/screens/daftar_wo_screen.dart';
 import 'package:mobile/shared/widgets/app_bottom_nav.dart';
-import 'package:mobile/shared/widgets/feature_pending.dart';
 
 /// Kerangka aplikasi setelah login: navigasi bawah sesuai role dari server
 /// ([menuFor]) dan isi tiap tab.
@@ -211,22 +211,8 @@ class RoleShellState extends State<RoleShell> with WidgetsBindingObserver {
     ),
     RoleTab.pasila => PasilaScreen(session: _session),
     RoleTab.p0 => P0Screen(session: _session, workOrders: _workOrders),
-    RoleTab.inspeksi => FeaturePendingTab(
-      title: 'Inspeksi',
-      subtitle: _session.teamName,
-      icon: RoleTab.inspeksi.icon,
-      description:
-          'Form kunjungan (dengan temuan atau Tidak Ada Temuan) sedang '
-          'disiapkan.',
-    ),
-    RoleTab.historiTemuan => FeaturePendingTab(
-      title: 'Histori temuan',
-      subtitle: _session.teamName,
-      icon: RoleTab.historiTemuan.icon,
-      description:
-          'Riwayat kunjungan dan status validasi temuan oleh Admin sedang '
-          'disiapkan.',
-    ),
+    RoleTab.inspeksi => InspectionScreen(session: _session),
+    RoleTab.historiTemuan => InspectionScreen(session: _session, history: true),
     RoleTab.profil => PoskoSessionScreen(session: _session, auth: widget.auth),
   };
 

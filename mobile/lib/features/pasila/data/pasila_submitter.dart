@@ -1,5 +1,6 @@
 import 'package:mobile/core/location/geo_point.dart';
 import 'package:mobile/core/media/photo_group.dart';
+import 'package:mobile/core/media/photo_compressor.dart';
 import 'package:mobile/core/media/photo_store.dart';
 import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
@@ -323,6 +324,15 @@ class PasilaSubmitter {
     required String draftKey,
     required FindingInput input,
   }) async {
+    final photoBytes = input.photos.fold<int>(
+      0,
+      (sum, photo) => sum + photo.sizeBytes,
+    );
+    if (photoBytes > PhotoLimits.maxBytesPerRequest) {
+      throw StateError(
+        'Total ukuran foto melebihi batas aman 6 MB per kiriman.',
+      );
+    }
     final key = newClientRequestId();
     final inGroup = input.photos.where((p) => p.group == PhotoGroup.finding);
     final refs = await media.freeze(

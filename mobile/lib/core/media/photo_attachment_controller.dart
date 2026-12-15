@@ -16,6 +16,7 @@ class PhotoAttachmentController extends ChangeNotifier {
     required this.capture,
     required this.ownerKey,
     required this.draftKey,
+    this.maxPhotosPerGroup = PhotoLimits.maxPhotosPerGroup,
     this.compressor = const PhotoCompressor(),
     DateTime Function()? clock,
   }) : _clock = clock ?? DateTime.now;
@@ -29,6 +30,7 @@ class PhotoAttachmentController extends ChangeNotifier {
 
   /// Mis. `wo-<id>-PEMASANGAN_SELESAI`.
   final String draftKey;
+  final int maxPhotosPerGroup;
   final DateTime Function() _clock;
 
   List<StoredPhoto> _photos = const [];
@@ -59,7 +61,7 @@ class PhotoAttachmentController extends ChangeNotifier {
     _loading = true;
     _notify();
     try {
-      final pending = await store.takePendingCapture(ownerKey);
+      final pending = await store.peekPendingCapture(ownerKey);
       if (pending != null) {
         if (pending.draftKey == draftKey) {
           final bytes = await capture.recoverLost();
@@ -67,9 +69,7 @@ class PhotoAttachmentController extends ChangeNotifier {
             await _saveBytes(bytes, pending.group, pending.replaceId);
             _message = 'Foto terakhir dipulihkan.';
           }
-        } else {
-          // Milik draf lain: kembalikan penandanya untuk form itu.
-          await store.markPendingCapture(ownerKey, pending);
+          await store.clearPendingCapture(ownerKey);
         }
       }
       _photos = await store.list(ownerKey, draftKey);
@@ -83,9 +83,8 @@ class PhotoAttachmentController extends ChangeNotifier {
   /// (ambil ulang) setelah foto baru berhasil disimpan.
   Future<void> take(PhotoGroup group, {StoredPhoto? replace}) async {
     if (_busyGroup != null) return;
-    if (replace == null && of(group).length >= PhotoLimits.maxPhotosPerGroup) {
-      _message =
-          'Maksimal ${PhotoLimits.maxPhotosPerGroup} foto untuk ${group.label}.';
+    if (replace == null && of(group).length >= maxPhotosPerGroup) {
+      _message = 'Maksimal $maxPhotosPerGroup foto untuk ${group.label}.';
       _notify();
       return;
     }
@@ -102,13 +101,15 @@ class PhotoAttachmentController extends ChangeNotifier {
         ),
       );
       final result = await capture.take();
-      await store.takePendingCapture(ownerKey);
       switch (result) {
         case Captured(:final bytes):
           await _saveBytes(bytes, group, replace?.id);
+          await store.clearPendingCapture(ownerKey);
         case CaptureCancelled():
+          await store.clearPendingCapture(ownerKey);
           break;
         case CaptureFailed(:final message):
+          await store.clearPendingCapture(ownerKey);
           _message = message;
       }
     } on PhotoCompressionException catch (e) {

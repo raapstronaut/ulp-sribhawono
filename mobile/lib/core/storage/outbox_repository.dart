@@ -149,6 +149,11 @@ class OutboxEntry {
     this.serverId,
     this.acknowledgedAt,
     this.responseMeta = const {},
+    this.uncertain = false,
+    this.reconcileAttempts = 0,
+    this.nextReconcileAt,
+    this.lastAttemptAt,
+    this.needsAdmin = false,
   });
 
   final int id;
@@ -172,6 +177,11 @@ class OutboxEntry {
   /// `meta` respons server yang disimpan saat diterima (mis. `warnings`).
   final Map<String, dynamic> responseMeta;
   final DateTime? acknowledgedAt;
+  final bool uncertain;
+  final int reconcileAttempts;
+  final DateTime? nextReconcileAt;
+  final DateTime? lastAttemptAt;
+  final bool needsAdmin;
 }
 
 /// Outbox per akun: payload beku, kunci idempoten, urutan, dan status.
@@ -281,6 +291,61 @@ class OutboxRepository {
     return row == null ? null : _entry(db, row);
   }
 
+  Future<List<OutboxEntry>> dueReconciliation({DateTime? now}) async {
+    final db = await _local.database;
+    final rows = await db.query(
+      'outbox',
+      where: "owner_key = ? AND uncertain = 1 AND needs_admin = 0 AND state NOT IN ('ACKNOWLEDGED','SUPERSEDED') AND (next_reconcile_at IS NULL OR next_reconcile_at <= ?)",
+      whereArgs: [ownerKey, isoUtc(now ?? DateTime.now())],
+      orderBy: 'id',
+      limit: 10,
+    );
+    return [for (final row in rows) await _entry(db, row)];
+  }
+
+  Future<void> markUncertain(
+    int id, {
+    required String error,
+    int? statusCode,
+    DateTime? now,
+  }) => _update(id, {
+    'uncertain': 1,
+    'last_status_code': statusCode,
+    'last_error': error,
+    'last_attempt_at': isoUtc(now ?? DateTime.now()),
+    'next_reconcile_at': isoUtc(now ?? DateTime.now()),
+    'state': OutboxState.actionRequired.code,
+  }, now);
+
+  Future<void> scheduleReconciliation(
+    int id, {
+    required int attempts,
+    required Duration delay,
+    required String error,
+    DateTime? now,
+  }) => _update(id, {
+    'uncertain': 1,
+    'reconcile_attempts': attempts,
+    'last_error': error,
+    'next_reconcile_at': attempts >= 6
+        ? null
+        : isoUtc((now ?? DateTime.now()).add(delay)),
+  }, now);
+
+  Future<void> markNeedsAdmin(int id, {required String error, DateTime? now}) =>
+      _update(id, {
+        'uncertain': 1,
+        'needs_admin': 1,
+        'next_reconcile_at': null,
+        'last_error': error,
+      }, now);
+
+  Future<void> requestReconciliationNow(int id, {DateTime? now}) => _update(
+    id,
+    {'needs_admin': 0, 'next_reconcile_at': isoUtc(now ?? DateTime.now())},
+    now,
+  );
+
   Future<OutboxEntry?> get(int id) async {
     final db = await _local.database;
     final rows = await db.query(
@@ -344,7 +409,10 @@ class OutboxRepository {
 
   Future<void> markSending(int id, {DateTime? now}) => _update(
     id,
-    {'state': OutboxState.sending.code},
+    {
+      'state': OutboxState.sending.code,
+      'last_attempt_at': isoUtc(now ?? DateTime.now()),
+    },
     now,
     incrementAttempts: true,
     from: const [OutboxState.queued, OutboxState.retryableError],
@@ -360,6 +428,8 @@ class OutboxRepository {
     DateTime? now,
   }) => _update(id, {
     'state': OutboxState.acknowledged.code,
+    'uncertain': 0,
+    'next_reconcile_at': null,
     'server_id': serverId,
     'response_meta_json': responseMeta == null || responseMeta.isEmpty
         ? null
@@ -580,6 +650,11 @@ class OutboxRepository {
           ? const {}
           : jsonDecode(row['response_meta_json']! as String)
                 as Map<String, dynamic>,
+      uncertain: row['uncertain'] == 1,
+      reconcileAttempts: (row['reconcile_attempts'] as int?) ?? 0,
+      nextReconcileAt: parseIso(row['next_reconcile_at']),
+      lastAttemptAt: parseIso(row['last_attempt_at']),
+      needsAdmin: row['needs_admin'] == 1,
       media: [
         for (final m in media)
           MediaRef(
