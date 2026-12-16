@@ -70,6 +70,10 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
         Route::get('/inspections/{inspection}', [InspectionController::class, 'show'])
             ->whereUuid('inspection')
             ->name('inspections.show');
+        // WP-09B: foto bukti temuan INSPEKSI (read-only, tim pemilik kunjungan).
+        Route::get('/inspections/{inspection}/findings/{finding}/media/{media}', [InspectionController::class, 'media'])
+            ->whereUuid('inspection')->whereUuid('finding')->whereUuid('media')
+            ->name('inspections.media');
 
         // PASILA POSKO: sesi dibuat server; temuan per titik (satu per request) dan laporan nihil.
         Route::get('/pasila', [PasilaController::class, 'index'])->name('pasila.index');
@@ -100,5 +104,10 @@ Route::prefix('v1/mobile')->name('api.mobile.')->group(function (): void {
             ->whereUuid('p0')
             ->whereUuid('media')
             ->name('p0.media');
+        // WP-09B: foto temuan lapangan hasil konversi P0 (berbeda dari foto temuan sumber di atas).
+        Route::get('/p0/{p0}/field-finding/media/{media}', [P0Controller::class, 'fieldFindingMedia'])
+            ->whereUuid('p0')
+            ->whereUuid('media')
+            ->name('p0.field-finding-media');
     });
 });

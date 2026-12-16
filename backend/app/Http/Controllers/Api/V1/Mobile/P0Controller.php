@@ -213,13 +213,28 @@ class P0Controller extends Controller
         $item = $this->findScoped($request, $p0);
 
         $finding = $this->finding($item);
+        $data = $this->item($item) + [
+            'finding' => $finding
+                ? $this->findingData($item, $finding)
+                : null,
+        ];
+        // WP-09B (aditif, detail saja): foto temuan lapangan hasil "P0 tidak tuntas → temuan".
+        // Terpisah dari `finding.photos` (foto temuan sumber PASILA/INSPEKSI).
+        if ($data['field_finding'] !== null) {
+            $fieldFinding = $item->finding->loadMissing('media');
+            $data['field_finding']['photos'] = $fieldFinding->media->sortBy('id')->values()->map(fn (WorkOrderMedia $photo) => [
+                'id' => $photo->getKey(),
+                'type' => $photo->photo_type,
+                'mime_type' => $photo->mime_type,
+                'size_bytes' => $photo->size_bytes,
+                'captured_at' => $photo->captured_at?->toIso8601String(),
+                'uploaded_at' => $photo->uploaded_at?->toIso8601String(),
+                'url' => route('api.mobile.p0.field-finding-media', ['p0' => $item->getKey(), 'media' => $photo->getKey()], false),
+            ])->all();
+        }
 
         return response()->json([
-            'data' => $this->item($item) + [
-                'finding' => $finding
-                    ? $this->findingData($item, $finding)
-                    : null,
-            ],
+            'data' => $data,
             'meta' => ['server_time' => now()->toIso8601String()],
         ]);
     }
@@ -267,6 +282,32 @@ class P0Controller extends Controller
             ],
             'inline'
         );
+    }
+
+    /**
+     * WP-09B: foto temuan lapangan (FieldFinding) milik P0 ini. Cakupan = P0 POSKO tim ini
+     * (findScoped); media harus ber-field_finding_id temuan P0 tersebut. Berkas tidak diduplikasi:
+     * baris work_order_media yang sama dengan yang disimpan saat konversi.
+     */
+    public function fieldFindingMedia(Request $request, string $p0, string $media): Response
+    {
+        $item = $this->findScoped($request, $p0);
+        $fieldFinding = FieldWorkflowSchema::ready() ? $item->finding : null;
+        abort_if($fieldFinding === null, 404, 'Foto temuan lapangan tidak ditemukan.');
+
+        $photo = WorkOrderMedia::query()->whereKey($media)->where('field_finding_id', $fieldFinding->getKey())->first();
+        abort_if($photo === null, 404, 'Foto temuan lapangan tidak ditemukan.');
+        $disk = Storage::disk($photo->disk);
+        abort_unless($disk->exists($photo->storage_path), 404, 'Foto temuan lapangan tidak ditemukan.');
+        $mime = in_array($photo->mime_type, ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'], true)
+            ? $photo->mime_type
+            : 'application/octet-stream';
+
+        return $disk->response($photo->storage_path, basename($photo->storage_path), [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ], 'inline');
     }
 
     private function scopedQuery(Request $request): Builder

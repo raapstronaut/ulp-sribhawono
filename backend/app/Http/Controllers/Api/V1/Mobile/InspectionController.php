@@ -5,11 +5,14 @@ namespace App\Http\Controllers\Api\V1\Mobile;
 use App\Http\Controllers\Controller;
 use App\Models\Inspection;
 use App\Models\InspectionFinding;
+use App\Models\InspectionFindingMedia;
 use App\Services\Inspection\InspectionService;
 use App\Services\Work\MediaStore;
 use App\Support\ClientRequestId;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Kunjungan inspeksi dari akun tim INSPEKSI: dengan temuan atau "Tidak Ada Temuan".
@@ -114,7 +117,7 @@ class InspectionController extends Controller
         $this->ensureInspector($request);
         $visit = preg_match('/^[0-9a-f-]{36}$/i', $inspection) === 1
             ? Inspection::query()->whereKey($inspection)->where('field_team_id', $request->user()->field_team_id)
-                ->with(['findings' => fn ($query) => $query->withCount('media')->orderBy('created_at')->orderBy('id')])
+                ->with(['findings' => fn ($query) => $query->withCount('media')->orderBy('created_at')->orderBy('id'), 'findings.media'])
                 ->first()
             : null;
         abort_if($visit === null, 404, 'Kunjungan tidak ditemukan untuk tim Anda.');
@@ -149,10 +152,48 @@ class InspectionController extends Controller
                     'validation_note' => $f->validation_note,
                     'validated_at' => $f->validated_at?->toIso8601String(),
                     'has_follow_up_work_order' => $f->follow_up_work_order_id !== null,
+                    // WP-09B (aditif): referensi foto bukti; berkas dibaca lewat endpoint media ber-Bearer.
+                    'photos' => $f->media->sortBy('id')->values()->map(fn (InspectionFindingMedia $m) => [
+                        'id' => $m->getKey(),
+                        'mime_type' => $m->mime_type,
+                        'size_bytes' => $m->size_bytes,
+                        'captured_at' => $m->captured_at?->toIso8601String(),
+                        'uploaded_at' => $m->uploaded_at?->toIso8601String(),
+                        'url' => route('api.mobile.inspections.media', ['inspection' => $visit->getKey(), 'finding' => $f->getKey(), 'media' => $m->getKey()], false),
+                    ])->all(),
                 ])->all(),
             ],
             'meta' => ['server_time' => now()->toIso8601String()],
         ]);
+    }
+
+    /**
+     * WP-09B: foto bukti temuan INSPEKSI, read-only untuk tim pemilik kunjungan.
+     * Media harus milik temuan tersebut dan temuan milik kunjungan tersebut; selain itu 404.
+     * Berkas privat (disk lokal), tidak dipindah ke storage publik; path tidak diekspos.
+     */
+    public function media(Request $request, string $inspection, string $finding, string $media): Response
+    {
+        $this->ensureInspector($request);
+        $photo = InspectionFindingMedia::query()
+            ->whereKey($media)
+            ->where('inspection_finding_id', $finding)
+            ->whereHas('finding', fn ($q) => $q->where('inspection_id', $inspection)
+                ->whereHas('inspection', fn ($q) => $q->where('field_team_id', $request->user()->field_team_id)))
+            ->first();
+        abort_if($photo === null, 404, 'Foto temuan tidak ditemukan.');
+
+        $disk = Storage::disk($photo->disk);
+        abort_unless($disk->exists($photo->storage_path), 404, 'Foto temuan tidak ditemukan.');
+        $mime = in_array($photo->mime_type, ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/heif'], true)
+            ? $photo->mime_type
+            : 'application/octet-stream';
+
+        return $disk->response($photo->storage_path, basename($photo->storage_path), [
+            'Content-Type' => $mime,
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ], 'inline');
     }
 
     public function store(Request $request, InspectionService $service): JsonResponse

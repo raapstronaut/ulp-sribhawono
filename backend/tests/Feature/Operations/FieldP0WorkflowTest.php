@@ -26,6 +26,8 @@ use App\Services\ShiftService;
 use App\Support\FieldWorkflowSchema;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 
 /**
@@ -408,6 +410,56 @@ class FieldP0WorkflowTest extends OperationsTestCase
     }
 
     // --- helpers -------------------------------------------------------------------------
+
+    public function test_wp09b_field_finding_photos_are_readable_only_through_their_own_p0(): void
+    {
+        $finding = $this->convertedFinding();
+        $item = $finding->p0Item;
+        $photo = WorkOrderMedia::query()->where('field_finding_id', $finding->id)->sole();
+
+        $url = "/api/v1/mobile/p0/{$item->id}/field-finding/media/{$photo->id}";
+        $this->api($this->pugungAccount)->getJson("/api/v1/mobile/p0/{$item->id}")->assertOk()
+            ->assertJsonPath('data.monitoring_stage', P0Item::STAGE_MENJADI_TEMUAN)
+            ->assertJsonPath('data.stage', P0Item::STAGE_TIDAK_DILANJUTKAN)
+            ->assertJsonPath('data.field_finding.code', $finding->code)
+            ->assertJsonCount(1, 'data.field_finding.photos')
+            ->assertJsonPath('data.field_finding.photos.0.id', $photo->id)
+            ->assertJsonPath('data.field_finding.photos.0.type', $photo->photo_type)
+            ->assertJsonPath('data.field_finding.photos.0.url', $url)
+            ->assertJsonMissingPath('data.field_finding.photos.0.storage_path');
+
+        $response = $this->api($this->pugungAccount)->get($url)->assertOk();
+        $this->assertSame('image/jpeg', $response->headers->get('Content-Type'));
+        $this->assertStringContainsString('no-store', (string) $response->headers->get('Cache-Control'));
+        // Endpoint foto temuan SUMBER tidak melayani foto temuan lapangan (dan sebaliknya).
+        $this->api($this->pugungAccount)->get("/api/v1/mobile/p0/{$item->id}/media/{$photo->id}")->assertNotFound();
+
+        // POSKO lain dan peran non-POSKO ditolak; foto milik temuan P0 lain ditolak.
+        $this->api($this->fieldAccount($this->wayJeparaTeam, 'posko_wj'))->get($url)->assertNotFound();
+        $this->api($this->fieldAccount($this->harsusTeam, 'harsus_app'))->get($url)->assertForbidden();
+        $other = $this->convertedFinding('tmn-2', 'p0-wo-2');
+        $otherPhoto = WorkOrderMedia::query()->where('field_finding_id', $other->id)->sole();
+        $this->api($this->pugungAccount)->get("/api/v1/mobile/p0/{$item->id}/field-finding/media/{$otherPhoto->id}")->assertNotFound();
+
+        // Berkas hilang → 404 konsisten; tidak ada berkas/baris baru dan lifecycle tidak berubah.
+        Storage::disk($photo->disk)->delete($photo->storage_path);
+        $this->api($this->pugungAccount)->get($url)->assertNotFound();
+        $this->assertSame(P0Item::STAGE_MENJADI_TEMUAN, $item->refresh()->stage());
+        $this->assertSame(2, WorkOrderMedia::query()->whereNotNull('field_finding_id')->count());
+    }
+
+    public function test_wp09b_p0_without_field_finding_has_no_field_finding_media(): void
+    {
+        $item = $this->fieldP0();
+        $this->api($this->pugungAccount)->getJson("/api/v1/mobile/p0/{$item->id}")->assertOk()->assertJsonPath('data.field_finding', null);
+        $this->api($this->pugungAccount)->get("/api/v1/mobile/p0/{$item->id}/field-finding/media/".Str::uuid())->assertNotFound();
+
+        // Skema belum siap (rollout bertahap): endpoint tetap aman → 404, bukan 500.
+        $finding = $this->convertedFinding('tmn-s', 'p0-s');
+        $photo = WorkOrderMedia::query()->where('field_finding_id', $finding->id)->sole();
+        FieldWorkflowSchema::assume(false);
+        $this->api($this->pugungAccount)->get("/api/v1/mobile/p0/{$finding->p0_item_id}/field-finding/media/{$photo->id}")->assertNotFound();
+    }
 
     private function startDaily(): void
     {
