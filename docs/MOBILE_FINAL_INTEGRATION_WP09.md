@@ -1,5 +1,7 @@
 # Mobile Final Integration — WP-09 (Flutter siap UAT)
 
+> **Status diperbarui 16 Desember 2026.** Dokumen ini adalah laporan checkpoint Flutter `3cdc6df`. Temuan B1–B5 (§12) sudah diselesaikan backend (`097061d`) dan diintegrasikan Flutter (`4b441b9`); batasan §9 nomor 1–6 dan 8 sudah dikerjakan. Keadaan terbaru, hasil tes, dan APK final ada di `docs/MOBILE_FINAL_INTEGRATION_WP09A.md`. Bagian lain di bawah dipertahankan sebagai catatan sejarah. APK di §7 sudah digantikan.
+
 Tanggal: 15 Desember 2026. Penulis: Flutter (Radit). Target bersama: **WORKFLOW COMPLETE & UAT READY pada 20 Desember 2026** (bukan go-live produksi).
 
 Dokumen ini memisahkan tiga hal yang tidak boleh dicampur: **sudah diuji di mesin pengembang dengan server tiruan**, **sudah diuji di HP Android**, dan **sudah diuji langsung bersama backend Rafi**. Per tanggal ini hanya yang pertama yang dilakukan. Bagian 7 dan 8 merincinya.
