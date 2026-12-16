@@ -122,21 +122,56 @@ class SubmissionReconciliation {
     }
   }
 
-  /// Rekonsiliasi gangguan tidak memuat `submission_status`. Laporan baru
-  /// dikenali dari `client_request_id` laporan; pemulihan/koreksi dari
-  /// `matched_event` pada laporan yang sama.
+  /// Rekonsiliasi gangguan (WP-09A B5). Kunci yang ditanyakan dapat berupa
+  /// kunci laporan asal (`CREATED`) atau kunci pemulihan/koreksi.
+  ///
+  /// Server baru mengirim `submission_status`, `reconciled_client_request_id`,
+  /// dan `matched_event_type`; semuanya diperiksa terhadap entri outbox.
+  /// Server lama hanya mengirim `matched_event`: pemeriksaan lama dipakai.
+  /// `DITERIMA` hanya berarti kiriman tercatat, bukan disetujui.
   static bool _validIncident(OutboxEntry entry, Map<String, dynamic> data) {
     if (!_nonEmpty(data['id']) ||
         !_nonEmpty(data['code']) ||
         data['validation_status'] == null) {
       return false;
     }
+    final expected = switch (entry.kind) {
+      'INCIDENT_CREATE' => 'CREATED',
+      'INCIDENT_RECOVERY' => 'RECOVERY_UPDATED',
+      'INCIDENT_CORRECTION' => 'CORRECTED',
+      _ => null,
+    };
+    if (expected == null) return false;
+
+    final status = data['submission_status'];
+    if (status != null && status != 'DITERIMA') return false;
+    final reconciled = data['reconciled_client_request_id'];
+    if (reconciled != null && reconciled != entry.clientRequestId) {
+      return false;
+    }
+    final type = data['matched_event_type'];
+    if (type != null && type != expected) return false;
+
     if (entry.kind == 'INCIDENT_CREATE') {
+      // Identitas laporan asal: kunci laporan harus sama dengan kunci kiriman.
       return data['client_request_id'] == entry.clientRequestId;
     }
+    // Pemulihan/koreksi: laporan harus yang dituju kiriman, dan peristiwanya
+    // harus dikenali (jenis baru, atau `matched_event` pada server lama).
+    if (data['id']?.toString() != entry.path.split('/')[1]) return false;
     final matched = data['matched_event'];
-    return matched is Map && data['id']?.toString() == entry.path.split('/')[1];
+    if (matched is Map) {
+      // Hanya jenis peristiwa yang dikenal yang dibandingkan; nilai lama
+      // atau tak dikenal tidak menolak (kompatibilitas `matched_event`).
+      final eventType = matched['event_type'];
+      if (_knownEventTypes.contains(eventType) && eventType != expected) {
+        return false;
+      }
+    }
+    return type == expected || matched is Map;
   }
+
+  static const _knownEventTypes = {'CREATED', 'RECOVERY_UPDATED', 'CORRECTED'};
 
   static bool _nonEmpty(Object? value) =>
       value != null && value.toString().isNotEmpty;

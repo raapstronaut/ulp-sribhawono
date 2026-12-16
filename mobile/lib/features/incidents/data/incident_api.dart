@@ -25,10 +25,16 @@ class IncidentApi {
     );
     final meta = response.meta;
     final items = <IncidentReport>[];
+    final rows = <Object?>[];
     var skipped = 0;
     for (final row in response.data) {
       final parsed = IncidentReport.tryParse(row);
-      parsed == null ? skipped++ : items.add(parsed);
+      if (parsed == null) {
+        skipped++;
+      } else {
+        items.add(parsed);
+        rows.add(row);
+      }
     }
     return IncidentPage(
       items: items,
@@ -36,6 +42,7 @@ class IncidentApi {
       page: (meta['page'] as num?)?.toInt() ?? page,
       lastPage: (meta['last_page'] as num?)?.toInt() ?? 1,
       skipped: skipped,
+      rows: rows,
     );
   }
 

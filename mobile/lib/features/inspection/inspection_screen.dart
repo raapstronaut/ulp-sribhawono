@@ -13,7 +13,11 @@ import 'package:mobile/core/media/photo_store.dart';
 import 'package:mobile/core/storage/local_database.dart';
 import 'package:mobile/core/time/wib_format.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
+import 'package:mobile/core/features/feature_capabilities.dart';
 import 'package:mobile/features/inspection/inspection_api.dart';
+import 'package:mobile/features/reports/data/vegetation_report.dart';
+import 'package:mobile/features/vegetation/vegetation_observations.dart';
+import 'package:mobile/shared/widgets/feature_notice.dart';
 import 'package:mobile/features/inspection/data/inspection_draft_store.dart';
 
 /// Pencatatan kunjungan inspeksi dan histori dari API mobile.
@@ -179,6 +183,9 @@ class _InspectionScreenState extends State<InspectionScreen>
                 latitude: (item['latitude'] as num?)?.toDouble(),
                 longitude: (item['longitude'] as num?)?.toDouble(),
                 photoId: photoId,
+                vegetation: item['vegetation'] is Map
+                    ? Map<String, dynamic>.from(item['vegetation'] as Map)
+                    : null,
               ),
             );
           }
@@ -238,6 +245,8 @@ class _InspectionScreenState extends State<InspectionScreen>
             'latitude': finding.latitude,
             'longitude': finding.longitude,
             'photo_id': finding.photoId,
+            // Observasi vegetasi (WP-05); kunci opsional, draf lama tetap sah.
+            if (finding.vegetationEnabled) 'vegetation': finding.vegetationJson,
           },
       ],
     },
@@ -501,6 +510,27 @@ class _InspectionScreenState extends State<InspectionScreen>
       );
       return;
     }
+    if (!_retryLocked &&
+        _vegetationReason != null &&
+        _findings.any((f) => f.vegetationEnabled)) {
+      // Isian vegetasi di draf tidak dibuang dan tidak dikirim diam-diam.
+      setState(
+        () => _message =
+            'Draf memuat observasi vegetasi, tetapi server belum '
+            'mendukungnya. $_vegetationReason Data draf tetap tersimpan.',
+      );
+      return;
+    }
+    for (final (i, finding) in _findings.indexed) {
+      final errors = finding.vegetationErrors();
+      if (errors.isNotEmpty) {
+        setState(
+          () => _message =
+              'Observasi vegetasi temuan ${i + 1}: ${errors.values.first}',
+        );
+        return;
+      }
+    }
     for (final finding in _findings) {
       final photo = _photoFor(finding);
       if (photo == null || !await photo.file.exists()) {
@@ -553,6 +583,11 @@ class _InspectionScreenState extends State<InspectionScreen>
         fields['findings[$i][latitude]'] = f.latitude;
         fields['findings[$i][longitude]'] = f.longitude;
         fields['findings[$i][suggested_team_type]'] = f.suggestedTeam;
+        if (f.vegetationEnabled) {
+          for (final entry in f.vegetationPayload().entries) {
+            fields['findings[$i][${entry.key}]'] = entry.value;
+          }
+        }
         files.add(
           ApiUploadFile.path(
             'findings[$i][photos][0]',
@@ -744,6 +779,7 @@ class _InspectionScreenState extends State<InspectionScreen>
       children: [
         if (_message != null) _notice(_message!),
         DropdownButtonFormField<String>(
+          isExpanded: true,
           initialValue: _feeder,
           decoration: const InputDecoration(labelText: 'Penyulang'),
           items: [
@@ -862,6 +898,7 @@ class _InspectionScreenState extends State<InspectionScreen>
               ],
             ),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: f.code,
               decoration: const InputDecoration(labelText: 'Jenis temuan'),
               items: [
@@ -881,6 +918,7 @@ class _InspectionScreenState extends State<InspectionScreen>
               decoration: const InputDecoration(labelText: 'Deskripsi'),
             ),
             DropdownButtonFormField<String>(
+              isExpanded: true,
               initialValue: f.suggestedTeam,
               decoration: const InputDecoration(
                 labelText: 'Rekomendasi tim tindak lanjut (opsional)',
@@ -916,10 +954,109 @@ class _InspectionScreenState extends State<InspectionScreen>
                     : 'GPS temuan: ${f.latitude!.toStringAsFixed(5)}, ${f.longitude!.toStringAsFixed(5)}',
               ),
             ),
+            ..._vegetationBlock(index, f),
           ],
         ),
       ),
     );
+  }
+
+  /// Alasan observasi vegetasi belum tersedia (bootstrap `features`).
+  String? get _vegetationReason =>
+      widget.session.features.reasonFor(Feature.vegetationObservation);
+
+  /// Observasi vegetasi per temuan (WP-05 §2). Opsional; bila dicatat, ID
+  /// POHON, kondisi, jarak, dan satuan wajib. Aplikasi hanya mencatat kondisi
+  /// aktual, tanpa menilai jarak aman atau risiko.
+  List<Widget> _vegetationBlock(int index, _InspectionFindingDraft f) {
+    final reason = _vegetationReason;
+    if (reason != null) {
+      // Draf yang sudah memuat vegetasi tidak dihapus, tetapi tidak dikirim
+      // selama server menyatakan fitur belum tersedia.
+      return [
+        const SizedBox(height: 8),
+        FeatureNotice(reason, title: 'Observasi vegetasi belum tersedia'),
+      ];
+    }
+    return [
+      SwitchListTile(
+        key: ValueKey('veg_toggle_$index'),
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Catat observasi vegetasi'),
+        subtitle: const Text(
+          'Kondisi aktual pohon dan jarak ke jaringan. Opsional.',
+        ),
+        value: f.vegetationEnabled,
+        onChanged: _canEdit
+            ? (v) => _edit(() => f.vegetationEnabled = v)
+            : null,
+      ),
+      if (f.vegetationEnabled) ...[
+        TextField(
+          key: ValueKey('veg_id_$index'),
+          controller: f.vegId,
+          enabled: _canEdit,
+          onChanged: (_) => _edit(() {}),
+          decoration: const InputDecoration(labelText: 'ID POHON (wajib)'),
+        ),
+        TextField(
+          key: ValueKey('veg_condition_$index'),
+          controller: f.vegCondition,
+          enabled: _canEdit,
+          onChanged: (_) => _edit(() {}),
+          maxLines: 2,
+          decoration: const InputDecoration(labelText: 'Kondisi pohon'),
+        ),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: ValueKey('veg_distance_$index'),
+                controller: f.vegDistance,
+                enabled: _canEdit,
+                onChanged: (_) => _edit(() {}),
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Jarak hasil ukur',
+                  hintText: 'mis. 2,5',
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            SegmentedButton<String>(
+              key: ValueKey('veg_unit_$index'),
+              emptySelectionAllowed: true,
+              segments: const [
+                ButtonSegment(value: 'M', label: Text('M')),
+                ButtonSegment(value: 'CM', label: Text('CM')),
+              ],
+              selected: {?f.vegUnit},
+              onSelectionChanged: _canEdit
+                  ? (v) => _edit(() => f.vegUnit = v.isEmpty ? null : v.first)
+                  : null,
+            ),
+          ],
+        ),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: ValueKey('veg_history_$index'),
+            onPressed: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(
+                builder: (_) => VegetationObservationsScreen(
+                  session: widget.session,
+                  initialIdPohon: f.vegId.text.trim(),
+                ),
+              ),
+            ),
+            icon: const Icon(Icons.history_rounded, size: 18),
+            label: const Text('Lihat riwayat pohon ini'),
+          ),
+        ),
+      ],
+    ];
   }
 
   Widget _buildHistory() => Scaffold(
@@ -985,7 +1122,52 @@ class _InspectionFindingDraft {
     this.latitude,
     this.longitude,
     this.photoId,
-  }) : description = TextEditingController(text: description);
+    Map<String, dynamic>? vegetation,
+  }) : description = TextEditingController(text: description),
+       vegId = TextEditingController(
+         text: vegetation?['id_pohon']?.toString() ?? '',
+       ),
+       vegCondition = TextEditingController(
+         text: vegetation?['condition_note']?.toString() ?? '',
+       ),
+       vegDistance = TextEditingController(
+         text: vegetation?['distance_value']?.toString() ?? '',
+       ),
+       vegUnit = vegetation?['distance_unit']?.toString(),
+       vegetationEnabled = vegetation != null;
+
+  /// Observasi vegetasi per temuan (WP-05 §2).
+  bool vegetationEnabled;
+  final TextEditingController vegId;
+  final TextEditingController vegCondition;
+  final TextEditingController vegDistance;
+  String? vegUnit;
+
+  Map<String, dynamic> get vegetationJson => {
+    'id_pohon': vegId.text,
+    'condition_note': vegCondition.text,
+    'distance_value': vegDistance.text,
+    'distance_unit': ?vegUnit,
+  };
+
+  VegetationReport get _vegetationReport => VegetationReport(
+    conditionNote: vegCondition.text,
+    distanceValue: vegDistance.text,
+    distanceUnit: vegUnit,
+    idPohon: vegId.text,
+    idPohonRequired: true,
+  );
+
+  /// Galat observasi vegetasi; kosong bila tidak dicatat atau sah.
+  Map<String, String> vegetationErrors() =>
+      vegetationEnabled ? _vegetationReport.validate() : const {};
+
+  /// Field `vegetation_*` untuk `findings[N]` (tanpa `vegetation_contract`).
+  Map<String, dynamic> vegetationPayload() {
+    final payload = _vegetationReport.toPayload()
+      ..remove('vegetation_contract');
+    return payload;
+  }
 
   final String id;
   final TextEditingController description;
@@ -994,5 +1176,10 @@ class _InspectionFindingDraft {
   double? latitude;
   double? longitude;
   String? photoId;
-  void dispose() => description.dispose();
+  void dispose() {
+    description.dispose();
+    vegId.dispose();
+    vegCondition.dispose();
+    vegDistance.dispose();
+  }
 }

@@ -2,6 +2,10 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:mobile/core/features/feature_capabilities.dart';
+import 'package:mobile/shared/widgets/feature_notice.dart';
+import 'package:mobile/shared/widgets/server_photos.dart';
+
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/api/api_client.dart';
@@ -82,6 +86,9 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  String? get _reportingReason =>
+      widget.session.features.reasonFor(Feature.incidentReporting);
 
   Future<void> _open(IncidentFormMode mode) async {
     final sent = await Navigator.of(context).push<bool>(
@@ -212,17 +219,34 @@ class _IncidentDetailScreenState extends State<IncidentDetailScreen> {
                   ),
                 ),
             ],
+            ServerPhotoStrip(
+              photos: r.photos,
+              token: widget.session.token,
+              title: 'Foto laporan di server',
+            ),
             const SizedBox(height: 16),
+            if (_reportingReason != null &&
+                (r.canReportRecovery || r.canCorrect)) ...[
+              FeatureNotice(
+                _reportingReason!,
+                title: 'Pemulihan dan koreksi belum dapat dikirim',
+              ),
+              const SizedBox(height: 12),
+            ],
             if (r.canReportRecovery)
               FilledButton.icon(
-                onPressed: () => _open(IncidentFormMode.recovery),
+                onPressed: _reportingReason == null
+                    ? () => _open(IncidentFormMode.recovery)
+                    : null,
                 icon: const Icon(Icons.power_rounded, size: 20),
                 label: const Text('Laporkan pemulihan'),
               ),
             if (r.canCorrect) ...[
               const SizedBox(height: 8),
               OutlinedButton.icon(
-                onPressed: () => _open(IncidentFormMode.correction),
+                onPressed: _reportingReason == null
+                    ? () => _open(IncidentFormMode.correction)
+                    : null,
                 icon: const Icon(Icons.edit_note_rounded, size: 20),
                 label: const Text('Kirim koreksi'),
               ),

@@ -1,3 +1,4 @@
+import 'package:mobile/shared/widgets/server_photos.dart';
 import 'package:mobile/core/location/geo_point.dart';
 import 'package:mobile/core/media/photo_store.dart';
 
@@ -92,6 +93,7 @@ class IncidentReport {
     this.sectionName,
     this.history = const [],
     this.mediaCount = 0,
+    this.photos = const [],
     this.isDetail = false,
   });
 
@@ -136,6 +138,7 @@ class IncidentReport {
           if (e is Map) IncidentEvent.fromJson(Map<String, dynamic>.from(e)),
       ],
       mediaCount: json['media'] is List ? (json['media'] as List).length : 0,
+      photos: ServerPhotoRef.incidentPhotos(id, json['media']),
       isDetail: json.containsKey('history'),
     );
   }
@@ -169,6 +172,9 @@ class IncidentReport {
   final String? sectionName;
   final List<IncidentEvent> history;
   final int mediaCount;
+
+  /// Foto di server (`media[]`), diambil lewat endpoint media yang sah.
+  final List<ServerPhotoRef> photos;
 
   /// Respons detail (memuat riwayat), bukan ringkasan daftar.
   final bool isDetail;
@@ -211,9 +217,13 @@ class IncidentPage {
     this.page = 1,
     this.lastPage = 1,
     this.skipped = 0,
+    this.rows = const [],
   });
 
   final List<IncidentReport> items;
+
+  /// Baris JSON sah apa adanya (untuk cache offline).
+  final List<Object?> rows;
 
   /// `meta.available`: false bila migrasi WP-06 belum diterapkan di server.
   final bool available;

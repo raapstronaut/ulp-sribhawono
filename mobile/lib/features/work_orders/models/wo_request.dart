@@ -1,4 +1,5 @@
 import 'package:mobile/core/time/wib_format.dart';
+import 'package:mobile/features/work_orders/models/wo_relations.dart';
 
 /// Jenis pengajuan WO ke Admin.
 enum WoRequestKind {
@@ -44,6 +45,7 @@ class WoRequest {
     required this.title,
     this.detail,
     this.adminNote,
+    this.escalation,
   });
 
   final String id;
@@ -57,6 +59,9 @@ class WoRequest {
 
   /// `review_note` (reschedule/limpahan) atau `resolution_note` (kendala).
   final String? adminNote;
+
+  /// Hanya limpahan: jenis dan WO tindak lanjut dari server (WP-09A B1).
+  final EscalationLink? escalation;
 
   String get decisionLabel => switch (decision) {
     WoRequestDecision.waiting =>
@@ -118,6 +123,7 @@ class WoRequest {
           title: 'Limpahan ke ${e['target_team_type'] ?? 'tim lain'}',
           detail: workTypeLabel('${e['target_work_type'] ?? ''}'),
           adminNote: _text(e['review_note']),
+          escalation: EscalationLink.tryParse(e),
         ),
       for (final i in list('issues').reversed)
         WoRequest(

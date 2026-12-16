@@ -1,4 +1,6 @@
 import 'package:mobile/features/work_orders/data/work_order_read_api.dart';
+import 'package:mobile/features/work_orders/models/wo_relations.dart';
+import 'package:mobile/shared/widgets/server_photos.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/core/time/wib_format.dart';
 import 'package:mobile/core/location/geo_point.dart';
@@ -39,6 +41,11 @@ class WorkOrderItem {
     this.targetRevision,
     this.workCycle,
     this.priorityRequeued = false,
+    this.targetType,
+    this.idPohon,
+    this.treeOrigin,
+    this.reportRequiresIdPohon,
+    this.relations = WoRelations.none,
   });
 
   factory WorkOrderItem.fromLive(LiveWorkOrder wo, {int? routeOrder}) =>
@@ -70,6 +77,10 @@ class WorkOrderItem {
         targetRevision: wo.targetRevision,
         workCycle: wo.workCycle,
         priorityRequeued: wo.priorityRequeued,
+        targetType: wo.targetType,
+        idPohon: wo.idPohon,
+        treeOrigin: wo.treeOrigin,
+        reportRequiresIdPohon: wo.reportRequiresIdPohon,
       );
 
   /// Melengkapi WO dari daftar dengan riwayat dari `GET /work-orders/{id}`.
@@ -92,6 +103,7 @@ class WorkOrderItem {
         'escalations': detail.escalations,
         'issues': detail.issues,
       },
+      relations: WoRelations.fromDetail(detail.raw),
     );
   }
 
@@ -115,6 +127,33 @@ class WorkOrderItem {
 
   /// Target WO diganti TL; WO berada di urutan terakhir jadwalnya.
   final bool priorityRequeued;
+
+  /// WP-09A B2: jenis target dari server (`POHON`/`LOKASI`/`ASET`/
+  /// `TIANG_APKUK`), ID POHON target, sumber pohon, dan apakah laporan
+  /// wajib mengisi ID POHON. Semua null untuk server lama.
+  final String? targetType;
+  final String? idPohon;
+  final String? treeOrigin;
+  final bool? reportRequiresIdPohon;
+
+  /// WP-09A B1: WO induk/anak limpahan. Kosong sampai detail dimuat.
+  final WoRelations relations;
+
+  /// Server mengisi ID POHON dari target; klien menampilkannya read-only.
+  bool get vegetationIdLocked =>
+      isRow &&
+      reportRequiresIdPohon == false &&
+      targetType == 'POHON' &&
+      (idPohon?.isNotEmpty ?? false);
+
+  /// Server mewajibkan ID POHON pada laporan (target lokasi).
+  bool get vegetationIdRequired => isRow && reportRequiresIdPohon == true;
+
+  String? get treeOriginLabel => switch (treeOrigin) {
+    'SPS' => 'Pohon data SPS',
+    'INTERNAL' => 'Pohon internal TL',
+    _ => null,
+  };
 
   /// Field revisi untuk setiap mutasi WO (`start`, `reports`, `reschedules`,
   /// `escalations`, `issues`). Kosong bila server belum mengirim revisi.
@@ -248,6 +287,7 @@ class WorkOrderItem {
     WoVerification? verification,
     int? targetRevision,
     int? workCycle,
+    WoRelations? relations,
   }) => WorkOrderItem(
     id: id,
     code: code,
@@ -281,6 +321,11 @@ class WorkOrderItem {
     targetRevision: targetRevision ?? this.targetRevision,
     workCycle: workCycle ?? this.workCycle,
     priorityRequeued: priorityRequeued,
+    targetType: targetType,
+    idPohon: idPohon,
+    treeOrigin: treeOrigin,
+    reportRequiresIdPohon: reportRequiresIdPohon,
+    relations: relations ?? this.relations,
   );
 }
 
@@ -354,9 +399,13 @@ class WoHistoryEntry {
     required this.status,
     required this.title,
     required this.detail,
+    this.photos = const [],
   });
 
   final WoStatus status;
+
+  /// Foto bukti di server untuk entri ini (laporan).
+  final List<ServerPhotoRef> photos;
   final String title;
   final String detail;
 }
@@ -429,6 +478,7 @@ List<WoHistoryEntry> buildHistory(
           ?_verificationLabels[verification],
           if (note.isNotEmpty) 'Catatan Admin: $note',
         ].join(' · '),
+        photos: ServerPhotoRef.workOrderPhotos(item.id, report['photos']),
       ),
     );
   }

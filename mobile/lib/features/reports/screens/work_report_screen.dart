@@ -447,7 +447,10 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
             conditionNote: _after.text,
             distanceValue: _distance.text,
             distanceUnit: _unit,
-            idPohon: _idPohon.text,
+            // ID POHON terkunci: server mengisinya dari target, jadi tidak
+            // dikirim dari HP.
+            idPohon: widget.item.vegetationIdLocked ? '' : _idPohon.text,
+            idPohonRequired: widget.item.vegetationIdRequired,
           )
         : null;
     final vegErrors = vegetation?.validate() ?? const <String, String>{};
@@ -784,18 +787,30 @@ class _WorkReportScreenState extends State<WorkReportScreen> {
               ),
               const SizedBox(height: 12),
               _Section(
-                title: 'ID POHON (opsional)',
+                title: widget.item.vegetationIdLocked
+                    ? 'ID POHON (dari target WO)'
+                    : widget.item.vegetationIdRequired
+                    ? 'ID POHON (wajib)'
+                    : 'ID POHON (opsional)',
                 errorText: _vegErrors['vegetation_id_pohon'],
-                child: TextField(
-                  key: const ValueKey('row_id_pohon'),
-                  controller: _idPohon,
-                  decoration: const InputDecoration(
-                    helperText:
-                        'Kosongkan bila target WO sudah berupa pohon. Isi '
-                        'bila WO bertarget lokasi temuan.',
-                    helperMaxLines: 2,
-                  ),
-                ),
+                child: widget.item.vegetationIdLocked
+                    ? _LockedIdPohon(
+                        idPohon: widget.item.idPohon!,
+                        originLabel: widget.item.treeOriginLabel,
+                      )
+                    : TextField(
+                        key: const ValueKey('row_id_pohon'),
+                        controller: _idPohon,
+                        decoration: InputDecoration(
+                          helperText: widget.item.vegetationIdRequired
+                              ? 'Target WO berupa lokasi temuan. Isi ID '
+                                    'POHON yang diamati di lokasi ini.'
+                              : 'Kosongkan bila target WO sudah berupa '
+                                    'pohon. Isi bila WO bertarget lokasi '
+                                    'temuan.',
+                          helperMaxLines: 3,
+                        ),
+                      ),
               ),
             ] else
               _Section(
@@ -973,6 +988,48 @@ class _Section extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// ID POHON dari target WO (server). Hanya baca; bukan hasil tebakan label.
+class _LockedIdPohon extends StatelessWidget {
+  const _LockedIdPohon({required this.idPohon, this.originLabel});
+
+  final String idPohon;
+  final String? originLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      key: const ValueKey('row_id_pohon_locked'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            const Icon(
+              Icons.lock_outline_rounded,
+              size: 18,
+              color: AppColors.textMuted,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                idPohon,
+                style: AppText.body.copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          [
+            ?originLabel,
+            'Diisi server dari target WO dan tidak dapat diubah.',
+          ].join(' · '),
+          style: AppText.caption,
+        ),
+      ],
     );
   }
 }

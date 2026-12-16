@@ -1,3 +1,4 @@
+import 'package:mobile/core/features/feature_capabilities.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:mobile/core/api/api_client.dart';
@@ -85,6 +86,11 @@ class FieldSession {
     if (bootstrapFetchedAt != null)
       'bootstrap_fetched_at': bootstrapFetchedAt!.toUtc().toIso8601String(),
   };
+
+  /// Kemampuan server dari bootstrap (WP-09A B4). Tanpa blok `features`
+  /// (server lama) semua fitur dianggap boleh dicoba.
+  FeatureCapabilities get features =>
+      FeatureCapabilities.fromBootstrap(bootstrap);
 
   /// Role dari server. `null` hanya bila data sesi rusak; [HttpFieldAuth]
   /// tidak pernah mengembalikan sesi dengan role tidak dikenal.

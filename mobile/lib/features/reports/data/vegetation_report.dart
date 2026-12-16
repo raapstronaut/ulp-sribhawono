@@ -10,6 +10,7 @@ class VegetationReport {
     required this.distanceValue,
     required this.distanceUnit,
     this.idPohon = '',
+    this.idPohonRequired = false,
   });
 
   /// Kondisi pohon setelah pekerjaan (teks bebas, maks. 2000).
@@ -24,6 +25,10 @@ class VegetationReport {
   /// ID POHON; boleh kosong bila WO bertarget pohon (server memakai ID
   /// target). Wajib bila WO bertarget lokasi temuan.
   final String idPohon;
+
+  /// WP-09A B2: server menyatakan target WO adalah lokasi, jadi ID POHON
+  /// wajib diisi sebelum kiriman dibekukan di outbox.
+  final bool idPohonRequired;
 
   static const units = ['M', 'CM'];
 
@@ -53,7 +58,10 @@ class VegetationReport {
     if (distanceUnit == null || !units.contains(distanceUnit)) {
       errors['vegetation_distance_unit'] = 'Pilih satuan M atau CM.';
     }
-    if (idPohon.trim().length > 64) {
+    if (idPohonRequired && idPohon.trim().isEmpty) {
+      errors['vegetation_id_pohon'] =
+          'ID POHON wajib diisi untuk target lokasi.';
+    } else if (idPohon.trim().length > 64) {
       errors['vegetation_id_pohon'] = 'ID POHON maksimal 64 karakter.';
     }
     return errors;

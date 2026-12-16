@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import 'package:mobile/core/features/feature_capabilities.dart';
+import 'package:mobile/shared/widgets/feature_notice.dart';
 import 'package:flutter/services.dart';
 
 import 'package:mobile/app/app_scope.dart';
@@ -8,6 +11,7 @@ import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/core/storage/outbox_repository.dart';
 import 'package:mobile/features/sync/screens/sync_queue_screen.dart';
 import 'package:mobile/features/work_orders/data/work_order_actions.dart';
+import 'package:mobile/features/work_orders/models/wo_relations.dart';
 import 'package:mobile/features/work_orders/models/wo_request.dart';
 import 'package:mobile/features/work_orders/screens/wo_request_screen.dart';
 
@@ -20,6 +24,7 @@ import 'package:mobile/core/theme/app_colors.dart';
 import 'package:mobile/core/theme/app_text.dart';
 import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/shared/widgets/load_state.dart';
+import 'package:mobile/shared/widgets/server_photos.dart';
 import 'package:mobile/shared/widgets/subpage_app_bar.dart';
 import 'package:mobile/shared/widgets/wo_status_chip.dart';
 import 'package:mobile/app/session_gate.dart';
@@ -204,6 +209,8 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
       item.teamType == 'POSKO' &&
       (item.status == WoStatus.dikerjakan || _pending.start != null);
 
+  String? get _p0Reason => _session?.features.reasonFor(Feature.fieldP0);
+
   Future<void> _openCreateP0() async {
     final session = _session;
     final item = _item;
@@ -221,6 +228,28 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
       ),
     );
     if (mounted) await _load();
+  }
+
+  /// Membuka WO induk/anak limpahan. Hanya dipanggil bila server menandai
+  /// `accessible == true`; cakupan tim tetap diperiksa ulang oleh sumber data.
+  Future<void> _openRelated(RelatedWorkOrder related) async {
+    if (!related.accessible) return;
+    final stub = WorkOrderItem(
+      id: related.id,
+      code: related.code,
+      status: WoStatus.fromApi(related.status),
+      workType: related.workType,
+      teamType: related.teamType,
+      targetLabel: related.code,
+      feeder: '-',
+      section: '-',
+    );
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DetailWoScreen(item: stub, source: widget.source),
+      ),
+    );
+    if (mounted && widget.source != null) unawaited(_load());
   }
 
   void _openQueue() {
@@ -327,10 +356,15 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
             const SizedBox(height: 14),
             if (_canCreateP0(item)) ...[
               OutlinedButton.icon(
-                onPressed: _openCreateP0,
+                key: const ValueKey('create_p0_from_wo'),
+                onPressed: _p0Reason == null ? _openCreateP0 : null,
                 icon: const Icon(Icons.priority_high_rounded, size: 20),
                 label: const Text('Buat P0 dari WO ini'),
               ),
+              if (_p0Reason != null) ...[
+                const SizedBox(height: 8),
+                FeatureNotice(_p0Reason!, title: 'P0 lapangan belum aktif'),
+              ],
               const SizedBox(height: 14),
             ],
             if (item.isRow && _session != null) ...[
@@ -344,6 +378,15 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
                 ),
                 icon: const Icon(Icons.history_rounded, size: 20),
                 label: const Text('Riwayat vegetasi per ID POHON'),
+              ),
+              const SizedBox(height: 14),
+            ],
+            if (item.relations.parent != null) ...[
+              _ParentCard(
+                parent: item.relations.parent!,
+                onOpen: widget.source == null
+                    ? null
+                    : () => _openRelated(item.relations.parent!),
               ),
               const SizedBox(height: 14),
             ],
@@ -369,6 +412,7 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
                 pending: _pending.requests,
                 requests: requests,
                 onOpenQueue: _openQueue,
+                onOpenRelated: widget.source == null ? null : _openRelated,
               ),
               const SizedBox(height: 14),
             ],
@@ -377,7 +421,7 @@ class _DetailWoScreenState extends State<DetailWoScreen> {
             else if (_error != null)
               ErrorCard(message: _error!, onRetry: _load)
             else
-              _HistoryCard(entries: item.history),
+              _HistoryCard(entries: item.history, token: _session?.token),
           ],
         ),
       ),
@@ -503,6 +547,14 @@ class _SummaryCard extends StatelessWidget {
                 ),
             ],
           ),
+          if (item.status == WoStatus.selesaiDiteruskan) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Diteruskan ke WO lain. Ini bukan penyelesaian pekerjaan fisik.',
+              key: const ValueKey('forwarded_note'),
+              style: AppText.caption.copyWith(color: AppColors.textMuted),
+            ),
+          ],
           const SizedBox(height: 14),
           Text(
             item.workTypeLabel,
@@ -522,6 +574,24 @@ class _SummaryCard extends StatelessWidget {
                 : item.title,
             style: AppText.display.copyWith(fontSize: 24, height: 30 / 24),
           ),
+          if (item.isRow && item.treeOriginLabel != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              [
+                item.treeOriginLabel!,
+                if (item.idPohon != null) 'ID POHON ${item.idPohon}',
+              ].join(' · '),
+              key: const ValueKey('tree_origin'),
+              style: AppText.caption,
+            ),
+          ] else if (item.isRow && item.targetType == 'LOKASI') ...[
+            const SizedBox(height: 4),
+            Text(
+              'Target berupa lokasi temuan (bukan pohon terdaftar).',
+              key: const ValueKey('tree_origin'),
+              style: AppText.caption,
+            ),
+          ],
           if (item.isRow) ...[
             const SizedBox(height: 12),
             _RowActionBox(item: item),
@@ -889,9 +959,12 @@ class _GridPainter extends CustomPainter {
 }
 
 class _HistoryCard extends StatelessWidget {
-  const _HistoryCard({required this.entries});
+  const _HistoryCard({required this.entries, this.token});
 
   final List<WoHistoryEntry> entries;
+
+  /// Token akun untuk mengambil foto bukti dari server; null = tanpa foto.
+  final String? token;
 
   @override
   Widget build(BuildContext context) {
@@ -939,6 +1012,12 @@ class _HistoryCard extends StatelessWidget {
                           fontWeight: FontWeight.w500,
                         ),
                       ),
+                      if (token != null)
+                        ServerPhotoStrip(
+                          photos: entry.photos,
+                          token: token!,
+                          title: 'Foto bukti laporan',
+                        ),
                     ],
                   ),
                 ),
@@ -1080,11 +1159,13 @@ class _RequestsCard extends StatelessWidget {
     required this.pending,
     required this.requests,
     required this.onOpenQueue,
+    this.onOpenRelated,
   });
 
   final List<OutboxEntry> pending;
   final List<WoRequest> requests;
   final VoidCallback onOpenQueue;
+  final void Function(RelatedWorkOrder)? onOpenRelated;
 
   static const _pendingTitles = {
     woRescheduleKind: 'Reschedule',
@@ -1138,11 +1219,118 @@ class _RequestsCard extends StatelessWidget {
               },
               detail: [
                 ?request.detail,
+                if (request.escalation != null) request.escalation!.kindLabel,
+                if (request.escalation?.kind != null)
+                  ?escalationKindHint(request.escalation!.kind),
                 if (request.adminNote != null)
                   'Catatan Admin: ${request.adminNote}',
               ].join('\n'),
+              action: request.escalation?.child == null
+                  ? null
+                  : _ChildWoLine(
+                      child: request.escalation!.child!,
+                      onOpen: onOpenRelated,
+                    ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// "WO tindak lanjut" dari limpahan. Tombol hanya bila server menandai
+/// `accessible`; WO tim lain hanya teks.
+class _ChildWoLine extends StatelessWidget {
+  const _ChildWoLine({required this.child, this.onOpen});
+
+  final RelatedWorkOrder child;
+  final void Function(RelatedWorkOrder)? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final text =
+        'WO tindak lanjut: ${child.code} · ${child.statusLabel} · '
+        '${child.teamType}';
+    if (!child.accessible || onOpen == null) {
+      return Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: Text(
+          child.accessible
+              ? text
+              : '$text\n(WO tim lain; detail tidak dapat dibuka dari akun ini)',
+          key: const ValueKey('child_wo_text'),
+          style: AppText.caption.copyWith(fontWeight: FontWeight.w600),
+        ),
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton.icon(
+        key: const ValueKey('child_wo_open'),
+        onPressed: () => onOpen!(child),
+        icon: const Icon(Icons.subdirectory_arrow_right_rounded, size: 18),
+        label: Text(text),
+      ),
+    );
+  }
+}
+
+/// WO ini adalah hasil limpahan: tampilkan WO induk dan jenisnya.
+class _ParentCard extends StatelessWidget {
+  const _ParentCard({required this.parent, this.onOpen});
+
+  final RelatedWorkOrder parent;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return _Card(
+      child: Column(
+        key: const ValueKey('parent_wo_card'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('LIMPAHAN DARI', style: AppText.overline),
+          const SizedBox(height: 6),
+          Text(
+            '${parent.code} · ${workTypeLabelOf(parent.workType)}',
+            style: AppText.body.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            [
+              parent.teamType,
+              parent.statusLabel,
+              escalationKindLabel(parent.escalationKind),
+            ].where((e) => e.isNotEmpty).join(' · '),
+            style: AppText.caption,
+          ),
+          if (parent.isForwarded) ...[
+            const SizedBox(height: 4),
+            Text(
+              'WO asal berstatus Selesai Diteruskan. Itu bukan berarti '
+              'pekerjaan fisik sudah selesai.',
+              style: AppText.caption.copyWith(color: AppColors.textMuted),
+            ),
+          ],
+          if (parent.accessible && onOpen != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('parent_wo_open'),
+                onPressed: onOpen,
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Buka WO asal'),
+              ),
+            )
+          else
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'WO tim lain; detail tidak dapat dibuka dari akun ini.',
+                style: AppText.caption.copyWith(color: AppColors.textMuted),
+              ),
+            ),
         ],
       ),
     );

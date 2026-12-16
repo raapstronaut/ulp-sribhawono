@@ -54,6 +54,10 @@ class LiveWorkOrder {
     this.targetRevision,
     this.workCycle,
     this.priorityRequeued = false,
+    this.targetType,
+    this.idPohon,
+    this.treeOrigin,
+    this.reportRequiresIdPohon,
     this.raw = const {},
   });
 
@@ -104,6 +108,21 @@ class LiveWorkOrder {
   /// WP-04: WO dipindah ke urutan terakhir karena targetnya diganti.
   final bool priorityRequeued;
 
+  /// WP-09A B2. `POHON`, `LOKASI`, `ASET`, `TIANG_APKUK`, atau null (server
+  /// lama / tanpa target). Tidak pernah ditebak dari label.
+  final String? targetType;
+
+  /// ID POHON dari kunci target server (bukan dari label). Hanya `POHON`.
+  final String? idPohon;
+
+  /// `SPS` / `INTERNAL`; hanya label sumber.
+  final String? treeOrigin;
+
+  /// Hanya WO ROW. false = server mengisi ID POHON dari target; true =
+  /// laporan bervegetasi wajib membawa `vegetation_id_pohon`; null = server
+  /// lama atau bukan ROW (perilaku lama: opsional, server memutuskan 422).
+  final bool? reportRequiresIdPohon;
+
   /// JSON respons apa adanya, untuk cache offline.
   final Map<String, dynamic> raw;
 
@@ -142,6 +161,12 @@ class LiveWorkOrder {
       targetRevision: _positiveInt(value['target_revision']),
       workCycle: _positiveInt(value['work_cycle']),
       priorityRequeued: value['priority_requeued'] == true,
+      targetType: _optional(target['type']),
+      idPohon: _optional(target['id_pohon']),
+      treeOrigin: _optional(target['tree_origin']),
+      reportRequiresIdPohon: target['report_requires_id_pohon'] is bool
+          ? target['report_requires_id_pohon'] as bool
+          : null,
       id: _label(value['id']),
       code: _label(value['code']),
       status: _label(value['status']),

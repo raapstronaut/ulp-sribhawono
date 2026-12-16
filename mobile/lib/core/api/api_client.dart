@@ -75,6 +75,49 @@ class ApiClient {
     );
   }
 
+  /// `GET` berkas biner (foto bukti) dengan token. Hanya untuk endpoint media
+  /// yang sah; hasil harus bertipe gambar. Galat HTTP dipetakan seperti
+  /// permintaan JSON (404 di luar cakupan tim tetap 404).
+  Future<Uint8List> getBytes(
+    String path, {
+    required String token,
+    int maxBytes = 12 * 1024 * 1024,
+  }) async {
+    final url = uri(path);
+    final watch = Stopwatch()..start();
+    final http.Response response;
+    try {
+      response = await _client
+          .get(
+            url,
+            headers: {'Accept': 'image/*', 'Authorization': 'Bearer $token'},
+          )
+          .timeout(uploadTimeout);
+    } on TimeoutException {
+      _log('GET', path, 'timeout', watch);
+      throw const ApiTimeoutException();
+    } on http.ClientException {
+      _log('GET', path, 'gagal terhubung', watch);
+      throw const ApiConnectionException();
+    }
+    _log('GET', path, '${response.statusCode}', watch);
+    final status = response.statusCode;
+    if (status < 200 || status >= 300) {
+      throw ApiHttpException.fromResponse(
+        status,
+        _decodeObject(response.bodyBytes),
+        retryAfterHeader: response.headers['retry-after'],
+      );
+    }
+    final type = (response.headers['content-type'] ?? '').toLowerCase();
+    if (!type.startsWith('image/') ||
+        response.bodyBytes.isEmpty ||
+        response.bodyBytes.length > maxBytes) {
+      throw const ApiFormatException();
+    }
+    return response.bodyBytes;
+  }
+
   /// `POST` dengan body JSON (atau tanpa body).
   Future<ApiEnvelope<T>> post<T>(
     String path, {

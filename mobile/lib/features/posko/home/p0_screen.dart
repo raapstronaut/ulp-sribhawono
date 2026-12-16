@@ -2,6 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:mobile/core/features/feature_capabilities.dart';
+import 'package:mobile/shared/widgets/feature_notice.dart';
+import 'package:mobile/shared/widgets/server_photos.dart';
+import 'package:mobile/core/api/api_client.dart';
+
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/theme/app_colors.dart';
@@ -156,6 +161,10 @@ class _P0ScreenState extends State<P0Screen> {
                 ? () => _openPasila(p0)
                 : null,
             onConvertToFinding: p0.isActive ? () => _convert(p0) : null,
+            convertUnavailableReason: widget.session.features.reasonFor(
+              Feature.fieldP0,
+            ),
+            token: widget.session.token,
           ),
         ),
       ),
@@ -526,9 +535,14 @@ class P0ContextCard extends StatelessWidget {
     required this.p0,
     this.onOpenPasila,
     this.onConvertToFinding,
+    this.convertUnavailableReason,
+    this.token,
   });
 
   final P0Summary p0;
+
+  /// Token akun untuk mengambil foto temuan sumber dari server; null = tanpa foto.
+  final String? token;
 
   /// Null bila ID sesi PASILA tidak tersedia.
   final VoidCallback? onOpenPasila;
@@ -536,6 +550,9 @@ class P0ContextCard extends StatelessWidget {
   /// Mengubah P0 yang tidak dapat diselesaikan menjadi temuan lapangan
   /// (WP-03). Null = tidak ditawarkan.
   final VoidCallback? onConvertToFinding;
+
+  /// Alasan (bootstrap `features.field_p0`) tombol dinonaktifkan; null = aktif.
+  final String? convertUnavailableReason;
 
   @override
   Widget build(BuildContext context) {
@@ -565,6 +582,24 @@ class P0ContextCard extends StatelessWidget {
           field('Tahap', p0.stageLabel),
           field('Sumber temuan', p0.sourceLabel),
           field('Uraian', p0.description),
+          if (token != null && p0.id.isNotEmpty)
+            ServerPhotoSection(
+              key: ValueKey('p0_photos_${p0.id}'),
+              token: token!,
+              title: 'Foto temuan sumber',
+              load: (api, token) async {
+                final response = await api.get(
+                  'p0/${Uri.encodeComponent(p0.id)}',
+                  token: token,
+                  parse: asJsonObject,
+                );
+                final finding = response.data['finding'];
+                return ServerPhotoRef.p0Photos(
+                  p0.id,
+                  finding is Map ? finding['photos'] : null,
+                );
+              },
+            ),
           field(
             'Section · Penyulang',
             '${p0.section.isEmpty ? '-' : p0.section} · '
@@ -590,10 +625,19 @@ class P0ContextCard extends StatelessWidget {
           ],
           if (p0.isActive && onConvertToFinding != null) ...[
             OutlinedButton.icon(
-              onPressed: onConvertToFinding,
+              onPressed: convertUnavailableReason == null
+                  ? onConvertToFinding
+                  : null,
               icon: const Icon(Icons.flag_outlined, size: 20),
               label: const Text('Tidak dapat diselesaikan: jadikan temuan'),
             ),
+            if (convertUnavailableReason != null) ...[
+              const SizedBox(height: 8),
+              FeatureNotice(
+                convertUnavailableReason!,
+                title: 'P0 lapangan belum aktif',
+              ),
+            ],
             const SizedBox(height: 12),
           ],
           const InfoBox(_rulesNote),

@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:mobile/core/features/feature_capabilities.dart';
+import 'package:mobile/shared/widgets/feature_notice.dart';
+
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/api/api_client.dart';
@@ -12,6 +15,7 @@ import 'package:mobile/core/theme/app_theme.dart';
 import 'package:mobile/core/time/wib_format.dart';
 import 'package:mobile/features/auth/data/field_auth.dart';
 import 'package:mobile/features/incidents/data/incident_api.dart';
+import 'package:mobile/features/incidents/data/incident_list_cache.dart';
 import 'package:mobile/features/incidents/data/incident_models.dart';
 import 'package:mobile/features/incidents/screens/incident_detail_screen.dart';
 import 'package:mobile/features/incidents/screens/incident_form_screen.dart';
@@ -48,6 +52,9 @@ class _IncidentListScreenState extends State<IncidentListScreen> {
   bool _loading = true;
   bool _available = true;
   String? _error;
+
+  /// Terisi bila daftar berasal dari cache HP (server tidak terjangkau).
+  DateTime? _cachedAt;
   int _skipped = 0;
 
   @override
@@ -69,6 +76,10 @@ class _IncidentListScreenState extends State<IncidentListScreen> {
     } on Object {
       _pending = const [];
     }
+    final cache = IncidentListCache(
+      services.localStoreFor(widget.session.accountKey).syncMeta,
+      teamId: widget.session.teamId?.toString(),
+    );
     try {
       final page = await _api.list(recovery: _filter);
       if (!mounted) return;
@@ -76,7 +87,15 @@ class _IncidentListScreenState extends State<IncidentListScreen> {
         _items = page.items;
         _available = page.available;
         _skipped = page.skipped;
+        _cachedAt = null;
       });
+      if (page.available) {
+        try {
+          await cache.save(_filter, page.rows, fetchedAt: DateTime.now());
+        } on Object {
+          // Cache hanya pelengkap.
+        }
+      }
     } on ApiHttpException catch (e) {
       if (e.kind == ApiErrorKind.unauthorized ||
           e.kind == ApiErrorKind.accountDisabled) {
@@ -86,13 +105,22 @@ class _IncidentListScreenState extends State<IncidentListScreen> {
       }
       if (mounted) setState(() => _error = incidentErrorMessage(e));
     } on ApiException catch (e) {
+      final offline = e is ApiTimeoutException || e is ApiConnectionException;
+      final cached = offline ? await cache.load(_filter) : null;
       if (mounted) {
-        setState(
-          () => _error = e is ApiTimeoutException || e is ApiConnectionException
-              ? 'Tidak dapat memuat daftar dari server (offline). Laporan '
-                    'yang Anda buat tetap tersimpan di HP.'
-              : incidentErrorMessage(e),
-        );
+        setState(() {
+          if (cached != null) {
+            _items = cached.items;
+            _available = true;
+            _skipped = 0;
+            _cachedAt = cached.fetchedAt;
+          } else {
+            _error = offline
+                ? 'Tidak dapat memuat daftar dari server (offline). Laporan '
+                      'yang Anda buat tetap tersimpan di HP.'
+                : incidentErrorMessage(e);
+          }
+        });
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -127,6 +155,10 @@ class _IncidentListScreenState extends State<IncidentListScreen> {
     ),
   );
 
+  /// Alasan pelaporan belum tersedia (bootstrap `features`); null = boleh.
+  String? get _reportingReason =>
+      widget.session.features.reasonFor(Feature.incidentReporting);
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -135,7 +167,8 @@ class _IncidentListScreenState extends State<IncidentListScreen> {
         subtitle: widget.session.teamName,
       ),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: _create,
+        key: const ValueKey('incident_create_fab'),
+        onPressed: _reportingReason == null ? _create : null,
         icon: const Icon(Icons.add_rounded),
         label: const Text('Lapor gangguan'),
       ),
@@ -149,6 +182,13 @@ class _IncidentListScreenState extends State<IncidentListScreen> {
             96,
           ),
           children: [
+            if (_reportingReason != null) ...[
+              FeatureNotice(
+                _reportingReason!,
+                title: 'Pelaporan gangguan belum aktif',
+              ),
+              const SizedBox(height: 12),
+            ],
             Wrap(
               spacing: 8,
               children: [
@@ -172,6 +212,14 @@ class _IncidentListScreenState extends State<IncidentListScreen> {
               ],
             ),
             const SizedBox(height: 12),
+            if (_cachedAt != null) ...[
+              InfoBox(
+                'Offline · daftar tersimpan di HP, diunduh '
+                '${formatWibDateTime(_cachedAt!.toUtc().add(const Duration(hours: 7)))} '
+                'WIB. Status terbaru bisa berbeda.',
+              ),
+              const SizedBox(height: 12),
+            ],
             if (_pending.isNotEmpty) ...[
               _PendingCard(count: _pending.length, onOpen: _openQueue),
               const SizedBox(height: 12),

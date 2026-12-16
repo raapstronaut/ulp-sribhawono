@@ -1,4 +1,5 @@
 import 'package:mobile/core/api/api_client.dart';
+import 'package:mobile/features/inspection/data/inspection_models.dart';
 
 /// Adapter kontrak mobile inspeksi yang memakai ApiClient produksi.
 class InspectionApi {
@@ -13,6 +14,24 @@ class InspectionApi {
     query: {'page': '$page'},
     parse: asJsonList,
   );
+
+  /// `GET /inspections/{id}`: detail read-only kunjungan tim sendiri
+  /// (WP-09A B3). Respons harus untuk kunjungan yang diminta.
+  Future<InspectionDetail> detail(String id) async {
+    final result = await api.get(
+      'inspections/${Uri.encodeComponent(id)}',
+      token: token,
+      parse: asJsonObject,
+    );
+    final detail = InspectionDetail.tryParse(result.data);
+    if (result.statusCode != 200 ||
+        !result.hasEnvelope ||
+        detail == null ||
+        detail.summary.id != id) {
+      throw const ApiFormatException();
+    }
+    return detail;
+  }
 
   Future<ApiEnvelope<Map<String, dynamic>>> submit({
     required Map<String, Object?> fields,

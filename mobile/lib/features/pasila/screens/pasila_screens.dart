@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:mobile/core/features/feature_capabilities.dart';
+import 'package:mobile/shared/widgets/feature_notice.dart';
+
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/app/session_gate.dart';
 import 'package:mobile/core/location/geo_point.dart';
@@ -468,19 +471,31 @@ class _PasilaSessionScreenState extends State<PasilaSessionScreen> {
               ],
               if (!detail.session.isClosed) ...[
                 OutlinedButton.icon(
-                  onPressed: () => _openForm(
-                    P0CreateScreen(
-                      session: widget.session,
-                      source: P0OriginType.pasilaSession,
-                      sourceId: detail.session.id,
-                      sourceLabel: detail.session.code,
-                      groupKey: pasilaGroupKey(detail.session.id),
-                      defaultSection: detail.session.section?.section,
-                    ),
-                  ),
+                  key: const ValueKey('create_p0_from_session'),
+                  onPressed:
+                      widget.session.features.reasonFor(Feature.fieldP0) != null
+                      ? null
+                      : () => _openForm(
+                          P0CreateScreen(
+                            session: widget.session,
+                            source: P0OriginType.pasilaSession,
+                            sourceId: detail.session.id,
+                            sourceLabel: detail.session.code,
+                            groupKey: pasilaGroupKey(detail.session.id),
+                            defaultSection: detail.session.section?.section,
+                          ),
+                        ),
                   icon: const Icon(Icons.priority_high_rounded, size: 20),
                   label: const Text('Buat P0 dari sesi ini'),
                 ),
+                if (widget.session.features.reasonFor(Feature.fieldP0) !=
+                    null) ...[
+                  const SizedBox(height: 8),
+                  FeatureNotice(
+                    widget.session.features.reasonFor(Feature.fieldP0)!,
+                    title: 'P0 lapangan belum aktif',
+                  ),
+                ],
                 const SizedBox(height: 12),
               ],
               _FindingsCard(

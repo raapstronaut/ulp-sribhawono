@@ -2,6 +2,9 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'package:mobile/core/features/feature_capabilities.dart';
+import 'package:mobile/shared/widgets/feature_notice.dart';
+
 import 'package:mobile/app/app_scope.dart';
 import 'package:mobile/core/theme/app_colors.dart';
 import 'package:mobile/core/theme/app_text.dart';
@@ -55,6 +58,10 @@ class _WoRequestScreenState extends State<WoRequestScreen> {
   bool _submitting = false;
 
   DateTime _now() => (widget.clock ?? DateTime.now)();
+
+  /// Alasan jenis limpahan belum tersedia (bootstrap `features`).
+  String? get _kindReason =>
+      widget.session.features.reasonFor(Feature.escalationKind);
 
   Map<String, String> get _options => switch (widget.kind) {
     WoRequestKind.reschedule => _labels.rescheduleReasons,
@@ -130,7 +137,8 @@ class _WoRequestScreenState extends State<WoRequestScreen> {
     targetWorkType: _workType,
     reasonCode: _reason,
     note: _text.text,
-    kind: _escalationKind,
+    // Fitur dimatikan server: jenis tidak dikirim (TL yang menentukan).
+    kind: _kindReason == null ? _escalationKind : null,
   );
 
   IssueInput get _issueInput =>
@@ -281,7 +289,14 @@ class _WoRequestScreenState extends State<WoRequestScreen> {
               const SizedBox(height: 12),
             ],
           ],
-          if (kind == WoRequestKind.escalation) ...[
+          if (kind == WoRequestKind.escalation && _kindReason != null) ...[
+            FeatureNotice(
+              '$_kindReason Jenis limpahan ditetapkan TL Teknik saat '
+              'meninjau.',
+              title: 'Pilihan jenis limpahan belum aktif',
+            ),
+            const SizedBox(height: 12),
+          ] else if (kind == WoRequestKind.escalation) ...[
             _Section(
               title: 'Jenis limpahan (opsional)',
               errorText: _errors['escalation_kind'],
